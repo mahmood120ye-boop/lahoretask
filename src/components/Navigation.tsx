@@ -1,0 +1,354 @@
+import React from 'react';
+import {
+  ArrowLeft,
+  CalendarCheck,
+  Home,
+  LogOut,
+  User,
+} from 'lucide-react';
+import { AppTab, LanguageMode, UserProfile } from '../types';
+import { BrandLogo } from './BrandLogo';
+
+export type PublicSectionTarget =
+  | 'top'
+  | 'service-categories-section'
+  | 'workers-section'
+  | 'about-section'
+  | 'contact-section';
+
+export type PublicPage = 'home' | 'workers' | 'about' | 'contact';
+
+interface NavigationProps {
+  activeTab: AppTab;
+  activePublicPage?: PublicPage;
+  language: LanguageMode;
+  onChangeLanguage: (lang: LanguageMode) => void;
+  onSelectTab: (tab: AppTab) => void;
+  onNavigateSection: (section: PublicSectionTarget) => void;
+  onOpenSignIn: () => void;
+  selectedCategoryTitle: string | null;
+  onClearCategory: () => void;
+  onQuickBook: () => void;
+  onSignOut?: () => Promise<void>;
+  user: UserProfile | null;
+  upcomingCount: number;
+}
+
+export const TopBar: React.FC<NavigationProps> = ({
+  activeTab,
+  activePublicPage = 'home',
+  language,
+  onChangeLanguage,
+  onSelectTab,
+  onNavigateSection,
+  onOpenSignIn,
+  selectedCategoryTitle,
+  onClearCategory,
+  onQuickBook,
+  onSignOut,
+  user,
+  upcomingCount,
+}) => {
+  const isUr = language === 'ur';
+
+  const navBtnClass = (isActive: boolean) =>
+    `min-h-[36px] sm:min-h-[38px] px-[3px] min-[400px]:px-1 sm:px-2.5 lg:px-3 py-1.5 rounded-md sm:rounded-lg text-[9.5px] min-[400px]:text-[10.5px] sm:text-[13.5px] lg:text-[14.5px] tracking-[-0.02em] sm:tracking-normal font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer border-b-2 ${
+      isActive
+        ? 'text-[#F4E4B0] border-[#D4AF37] bg-[#D4AF37]/10'
+        : 'text-slate-200 border-transparent hover:text-[#F4E4B0] hover:bg-white/5'
+    }`;
+
+  return (
+    <header className="sticky top-0 z-30 bg-[#06070A]/96 backdrop-blur-md border-b border-[#D4AF37]/80 shadow-[0_2px_20px_rgba(212,175,55,0.12)]">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-10">
+        {/* Line 1: Clean Brand Lockup Header (Logo left, Title + Tagline middle, Sign Out / Action right) */}
+        <div className="min-h-[68px] sm:min-h-[76px] py-2 sm:py-2.5 flex items-center justify-between gap-2.5 sm:gap-4">
+          <div className="flex items-center gap-1.5 shrink-0">
+            {activeTab === 'home' && selectedCategoryTitle && (
+              <button
+                type="button"
+                onClick={onClearCategory}
+                aria-label={isUr ? 'Khidmat par wapis jayein' : 'Back to services'}
+                className="min-h-[40px] min-w-[32px] -ml-1 flex items-center justify-center text-[#D4AF37] hover:text-[#F4E4B0] cursor-pointer shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onNavigateSection('top')}
+              aria-label={isUr ? 'LahoreTask Ghar' : 'LahoreTask Home'}
+              className="flex items-center cursor-pointer rounded-full focus:outline-none"
+            >
+              <BrandLogo
+                size="sm"
+                className="sm:w-10 sm:h-10 shadow-[0_0_24px_rgba(212,175,55,0.22)] rounded-full"
+              />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => onNavigateSection('top')}
+            className="flex-1 min-w-0 text-center sm:text-left cursor-pointer group focus:outline-none"
+          >
+            <span className="block font-display text-sm min-[400px]:text-base sm:text-xl leading-tight font-extrabold tracking-wide text-[#D4AF37] group-hover:text-[#F4E4B0] transition-colors whitespace-nowrap truncate">
+              LahoreTask
+            </span>
+            <span className="block text-[9.5px] min-[400px]:text-[10.5px] sm:text-xs leading-snug font-medium tracking-[0.01em] sm:tracking-wide text-[#F4E4B0]/85 group-hover:text-[#F4E4B0] transition-colors whitespace-nowrap truncate mt-0.5">
+              {isUr ? 'LahoreTask Bulao, Pareshani Bhagao!' : 'Call LahoreTask, Stress Gone!'}
+            </span>
+          </button>
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={onQuickBook}
+              className={`${
+                user && onSignOut ? 'hidden sm:inline-flex' : 'inline-flex'
+              } min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-2 text-xs sm:text-sm font-extrabold text-[#09090B] bg-[#D4AF37] hover:bg-[#E5C76B] active:scale-[0.98] rounded-xl transition-all items-center whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_24px_rgba(212,175,55,0.3)]`}
+            >
+              <span>{isUr ? 'Abhi Book Karo' : 'Book Now'}</span>
+            </button>
+
+            {user && onSignOut && (
+              <button
+                type="button"
+                onClick={() => void onSignOut()}
+                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{isUr ? 'Logout Karo' : 'Sign Out'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Line 2: All 8 Controls in ONE Single Horizontal Line (Fit Fully on Mobile, Scroll Backup) */}
+        <nav
+          aria-label="Primary"
+          className="border-t border-[#D4AF37]/20 -mx-2 px-2 sm:mx-0 sm:px-0 py-1.5 sm:py-2 flex items-center justify-between sm:justify-start flex-nowrap gap-[2px] sm:gap-1.5 lg:gap-3 overflow-x-auto no-scrollbar"
+        >
+          <button
+            type="button"
+            onClick={() => onNavigateSection('service-categories-section')}
+            className={navBtnClass(activeTab === 'home' && activePublicPage === 'home')}
+          >
+            {isUr ? 'Khidmat' : 'Services'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateSection('workers-section')}
+            className={navBtnClass(activeTab === 'home' && activePublicPage === 'workers')}
+          >
+            {isUr ? 'Partner' : 'Partners'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateSection('about-section')}
+            className={navBtnClass(activeTab === 'home' && activePublicPage === 'about')}
+          >
+            {isUr ? 'Taaruf' : 'About'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigateSection('contact-section')}
+            className={navBtnClass(activeTab === 'home' && activePublicPage === 'contact')}
+          >
+            {isUr ? 'Rabta' : 'Contact'}
+          </button>
+          <button
+            type="button"
+            onClick={() => (user ? onSelectTab('bookings') : onOpenSignIn())}
+            className={`${navBtnClass(Boolean(user) && activeTab === 'bookings')} inline-flex items-center gap-1`}
+          >
+            <span>{isUr ? 'Booking' : 'Bookings'}</span>
+            {user && upcomingCount > 0 && (
+              <span className="px-1.5 py-0.5 rounded-full bg-[#D4AF37] text-[#09090B] text-[9px] sm:text-[10px] font-extrabold leading-none tabular-nums">
+                {upcomingCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => (user ? onSelectTab('profile') : onOpenSignIn())}
+            className={navBtnClass(Boolean(user) && activeTab === 'profile')}
+          >
+            {isUr ? 'Khata' : 'Profile'}
+          </button>
+
+          <span
+            className="hidden sm:block h-5 w-px bg-[#D4AF37]/30 mx-1 shrink-0 md:ml-auto"
+            aria-hidden="true"
+          />
+
+          <button
+            type="button"
+            onClick={() => onChangeLanguage('en')}
+            className={`min-h-[32px] sm:min-h-[36px] px-1.5 min-[400px]:px-2 sm:px-3 py-1 sm:py-1.5 rounded-md sm:rounded-lg text-[9.5px] min-[400px]:text-[10.5px] sm:text-[13px] lg:text-[14px] tracking-[-0.02em] sm:tracking-normal font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors border ${
+              language === 'en'
+                ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                : 'bg-[#12141C] border-[#D4AF37]/35 text-slate-200 hover:text-white hover:border-[#D4AF37]'
+            }`}
+          >
+            English
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeLanguage('ur')}
+            className={`min-h-[32px] sm:min-h-[36px] px-1.5 min-[400px]:px-2 sm:px-3 py-1 sm:py-1.5 rounded-md sm:rounded-lg text-[9.5px] min-[400px]:text-[10.5px] sm:text-[13px] lg:text-[14px] tracking-[-0.02em] sm:tracking-normal font-bold whitespace-nowrap shrink-0 cursor-pointer transition-colors border ${
+              language === 'ur'
+                ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                : 'bg-[#12141C] border-[#D4AF37]/35 text-slate-200 hover:text-white hover:border-[#D4AF37]'
+            }`}
+          >
+            Urdu
+          </button>
+        </nav>
+      </div>
+    </header>
+  );
+};
+
+interface BottomTabBarProps {
+  activeTab: AppTab;
+  activePublicPage?: PublicPage;
+  language?: LanguageMode;
+  user: UserProfile | null;
+  isLoginView?: boolean;
+  onSelectTab: (tab: AppTab) => void;
+  onNavigateSection: (section: PublicSectionTarget) => void;
+  onOpenSignIn: (targetTabAfterLogin?: AppTab) => void;
+  onClearCategory: () => void;
+  onExitLogin?: () => void;
+  upcomingCount: number;
+}
+
+export const BottomTabBar: React.FC<BottomTabBarProps> = ({
+  activeTab,
+  activePublicPage: _activePublicPage = 'home',
+  language = 'en',
+  user,
+  isLoginView = false,
+  onSelectTab,
+  onNavigateSection: _onNavigateSection,
+  onOpenSignIn,
+  onClearCategory,
+  onExitLogin,
+  upcomingCount,
+}) => {
+  const isUr = language === 'ur';
+
+  if (!user) {
+    return (
+      <nav
+        aria-label="Bottom Navigation"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0D13]/95 backdrop-blur-md border-t border-[#D4AF37]/25 pb-safe"
+      >
+        <div className="grid grid-cols-3 h-16 items-center">
+          <button
+            type="button"
+            onClick={() => {
+              onExitLogin?.();
+              onClearCategory();
+              onSelectTab('home');
+            }}
+            className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
+              !isLoginView ? 'text-[#D4AF37]' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Home className={`w-5 h-5 ${!isLoginView ? 'stroke-[2.25]' : ''}`} />
+            <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
+              {isUr ? 'Ghar' : 'Home'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSignIn('bookings')}
+            className="min-h-[48px] relative flex flex-col items-center justify-center cursor-pointer transition-colors text-slate-300 hover:text-white"
+          >
+            <CalendarCheck className="w-5 h-5" />
+            <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
+              {isUr ? 'Booking' : 'Bookings'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onOpenSignIn()}
+            className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
+              isLoginView ? 'text-[#D4AF37]' : 'text-[#F4E4B0] hover:text-white'
+            }`}
+          >
+            <User className={`w-5 h-5 ${isLoginView ? 'stroke-[2.25]' : ''}`} />
+            <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
+              {isUr ? 'Khata' : 'Profile'}
+            </span>
+          </button>
+        </div>
+      </nav>
+    );
+  }
+
+  return (
+    <nav
+      aria-label="Bottom Navigation"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0D13]/95 backdrop-blur-md border-t border-[#D4AF37]/20 pb-safe"
+    >
+      <div className="grid grid-cols-3 h-16 items-center">
+        <button
+          type="button"
+          onClick={() => {
+            onClearCategory();
+            onSelectTab('home');
+          }}
+          className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
+            activeTab === 'home' ? 'text-[#D4AF37]' : 'text-slate-400'
+          }`}
+        >
+          <Home className={`w-5 h-5 ${activeTab === 'home' ? 'stroke-[2.25]' : ''}`} />
+          <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
+            {isUr ? 'Ghar' : 'Home'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectTab('bookings')}
+          className={`min-h-[48px] relative flex flex-col items-center justify-center cursor-pointer transition-colors ${
+            activeTab === 'bookings' ? 'text-[#D4AF37]' : 'text-slate-400'
+          }`}
+        >
+          <div className="relative">
+            <CalendarCheck
+              className={`w-5 h-5 ${activeTab === 'bookings' ? 'stroke-[2.25]' : ''}`}
+            />
+            {upcomingCount > 0 && (
+              <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#09090B] text-[10.5px] font-bold flex items-center justify-center tabular-nums">
+                {upcomingCount}
+              </span>
+            )}
+          </div>
+          <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
+            {isUr ? 'Booking' : 'Bookings'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onSelectTab('profile')}
+          className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
+            activeTab === 'profile' ? 'text-[#D4AF37]' : 'text-slate-400'
+          }`}
+        >
+          <User className={`w-5 h-5 ${activeTab === 'profile' ? 'stroke-[2.25]' : ''}`} />
+          <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
+            {isUr ? 'Khata' : 'Profile'}
+          </span>
+        </button>
+      </div>
+    </nav>
+  );
+};

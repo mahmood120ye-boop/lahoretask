@@ -1,0 +1,1640 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidSlotId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 160 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isHttpsUrl(url) {
+      return url is string && url.size() >= 8 && url.size() <= 1000 && url.matches('^https://.*');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        request.auth.token.phone_number != null ||
+        (request.auth.token.email != null && request.auth.token.email.matches('^\\d{7,15}@lahoretask\\.test$'))
+      );
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (
+          request.auth.token.email_verified == true &&
+          request.auth.token.email in ['lahoretask@gmail.com']
+        )
+      );
+    }
+
+    function isWorker() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/activeWorkers/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/workers/$(request.auth.uid)) && (
+            get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.active == true ||
+            get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.verified == true ||
+            get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.status in ['approved', 'Verified & Active']
+          )
+        )
+      );
+    }
+
+    function isVerifiedRentalPartner(uid) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/rental_partners/$(uid)) &&
+        get(/databases/$(database)/documents/rental_partners/$(uid)).data.verificationStatus == 'verified';
+    }
+
+    function isCustomerKycVerified(uid) {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/customer_kyc/$(uid)) &&
+        get(/databases/$(database)/documents/customer_kyc/$(uid)).data.kycStatus == 'verified';
+    }
+
+    function isValidWorker(data) {
+      return data.keys().hasAll(['uid', 'name', 'active', 'createdAt'])
+        && data.keys().hasOnly([
+          'uid', 'name', 'phone', 'specialty', 'area', 'cnicNumber', 'payoutWallet',
+          'active', 'verified', 'status', 'rejectReason', 'adminNotes',
+          'cnicFrontUrl', 'cnicBackUrl', 'selfieUrl', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 80))
+        && (!('area' in data) || (data.area is string && data.area.size() <= 80))
+        && (!('cnicNumber' in data) || (data.cnicNumber is string && data.cnicNumber.size() <= 25))
+        && (!('payoutWallet' in data) || (data.payoutWallet is string && data.payoutWallet.size() <= 30))
+        && data.active is bool
+        && (!('verified' in data) || data.verified is bool)
+        && (!('status' in data) || (data.status in ['Pending Verification', 'Verified & Active', 'Rejected / Blocked', 'approved']))
+        && (!('rejectReason' in data) || (data.rejectReason is string && data.rejectReason.size() <= 300))
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 500))
+        && (!('cnicFrontUrl' in data) || (data.cnicFrontUrl is string && data.cnicFrontUrl.size() <= 1000 && data.cnicFrontUrl.matches('^https://.*')))
+        && (!('cnicBackUrl' in data) || (data.cnicBackUrl is string && data.cnicBackUrl.size() <= 1000 && data.cnicBackUrl.matches('^https://.*')))
+        && (!('selfieUrl' in data) || (data.selfieUrl is string && data.selfieUrl.size() <= 1000 && data.selfieUrl.matches('^https://.*')))
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidActiveWorker(data) {
+      return data.keys().hasAll(['uid', 'name', 'active', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'name', 'specialty', 'area', 'photoUrl',
+          'active', 'verified', 'pendingJobsCount', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
+        && (!('specialty' in data) || (data.specialty is string && data.specialty.size() <= 80))
+        && (!('area' in data) || (data.area is string && data.area.size() <= 80))
+        && (!('photoUrl' in data) || (data.photoUrl is string && data.photoUrl.size() <= 1000 && data.photoUrl.matches('^https://.*')))
+        && data.active is bool
+        && (!('verified' in data) || data.verified is bool)
+        && (!('pendingJobsCount' in data) || (data.pendingJobsCount is number && data.pendingJobsCount >= 0 && data.pendingJobsCount <= 100000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'fullName', 'email', 'phone', 'address',
+          'preferredContact', 'authMethod', 'avatarUrl',
+          'notificationsEnabled', 'memberSince', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'fullName', 'email', 'phone', 'address',
+          'preferredContact', 'authMethod', 'avatarUrl',
+          'notificationsEnabled', 'memberSince', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.fullName is string && data.fullName.size() <= 80
+        && data.email is string && data.email.size() <= 120
+        && data.phone is string && data.phone.size() <= 30
+        && data.address is string && data.address.size() <= 200
+        && data.preferredContact in ['WhatsApp', 'Email', 'Phone Call']
+        && data.authMethod in ['google', 'phone']
+        && data.avatarUrl is string && data.avatarUrl.size() <= 300
+        && data.notificationsEnabled is bool
+        && data.memberSince is string && data.memberSince.size() <= 10
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBooking(data) {
+      return data.keys().hasAll([
+          'userId', 'referenceCode', 'categoryId', 'categoryName',
+          'serviceId', 'serviceName', 'price', 'paymentMethod',
+          'paymentStatus', 'date', 'timeSlot', 'address', 'notes',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'phone', 'customerName', 'customerPhone',
+          'assignedWorker', 'assignedWorkerUid', 'assignedWorkerVerified',
+          'workerAssignmentStatus', 'workerProgress', 'workerUpdatedAt',
+          'customerRating', 'customerReview', 'feedbackSubmittedAt',
+          'adminNotes', 'flaggedIssue',
+          'referenceCode', 'categoryId', 'categoryName',
+          'serviceId', 'serviceName', 'price', 'priceUnit',
+          'advanceAmount', 'remainingCashAmount', 'transactionId',
+          'paymentMethod', 'paymentAccount', 'paymentStatus',
+          'date', 'timeSlot', 'address', 'notes',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && (!('customerName' in data) || (data.customerName is string && data.customerName.size() <= 80))
+        && (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 30))
+        && (!('assignedWorker' in data) || (data.assignedWorker is string && data.assignedWorker.size() <= 80))
+        && (!('assignedWorkerUid' in data) || isValidId(data.assignedWorkerUid))
+        && (!('assignedWorkerVerified' in data) || data.assignedWorkerVerified is bool)
+        && (!('workerAssignmentStatus' in data) || (data.workerAssignmentStatus in ['Assigned', 'Pending Admin Confirmation', 'Pending Confirmation / Auto-Assign Queue', 'Confirmed by Admin']))
+        && (!('workerProgress' in data) || (data.workerProgress in ['Pending', 'On the Way', 'Started Work', 'Job Completed']))
+        && (!('workerUpdatedAt' in data) || data.workerUpdatedAt is timestamp)
+        && (!('customerRating' in data) || (data.customerRating is number && data.customerRating >= 1 && data.customerRating <= 5))
+        && (!('customerReview' in data) || (data.customerReview is string && data.customerReview.size() <= 500))
+        && (!('feedbackSubmittedAt' in data) || data.feedbackSubmittedAt is timestamp)
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 500))
+        && (!('flaggedIssue' in data) || data.flaggedIssue is bool)
+        && data.referenceCode is string && data.referenceCode.size() >= 5 && data.referenceCode.size() <= 16
+        && data.referenceCode.matches('^GS-[0-9]{4,6}$')
+        && data.categoryId in ['solar', 'rentals', 'carwash', 'courier', 'handyman']
+        && data.categoryName is string && data.categoryName.size() >= 2 && data.categoryName.size() <= 60
+        && isValidId(data.serviceId) && data.serviceId.size() <= 60
+        && data.serviceName is string && data.serviceName.size() >= 2 && data.serviceName.size() <= 100
+        && data.price is number && data.price >= 0 && data.price <= 10000000
+        && (!('priceUnit' in data) || (data.priceUnit is string && data.priceUnit.size() <= 20))
+        && (!('advanceAmount' in data) || (data.advanceAmount is number && data.advanceAmount >= 0 && data.advanceAmount <= 10000000))
+        && (!('remainingCashAmount' in data) || (data.remainingCashAmount is number && data.remainingCashAmount >= 0 && data.remainingCashAmount <= 10000000))
+        && (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 60))
+        && data.paymentMethod in [
+          'Cash on Service',
+          'Direct Transfer to Admin JazzCash/EasyPaisa',
+          'JazzCash',
+          'EasyPaisa'
+        ]
+        && (!('paymentAccount' in data) || (data.paymentAccount is string && data.paymentAccount.size() <= 30))
+        && data.paymentStatus in ['Pending', 'Awaiting Wallet PIN', 'Cash on Arrival', 'Paid']
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.timeSlot is string && data.timeSlot.size() >= 4 && data.timeSlot.size() <= 20
+        && data.address is string && data.address.size() >= 5 && data.address.size() <= 200
+        && data.notes is string && data.notes.size() <= 400
+        && data.status in ['Upcoming', 'Completed', 'Cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBookedSlot(data) {
+      return data.keys().hasAll([
+          'slotId', 'workerUid', 'categoryId', 'date', 'timeSlot', 'bookedCount', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slotId', 'workerUid', 'categoryId', 'date', 'timeSlot', 'bookedCount', 'updatedAt'
+        ])
+        && isValidSlotId(data.slotId)
+        && isValidId(data.workerUid)
+        && data.categoryId in ['solar', 'rentals', 'carwash', 'courier', 'handyman']
+        && data.date is string && data.date.size() == 10 && data.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.timeSlot is string && data.timeSlot.size() >= 4 && data.timeSlot.size() <= 20
+        && data.bookedCount is number && data.bookedCount >= 0 && data.bookedCount <= 100
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalPhotos(photos) {
+      return photos is map
+        && photos.keys().hasAll(['front', 'back', 'closeUp', 'flareGher', 'wearSample', 'defectOrTag'])
+        && photos.keys().hasOnly(['front', 'back', 'closeUp', 'flareGher', 'wearSample', 'defectOrTag'])
+        && isHttpsUrl(photos.front)
+        && isHttpsUrl(photos.back)
+        && isHttpsUrl(photos.closeUp)
+        && isHttpsUrl(photos.flareGher)
+        && isHttpsUrl(photos.wearSample)
+        && isHttpsUrl(photos.defectOrTag);
+    }
+
+    function hasValidRentalItemPricing(data) {
+      return (
+        data.subCategory == 'bridal_dress' &&
+        data.rentPrice == 8000 &&
+        data.depositAmount == 32000 &&
+        data.totalUpfront == 40000 &&
+        data.salePrice == 40000 &&
+        data.lateFeePerDay == 1000
+      ) || (
+        data.subCategory == 'groom_dress' &&
+        data.rentPrice == 3000 &&
+        data.depositAmount == 12000 &&
+        data.totalUpfront == 15000 &&
+        data.salePrice == 15000 &&
+        data.lateFeePerDay == 800
+      ) || (
+        data.subCategory == 'bridal_jewellery' &&
+        data.rentPrice == 3000 &&
+        data.depositAmount == 12000 &&
+        data.totalUpfront == 15000 &&
+        data.salePrice == 15000 &&
+        data.lateFeePerDay == 500 &&
+        data.isImitationGoldLook == true
+      );
+    }
+
+    function isValidRentalItem(data) {
+      return data.keys().hasAll([
+          'itemId', 'partnerUid', 'subCategory', 'status', 'displayOrder',
+          'titleEn', 'titleUr', 'titleRoman', 'rentPrice', 'depositAmount',
+          'totalUpfront', 'salePrice', 'lateFeePerDay', 'deliveryFee',
+          'isImitationGoldLook', 'photos', 'videoUrl', 'videoDurationSec',
+          'mediaComplianceVerified', 'size', 'color', 'deliveryEstimate',
+          'fulfillmentOptions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'itemId', 'partnerUid', 'subCategory', 'status', 'displayOrder',
+          'titleEn', 'titleUr', 'titleRoman',
+          'descriptionEn', 'descriptionUr', 'descriptionRoman',
+          'rentPrice', 'depositAmount', 'totalUpfront', 'salePrice',
+          'lateFeePerDay', 'deliveryFee', 'isImitationGoldLook', 'mandatoryLabel',
+          'photos', 'videoUrl', 'videoDurationSec', 'mediaComplianceVerified',
+          'rejectReason', 'size', 'color', 'deliveryEstimate', 'fulfillmentOptions',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.itemId)
+        && isValidId(data.partnerUid)
+        && data.subCategory in ['bridal_dress', 'groom_dress', 'bridal_jewellery']
+        && data.status in ['pending_admin_review', 'active', 'currently_rented', 'sold', 'inactive']
+        && data.displayOrder is number && data.displayOrder >= 1 && data.displayOrder <= 10000
+        && data.titleEn is string && data.titleEn.size() >= 2 && data.titleEn.size() <= 120
+        && data.titleUr is string && data.titleUr.size() >= 2 && data.titleUr.size() <= 120
+        && data.titleRoman is string && data.titleRoman.size() >= 2 && data.titleRoman.size() <= 120
+        && (!('descriptionEn' in data) || (data.descriptionEn is string && data.descriptionEn.size() <= 500))
+        && (!('descriptionUr' in data) || (data.descriptionUr is string && data.descriptionUr.size() <= 500))
+        && (!('descriptionRoman' in data) || (data.descriptionRoman is string && data.descriptionRoman.size() <= 500))
+        && data.rentPrice is number
+        && data.depositAmount is number
+        && data.totalUpfront is number
+        && data.salePrice is number
+        && data.lateFeePerDay is number
+        && data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 50000
+        && data.isImitationGoldLook is bool
+        && (!('mandatoryLabel' in data) || (data.mandatoryLabel is string && data.mandatoryLabel.size() <= 100))
+        && hasValidRentalItemPricing(data)
+        && isValidRentalPhotos(data.photos)
+        && isHttpsUrl(data.videoUrl)
+        && data.videoDurationSec is number && data.videoDurationSec >= 15 && data.videoDurationSec <= 30
+        && data.mediaComplianceVerified is bool
+        && (!('rejectReason' in data) || (data.rejectReason is string && data.rejectReason.size() <= 300))
+        && data.size is string && data.size.size() >= 1 && data.size.size() <= 60
+        && data.color is string && data.color.size() >= 1 && data.color.size() <= 60
+        && data.deliveryEstimate is string && data.deliveryEstimate.size() >= 1 && data.deliveryEstimate.size() <= 100
+        && data.fulfillmentOptions is list
+        && data.fulfillmentOptions.size() >= 1 && data.fulfillmentOptions.size() <= 2
+        && data.fulfillmentOptions.hasOnly(['partner_delivery', 'customer_self_pickup'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalPartner(data) {
+      return data.keys().hasAll([
+          'partnerUid', 'internalPartnerCode', 'ownerName', 'cnicNumber',
+          'cnicFrontUrl', 'cnicBackUrl', 'selfieUrl', 'payoutAccount',
+          'completedLaunchBookingsCount', 'termsAcceptedAt', 'termsVersion',
+          'verificationStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'partnerUid', 'internalPartnerCode', 'ownerName', 'phone',
+          'cnicNumber', 'ntnNumber', 'cnicFrontUrl', 'cnicBackUrl',
+          'selfieUrl', 'payoutAccount', 'maskedCallId',
+          'completedLaunchBookingsCount', 'lastSettledOrderId',
+          'termsAcceptedAt', 'termsVersion', 'verificationStatus',
+          'rejectReason', 'adminNotes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.partnerUid)
+        && data.internalPartnerCode is string && data.internalPartnerCode.size() >= 2 && data.internalPartnerCode.size() <= 30
+        && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.cnicNumber is string && data.cnicNumber.size() >= 13 && data.cnicNumber.size() <= 25
+        && (!('ntnNumber' in data) || (data.ntnNumber is string && data.ntnNumber.size() <= 30))
+        && isHttpsUrl(data.cnicFrontUrl)
+        && isHttpsUrl(data.cnicBackUrl)
+        && isHttpsUrl(data.selfieUrl)
+        && data.payoutAccount is string && data.payoutAccount.size() >= 4 && data.payoutAccount.size() <= 60
+        && (!('maskedCallId' in data) || (data.maskedCallId is string && data.maskedCallId.size() <= 60))
+        && data.completedLaunchBookingsCount is number && data.completedLaunchBookingsCount >= 0 && data.completedLaunchBookingsCount <= 1000000
+        && (!('lastSettledOrderId' in data) || isValidId(data.lastSettledOrderId))
+        && data.termsAcceptedAt is timestamp
+        && data.termsVersion is string && data.termsVersion.size() >= 1 && data.termsVersion.size() <= 30
+        && data.verificationStatus in ['pending', 'verified', 'rejected']
+        && (!('rejectReason' in data) || (data.rejectReason is string && data.rejectReason.size() <= 300))
+        && (!('adminNotes' in data) || (data.adminNotes is string && data.adminNotes.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerKyc(data) {
+      return data.keys().hasAll([
+          'userId', 'fullName', 'cnicNumber', 'cnicFrontUrl', 'cnicBackUrl',
+          'liveSelfieUrl', 'kycStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'fullName', 'phone', 'cnicNumber',
+          'cnicFrontUrl', 'cnicBackUrl', 'liveSelfieUrl',
+          'kycStatus', 'rejectReason', 'verifiedAt', 'verifiedByAdminUid',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.cnicNumber is string && data.cnicNumber.size() >= 13 && data.cnicNumber.size() <= 25
+        && isHttpsUrl(data.cnicFrontUrl)
+        && isHttpsUrl(data.cnicBackUrl)
+        && isHttpsUrl(data.liveSelfieUrl)
+        && data.kycStatus in ['pending_verification', 'verified', 'rejected']
+        && (!('rejectReason' in data) || (data.rejectReason is string && data.rejectReason.size() <= 300))
+        && (!('verifiedAt' in data) || data.verifiedAt is timestamp)
+        && (!('verifiedByAdminUid' in data) || isValidId(data.verifiedByAdminUid))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalOrder(data) {
+      return data.keys().hasAll([
+          'orderId', 'referenceCode', 'itemId', 'subCategory', 'partnerUid',
+          'customerUid', 'orderType', 'fulfillmentMethod', 'paymentMethod',
+          'rentAmount', 'depositAmount', 'salePrice', 'deliveryFee',
+          'totalPaidInApp', 'lateFeePerDay', 'escrowStatus', 'commissionRate',
+          'jewelleryDisclaimerChecked', 'digitalAgreement', 'inspectionStatus',
+          'orderStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId', 'referenceCode', 'itemId', 'subCategory', 'partnerUid',
+          'customerUid', 'orderType', 'fulfillmentMethod', 'deliveryAddress',
+          'paymentMethod', 'transactionId', 'rentAmount', 'depositAmount',
+          'salePrice', 'deliveryFee', 'totalPaidInApp', 'lateFeePerDay',
+          'escrowStatus', 'isLaunchOfferApplied', 'launchBookingNumber',
+          'commissionRate', 'platformCommissionAmount',
+          'jewelleryDisclaimerChecked', 'jewelleryDisclaimerText',
+          'digitalAgreement', 'dispatchPackingVideoUrl', 'pickupConditionVideoUrl',
+          'pickupCustomerCnicPhotoUrl', 'pickupCustomerLivePhotoUrl',
+          'returnHandoverVideoUrl', 'handoverTimestamp', 'returnDeadlineAt',
+          'returnedAt', 'lateDaysCount', 'lateFeeDeducted',
+          'inspectionStartedAt', 'inspectionDeadlineAt', 'inspectionStatus',
+          'damageClaimAmount', 'damageProofUrls', 'damageRepairReceiptUrl',
+          'adminResolutionNotes', 'partnerPayoutAmount', 'customerRefundAmount',
+          'cancellationFee', 'cancelledAt', 'cancellationRefundAmount',
+          'refundCompletedAt', 'orderStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.orderId)
+        && data.referenceCode is string && data.referenceCode.size() >= 5 && data.referenceCode.size() <= 20
+        && data.referenceCode.matches('^LTR-[0-9]{4,6}$')
+        && isValidId(data.itemId)
+        && data.subCategory in ['bridal_dress', 'groom_dress', 'bridal_jewellery']
+        && isValidId(data.partnerUid)
+        && isValidId(data.customerUid)
+        && data.orderType in ['rent', 'sale']
+        && data.fulfillmentMethod in ['partner_delivery', 'customer_self_pickup']
+        && (!('deliveryAddress' in data) || (data.deliveryAddress is string && data.deliveryAddress.size() <= 250))
+        && data.paymentMethod in ['JazzCash', 'Easypaisa', 'Bank Transfer', 'Debit Card']
+        && (!('transactionId' in data) || (data.transactionId is string && data.transactionId.size() <= 80))
+        && data.rentAmount is number && data.rentAmount >= 0 && data.rentAmount <= 1000000
+        && data.depositAmount is number && data.depositAmount >= 0 && data.depositAmount <= 1000000
+        && data.salePrice is number && data.salePrice >= 0 && data.salePrice <= 1000000
+        && data.deliveryFee is number && data.deliveryFee >= 0 && data.deliveryFee <= 50000
+        && data.totalPaidInApp is number && data.totalPaidInApp >= 0 && data.totalPaidInApp <= 1500000
+        && data.lateFeePerDay is number && data.lateFeePerDay >= 0 && data.lateFeePerDay <= 20000
+        && data.escrowStatus in ['awaiting_payment', 'held_in_escrow', 'settling', 'settled_returned', 'settled_sold', 'cancelled_refunded']
+        && (!('isLaunchOfferApplied' in data) || data.isLaunchOfferApplied is bool)
+        && (!('launchBookingNumber' in data) || (data.launchBookingNumber is number && data.launchBookingNumber >= 1 && data.launchBookingNumber <= 1000000))
+        && data.commissionRate is number && data.commissionRate >= 0 && data.commissionRate <= 0.6
+        && (!('platformCommissionAmount' in data) || (data.platformCommissionAmount is number && data.platformCommissionAmount >= 0 && data.platformCommissionAmount <= 1000000))
+        && data.jewelleryDisclaimerChecked is bool
+        && (!('jewelleryDisclaimerText' in data) || (data.jewelleryDisclaimerText is string && data.jewelleryDisclaimerText.size() <= 300))
+        && data.digitalAgreement is map
+        && (!('dispatchPackingVideoUrl' in data) || isHttpsUrl(data.dispatchPackingVideoUrl))
+        && (!('pickupConditionVideoUrl' in data) || isHttpsUrl(data.pickupConditionVideoUrl))
+        && (!('pickupCustomerCnicPhotoUrl' in data) || isHttpsUrl(data.pickupCustomerCnicPhotoUrl))
+        && (!('pickupCustomerLivePhotoUrl' in data) || isHttpsUrl(data.pickupCustomerLivePhotoUrl))
+        && (!('returnHandoverVideoUrl' in data) || isHttpsUrl(data.returnHandoverVideoUrl))
+        && (!('handoverTimestamp' in data) || data.handoverTimestamp is timestamp)
+        && (!('returnDeadlineAt' in data) || data.returnDeadlineAt is timestamp)
+        && (!('returnedAt' in data) || data.returnedAt is timestamp)
+        && (!('lateDaysCount' in data) || (data.lateDaysCount is number && data.lateDaysCount >= 0 && data.lateDaysCount <= 365))
+        && (!('lateFeeDeducted' in data) || (data.lateFeeDeducted is number && data.lateFeeDeducted >= 0 && data.lateFeeDeducted <= 1000000))
+        && (!('inspectionStartedAt' in data) || data.inspectionStartedAt is timestamp)
+        && (!('inspectionDeadlineAt' in data) || data.inspectionDeadlineAt is timestamp)
+        && data.inspectionStatus in ['not_started', 'pending_6h', 'partner_approved', 'auto_approved_timeout', 'disputed_damage', 'admin_resolved']
+        && (!('damageClaimAmount' in data) || (data.damageClaimAmount is number && data.damageClaimAmount >= 0 && data.damageClaimAmount <= 1000000))
+        && (!('damageProofUrls' in data) || (data.damageProofUrls is list && data.damageProofUrls.size() <= 10))
+        && (!('damageRepairReceiptUrl' in data) || isHttpsUrl(data.damageRepairReceiptUrl))
+        && (!('adminResolutionNotes' in data) || (data.adminResolutionNotes is string && data.adminResolutionNotes.size() <= 500))
+        && (!('partnerPayoutAmount' in data) || (data.partnerPayoutAmount is number && data.partnerPayoutAmount >= 0 && data.partnerPayoutAmount <= 1500000))
+        && (!('customerRefundAmount' in data) || (data.customerRefundAmount is number && data.customerRefundAmount >= 0 && data.customerRefundAmount <= 1500000))
+        && (!('cancellationFee' in data) || (data.cancellationFee is number && data.cancellationFee >= 0 && data.cancellationFee <= 10000))
+        && (!('cancelledAt' in data) || data.cancelledAt is timestamp)
+        && (!('cancellationRefundAmount' in data) || (data.cancellationRefundAmount is number && data.cancellationRefundAmount >= 0 && data.cancellationRefundAmount <= 1500000))
+        && (!('refundCompletedAt' in data) || data.refundCompletedAt is timestamp)
+        && data.orderStatus in [
+          'awaiting_escrow_payment', 'escrow_locked', 'dispatched',
+          'ready_for_pickup', 'active_rental_72h', 'return_submitted_6h_inspect',
+          'completed_returned', 'overdue', 'sold_no_return', 'disputed', 'cancelled'
+        ]
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function hasValidOrderTotalsAndCommission(data, itemData) {
+      let hasCfg = exists(/databases/$(database)/documents/rental_platform_config/default);
+      let cfg = hasCfg ? get(/databases/$(database)/documents/rental_platform_config/default).data : null;
+      let isV2 = cfg != null && ('policyVersion' in cfg) && cfg.policyVersion == 2;
+      let standardRate = isV2 ? cfg.standardRentCommissionRate : 0.15;
+      let saleRate = isV2 ? cfg.saleCommissionRate : 0.1;
+      return (
+        data.orderType == 'sale' &&
+        data.salePrice == itemData.salePrice &&
+        data.deliveryFee == itemData.deliveryFee &&
+        data.commissionRate == saleRate &&
+        data.totalPaidInApp == data.salePrice + data.deliveryFee
+      ) || (
+        data.orderType == 'rent' &&
+        data.rentAmount == itemData.rentPrice &&
+        data.depositAmount == itemData.depositAmount &&
+        data.salePrice == itemData.salePrice &&
+        data.lateFeePerDay == itemData.lateFeePerDay &&
+        data.deliveryFee == itemData.deliveryFee &&
+        data.totalPaidInApp == data.rentAmount + data.depositAmount + data.deliveryFee &&
+        data.commissionRate == standardRate
+      );
+    }
+
+    function isValidRentalPlatformConfig(data) {
+      return data.keys().hasAll([
+          'launchRentCommissionRate', 'standardRentCommissionRate',
+          'saleCommissionRate', 'cancellationFeePkr', 'maxItemsPerSubCategory',
+          'officialSupportWhatsapp', 'supportHoursStart', 'supportHoursEnd', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'launchRentCommissionRate', 'standardRentCommissionRate',
+          'saleCommissionRate', 'cancellationFeePkr', 'maxItemsPerSubCategory',
+          'subCategoryItemCaps', 'officialSupportWhatsapp',
+          'supportHoursStart', 'supportHoursEnd', 'policyVersion', 'updatedAt'
+        ])
+        && (!('policyVersion' in data) || (data.policyVersion is number && data.policyVersion >= 1 && data.policyVersion <= 10))
+        && data.launchRentCommissionRate is number && data.launchRentCommissionRate >= 0 && data.launchRentCommissionRate <= 0.6
+        && data.standardRentCommissionRate is number && data.standardRentCommissionRate >= 0 && data.standardRentCommissionRate <= 0.6
+        && data.saleCommissionRate is number && data.saleCommissionRate >= 0 && data.saleCommissionRate <= 0.6
+        && data.cancellationFeePkr is number && data.cancellationFeePkr >= 0 && data.cancellationFeePkr <= 10000
+        && data.maxItemsPerSubCategory is number && data.maxItemsPerSubCategory >= 12 && data.maxItemsPerSubCategory <= 500
+        && (
+          !('subCategoryItemCaps' in data) || (
+            data.subCategoryItemCaps is map &&
+            data.subCategoryItemCaps.keys().hasAll(['bridal_dress', 'groom_dress', 'bridal_jewellery']) &&
+            data.subCategoryItemCaps.keys().hasOnly(['bridal_dress', 'groom_dress', 'bridal_jewellery']) &&
+            data.subCategoryItemCaps.bridal_dress is number && data.subCategoryItemCaps.bridal_dress >= 12 && data.subCategoryItemCaps.bridal_dress <= 500 &&
+            data.subCategoryItemCaps.groom_dress is number && data.subCategoryItemCaps.groom_dress >= 12 && data.subCategoryItemCaps.groom_dress <= 500 &&
+            data.subCategoryItemCaps.bridal_jewellery is number && data.subCategoryItemCaps.bridal_jewellery >= 12 && data.subCategoryItemCaps.bridal_jewellery <= 500
+          )
+        )
+        && data.officialSupportWhatsapp is string && data.officialSupportWhatsapp.size() >= 7 && data.officialSupportWhatsapp.size() <= 30
+        && data.supportHoursStart is string && data.supportHoursStart.size() <= 10
+        && data.supportHoursEnd is string && data.supportHoursEnd.size() <= 10
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRentalEscrowLedger(data) {
+      return data.keys().hasAll([
+          'ledgerId', 'orderId', 'referenceCode', 'partnerUid', 'customerUid',
+          'entryType', 'direction', 'amountPkr', 'note', 'actorUid', 'actorRole', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'ledgerId', 'orderId', 'referenceCode', 'partnerUid', 'customerUid',
+          'entryType', 'direction', 'amountPkr', 'note', 'actorUid', 'actorRole', 'createdAt'
+        ])
+        && isValidId(data.ledgerId)
+        && isValidId(data.orderId)
+        && data.referenceCode is string && data.referenceCode.size() >= 5 && data.referenceCode.size() <= 20
+        && data.referenceCode.matches('^LTR-[0-9]{4,6}$')
+        && isValidId(data.partnerUid)
+        && isValidId(data.customerUid)
+        && data.entryType in [
+          'escrow_hold', 'platform_commission', 'partner_payout',
+          'late_fee_deduction', 'damage_deduction', 'customer_deposit_refund',
+          'cancellation_fee_retained', 'customer_cancellation_refund', 'sale_conversion_payout'
+        ]
+        && data.direction in ['debit', 'credit']
+        && data.amountPkr is number && data.amountPkr >= 0 && data.amountPkr <= 2000000
+        && data.note is string && data.note.size() >= 1 && data.note.size() <= 300
+        && isValidId(data.actorUid)
+        && data.actorRole in ['customer', 'partner', 'admin', 'system']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRentalCommissionAuditLog(data) {
+      return data.keys().hasAll([
+          'logId', 'adminUid', 'adminEmail',
+          'oldLaunchRentCommissionRate', 'newLaunchRentCommissionRate',
+          'oldStandardRentCommissionRate', 'newStandardRentCommissionRate',
+          'oldSaleCommissionRate', 'newSaleCommissionRate',
+          'oldCancellationFeePkr', 'newCancellationFeePkr',
+          'reason', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'logId', 'adminUid', 'adminEmail',
+          'oldLaunchRentCommissionRate', 'newLaunchRentCommissionRate',
+          'oldStandardRentCommissionRate', 'newStandardRentCommissionRate',
+          'oldSaleCommissionRate', 'newSaleCommissionRate',
+          'oldCancellationFeePkr', 'newCancellationFeePkr',
+          'reason', 'createdAt'
+        ])
+        && isValidId(data.logId)
+        && isValidId(data.adminUid)
+        && data.adminEmail is string && data.adminEmail.size() >= 3 && data.adminEmail.size() <= 120
+        && data.oldLaunchRentCommissionRate is number && data.oldLaunchRentCommissionRate >= 0 && data.oldLaunchRentCommissionRate <= 0.6
+        && data.newLaunchRentCommissionRate is number && data.newLaunchRentCommissionRate >= 0 && data.newLaunchRentCommissionRate <= 0.6
+        && data.oldStandardRentCommissionRate is number && data.oldStandardRentCommissionRate >= 0 && data.oldStandardRentCommissionRate <= 0.6
+        && data.newStandardRentCommissionRate is number && data.newStandardRentCommissionRate >= 0 && data.newStandardRentCommissionRate <= 0.6
+        && data.oldSaleCommissionRate is number && data.oldSaleCommissionRate >= 0 && data.oldSaleCommissionRate <= 0.6
+        && data.newSaleCommissionRate is number && data.newSaleCommissionRate >= 0 && data.newSaleCommissionRate <= 0.6
+        && data.oldCancellationFeePkr is number && data.oldCancellationFeePkr >= 0 && data.oldCancellationFeePkr <= 10000
+        && data.newCancellationFeePkr is number && data.newCancellationFeePkr >= 0 && data.newCancellationFeePkr <= 10000
+        && data.reason is string && data.reason.size() >= 3 && data.reason.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRentalMaskedCall(data) {
+      return data.keys().hasAll([
+          'callId', 'itemId', 'callerUid', 'calleeUid', 'callerRole',
+          'maskedBridgeLabel', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'callId', 'orderId', 'itemId', 'callerUid', 'calleeUid',
+          'callerRole', 'maskedBridgeLabel', 'status', 'createdAt'
+        ])
+        && isValidId(data.callId)
+        && (!('orderId' in data) || isValidId(data.orderId))
+        && isValidId(data.itemId)
+        && isValidId(data.callerUid)
+        && isValidId(data.calleeUid)
+        && data.callerRole in ['customer', 'partner']
+        && data.maskedBridgeLabel is string && data.maskedBridgeLabel.size() >= 2 && data.maskedBridgeLabel.size() <= 60
+        && data.status in ['initiated', 'ringing', 'connected', 'ended']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRentalPartnerStats(data) {
+      return data.keys().hasAll(['partnerUid', 'internalPartnerCode', 'verified', 'completedLaunchBookingsCount', 'updatedAt'])
+        && data.keys().hasOnly(['partnerUid', 'internalPartnerCode', 'verified', 'completedLaunchBookingsCount', 'updatedAt'])
+        && isValidId(data.partnerUid)
+        && data.internalPartnerCode is string && data.internalPartnerCode.size() >= 2 && data.internalPartnerCode.size() <= 30
+        && data.verified is bool
+        && data.completedLaunchBookingsCount is number && data.completedLaunchBookingsCount >= 0 && data.completedLaunchBookingsCount <= 1000000
+        && data.updatedAt is timestamp;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /workers/{workerId} {
+      allow get: if isAdmin() || (isSignedIn() && isValidId(workerId) && request.auth.uid == workerId);
+      allow list: if isAdmin();
+      allow create: if isValidId(workerId)
+        && isValidWorker(incoming())
+        && incoming().uid == workerId
+        && incoming().createdAt == request.time
+        && (!('updatedAt' in incoming()) || incoming().updatedAt == request.time)
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == workerId &&
+            incoming().active == false &&
+            (!('verified' in incoming()) || incoming().verified == false) &&
+            (!('status' in incoming()) || incoming().status == 'Pending Verification') &&
+            (!('rejectReason' in incoming()) || incoming().rejectReason == '') &&
+            !('adminNotes' in incoming())
+          )
+        );
+      allow update: if isValidId(workerId)
+        && isValidWorker(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && (!('updatedAt' in incoming().diff(existing()).affectedKeys()) || incoming().updatedAt == request.time)
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == workerId &&
+            existing().active == false &&
+            incoming().active == false &&
+            (!('verified' in incoming()) || incoming().verified == false) &&
+            (!('status' in incoming()) || incoming().status == 'Pending Verification') &&
+            (!('rejectReason' in incoming()) || incoming().rejectReason == '') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'name', 'phone', 'specialty', 'area', 'cnicNumber',
+              'payoutWallet', 'cnicFrontUrl', 'cnicBackUrl', 'selfieUrl',
+              'status', 'rejectReason', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(workerId);
+    }
+
+    match /activeWorkers/{workerId} {
+      allow get: if isValidId(workerId) && (isAdmin() || (isSignedIn() && request.auth.uid == workerId) || existing().active == true);
+      allow list: if isAdmin() || resource.data.active == true;
+      allow create: if isAdmin()
+        && isValidId(workerId)
+        && isValidActiveWorker(incoming())
+        && incoming().uid == workerId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(workerId)
+        && isValidActiveWorker(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isWorker() &&
+            existing().active == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['pendingJobsCount', 'updatedAt'])
+          ) ||
+          (
+            isVerifiedUser() &&
+            existing().active == true &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['pendingJobsCount', 'updatedAt']) &&
+            (
+              ('pendingJobsCount' in existing() && incoming().pendingJobsCount == existing().pendingJobsCount + 1) ||
+              (!('pendingJobsCount' in existing()) && incoming().pendingJobsCount == 1)
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(workerId);
+    }
+
+    match /bookedSlots/{slotId} {
+      allow get: if isSignedIn() && isValidSlotId(slotId);
+      allow list: if isSignedIn() && resource.data.bookedCount >= 0;
+      allow create: if isVerifiedUser()
+        && isValidSlotId(slotId)
+        && isValidBookedSlot(incoming())
+        && incoming().slotId == slotId
+        && incoming().bookedCount == 1
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/activeWorkers/$(incoming().workerUid));
+      allow update: if isValidSlotId(slotId)
+        && isValidBookedSlot(incoming())
+        && incoming().slotId == existing().slotId
+        && incoming().workerUid == existing().workerUid
+        && incoming().categoryId == existing().categoryId
+        && incoming().date == existing().date
+        && incoming().timeSlot == existing().timeSlot
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isWorker() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['bookedCount', 'updatedAt']) &&
+            incoming().bookedCount <= existing().bookedCount
+          ) ||
+          (
+            isVerifiedUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['bookedCount', 'updatedAt']) &&
+            (
+              incoming().bookedCount == existing().bookedCount + 1 ||
+              incoming().bookedCount == existing().bookedCount - 1
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidSlotId(slotId);
+    }
+
+    match /users/{userId} {
+      allow get: if isAdmin() || (isSignedIn() && isValidId(userId) && request.auth.uid == userId);
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().authMethod == existing().authMethod
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'email', 'phone', 'address',
+          'preferredContact', 'notificationsEnabled', 'avatarUrl', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    function isCustomerOwnerOfBooking(data) {
+      return isSignedIn() && (
+        data.userId == request.auth.uid ||
+        ('phone_number' in request.auth.token && (
+          ('phone' in data && data.phone == request.auth.token.phone_number) ||
+          ('customerPhone' in data && data.customerPhone == request.auth.token.phone_number)
+        )) ||
+        (request.auth.token.email != null &&
+          request.auth.token.email.matches('^\\d{7,15}@lahoretask\\.test$') && (
+            ('phone' in data && (
+              data.phone == ('+' + request.auth.token.email.split('@')[0]) ||
+              data.phone == request.auth.token.email.split('@')[0]
+            )) ||
+            ('customerPhone' in data && (
+              data.customerPhone == ('+' + request.auth.token.email.split('@')[0]) ||
+              data.customerPhone == request.auth.token.email.split('@')[0]
+            ))
+          ))
+      );
+    }
+
+    match /bookings/{bookingId} {
+      allow get: if isAdmin() || (isWorker() && existing().assignedWorkerUid == request.auth.uid) || (isValidId(bookingId) && isCustomerOwnerOfBooking(existing()));
+      allow list: if isAdmin() || (isWorker() && resource.data.assignedWorkerUid == request.auth.uid) || isCustomerOwnerOfBooking(resource.data);
+      allow create: if isVerifiedUser()
+        && isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'Upcoming'
+        && (!('workerProgress' in incoming()) || incoming().workerProgress == 'Pending')
+        && (!('workerAssignmentStatus' in incoming()) || incoming().workerAssignmentStatus in ['Assigned', 'Pending Admin Confirmation', 'Pending Confirmation / Auto-Assign Queue'])
+        && (!('assignedWorkerUid' in incoming()) || exists(/databases/$(database)/documents/activeWorkers/$(incoming().assignedWorkerUid)))
+        && !('customerRating' in incoming())
+        && !('customerReview' in incoming())
+        && !('adminNotes' in incoming())
+        && !('flaggedIssue' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(bookingId)
+        && isValidBooking(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (
+            isAdmin() &&
+            (!('workerUpdatedAt' in incoming().diff(existing()).affectedKeys()) || incoming().workerUpdatedAt == request.time) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'paymentStatus', 'assignedWorker',
+              'assignedWorkerUid', 'assignedWorkerVerified',
+              'workerAssignmentStatus', 'workerProgress', 'workerUpdatedAt',
+              'adminNotes', 'flaggedIssue', 'updatedAt'
+            ])
+          ) ||
+          (
+            isWorker() &&
+            existing().assignedWorkerUid == request.auth.uid &&
+            existing().status != 'Cancelled' &&
+            incoming().workerUpdatedAt == request.time &&
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['workerProgress', 'workerUpdatedAt', 'updatedAt'])
+              ) ||
+              (
+                incoming().workerProgress == 'Job Completed' &&
+                incoming().status == 'Completed' &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['workerProgress', 'workerUpdatedAt', 'status', 'updatedAt'])
+              )
+            )
+          ) ||
+          (
+            isVerifiedUser() &&
+            existing().userId == request.auth.uid &&
+            existing().status == 'Upcoming' &&
+            incoming().status == 'Cancelled' &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          ) ||
+          (
+            isVerifiedUser() &&
+            existing().userId == request.auth.uid &&
+            existing().status == 'Completed' &&
+            !('customerRating' in existing()) &&
+            incoming().customerRating is number &&
+            incoming().customerRating >= 1 &&
+            incoming().customerRating <= 5 &&
+            incoming().customerReview is string &&
+            incoming().feedbackSubmittedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'customerRating', 'customerReview', 'feedbackSubmittedAt', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(bookingId);
+    }
+
+    function isValidAdminFcmToken(data) {
+      return data.keys().hasAll(['uid', 'token', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'token', 'platform', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.token is string && data.token.size() >= 20 && data.token.size() <= 512
+        && (!('platform' in data) || (data.platform is string && data.platform.size() <= 40))
+        && data.updatedAt == request.time;
+    }
+
+    match /adminFcmTokens/{tokenId} {
+      allow get: if isAdmin() && isValidId(tokenId);
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(tokenId)
+        && isValidAdminFcmToken(incoming());
+      allow delete: if isAdmin() && isValidId(tokenId);
+    }
+
+    // =========================================================================
+    // WEDDING DRESS & JEWELLERY RENTAL MODULE COLLECTIONS
+    // =========================================================================
+
+    match /rental_items/{itemId} {
+      allow get: if isValidId(itemId) && (
+        isAdmin() ||
+        existing().status in ['active', 'currently_rented'] ||
+        (isSignedIn() && existing().partnerUid == request.auth.uid)
+      );
+      allow list: if isAdmin()
+        || resource.data.status in ['active', 'currently_rented']
+        || (isSignedIn() && resource.data.partnerUid == request.auth.uid);
+      allow create: if isValidId(itemId)
+        && isValidRentalItem(incoming())
+        && incoming().itemId == itemId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedRentalPartner(request.auth.uid) &&
+            incoming().partnerUid == request.auth.uid &&
+            incoming().status == 'pending_admin_review' &&
+            incoming().mediaComplianceVerified == false
+          )
+        );
+      allow update: if isValidId(itemId)
+        && isValidRentalItem(incoming())
+        && incoming().itemId == existing().itemId
+        && incoming().partnerUid == existing().partnerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedRentalPartner(request.auth.uid) &&
+            existing().partnerUid == request.auth.uid &&
+            (
+              (
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                existing().mediaComplianceVerified == true &&
+                incoming().status in ['active', 'currently_rented', 'inactive', 'sold']
+              ) ||
+              (
+                incoming().status == 'pending_admin_review' &&
+                incoming().mediaComplianceVerified == false &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'titleEn', 'titleUr', 'titleRoman',
+                  'descriptionEn', 'descriptionUr', 'descriptionRoman',
+                  'deliveryFee', 'photos', 'videoUrl', 'videoDurationSec',
+                  'size', 'color', 'deliveryEstimate', 'fulfillmentOptions',
+                  'status', 'mediaComplianceVerified', 'updatedAt'
+                ])
+              )
+            )
+          ) ||
+          (
+            isVerifiedUser() &&
+            (
+              (
+                existing().status == 'active' &&
+                incoming().status == 'currently_rented'
+              ) ||
+              (
+                existing().status == 'currently_rented' &&
+                incoming().status == 'active' &&
+                existing().mediaComplianceVerified == true
+              )
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    match /rental_partners/{partnerId} {
+      allow get: if isAdmin() || (isSignedIn() && isValidId(partnerId) && request.auth.uid == partnerId);
+      allow list: if isAdmin();
+      allow create: if isValidId(partnerId)
+        && isValidRentalPartner(incoming())
+        && incoming().partnerUid == partnerId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == partnerId &&
+            incoming().completedLaunchBookingsCount == 0 &&
+            incoming().verificationStatus == 'pending' &&
+            incoming().termsAcceptedAt == request.time &&
+            !('rejectReason' in incoming()) &&
+            !('adminNotes' in incoming()) &&
+            !('lastSettledOrderId' in incoming())
+          )
+        );
+      allow update: if isValidId(partnerId)
+        && isValidRentalPartner(incoming())
+        && incoming().partnerUid == existing().partnerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == partnerId &&
+            existing().verificationStatus != 'verified' &&
+            incoming().verificationStatus == 'pending' &&
+            incoming().completedLaunchBookingsCount == existing().completedLaunchBookingsCount &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'ownerName', 'phone', 'cnicNumber', 'ntnNumber',
+              'cnicFrontUrl', 'cnicBackUrl', 'selfieUrl',
+              'payoutAccount', 'verificationStatus', 'updatedAt'
+            ])
+          ) ||
+          (
+            isVerifiedUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'completedLaunchBookingsCount', 'lastSettledOrderId', 'updatedAt'
+            ]) &&
+            incoming().completedLaunchBookingsCount == existing().completedLaunchBookingsCount + 1 &&
+            'lastSettledOrderId' in incoming() &&
+            (!('lastSettledOrderId' in existing()) || incoming().lastSettledOrderId != existing().lastSettledOrderId) &&
+            get(/databases/$(database)/documents/rental_orders/$(incoming().lastSettledOrderId)).data.partnerUid == partnerId &&
+            get(/databases/$(database)/documents/rental_orders/$(incoming().lastSettledOrderId)).data.escrowStatus == 'held_in_escrow' &&
+            getAfter(/databases/$(database)/documents/rental_orders/$(incoming().lastSettledOrderId)).data.escrowStatus in ['settled_returned', 'settled_sold']
+          )
+        );
+      allow delete: if isAdmin() && isValidId(partnerId);
+    }
+
+    match /customer_kyc/{userId} {
+      allow get: if isAdmin() || (isSignedIn() && isValidId(userId) && request.auth.uid == userId);
+      allow list: if isAdmin();
+      allow create: if isValidId(userId)
+        && isValidCustomerKyc(incoming())
+        && incoming().userId == userId
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            incoming().kycStatus == 'pending_verification' &&
+            !('rejectReason' in incoming()) &&
+            !('verifiedAt' in incoming()) &&
+            !('verifiedByAdminUid' in incoming())
+          )
+        );
+      allow update: if isValidId(userId)
+        && isValidCustomerKyc(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            request.auth.uid == userId &&
+            existing().kycStatus != 'verified' &&
+            incoming().kycStatus == 'pending_verification' &&
+            !('rejectReason' in incoming()) &&
+            !('verifiedAt' in incoming()) &&
+            !('verifiedByAdminUid' in incoming()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'phone', 'cnicNumber', 'cnicFrontUrl',
+              'cnicBackUrl', 'liveSelfieUrl', 'kycStatus', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /rental_orders/{orderId} {
+      allow get: if isAdmin() || (
+        isSignedIn() && isValidId(orderId) && (
+          existing().customerUid == request.auth.uid ||
+          existing().partnerUid == request.auth.uid
+        )
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.customerUid == request.auth.uid ||
+          resource.data.partnerUid == request.auth.uid
+        )
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(orderId)
+        && isValidRentalOrder(incoming())
+        && incoming().orderId == orderId
+        && incoming().customerUid == request.auth.uid
+        && isCustomerKycVerified(request.auth.uid)
+        && exists(/databases/$(database)/documents/rental_partners/$(incoming().partnerUid))
+        && isVerifiedRentalPartner(incoming().partnerUid)
+        && exists(/databases/$(database)/documents/rental_items/$(incoming().itemId))
+        && get(/databases/$(database)/documents/rental_items/$(incoming().itemId)).data.status == 'active'
+        && get(/databases/$(database)/documents/rental_items/$(incoming().itemId)).data.partnerUid == incoming().partnerUid
+        && get(/databases/$(database)/documents/rental_items/$(incoming().itemId)).data.subCategory == incoming().subCategory
+        && hasValidOrderTotalsAndCommission(
+          incoming(),
+          get(/databases/$(database)/documents/rental_items/$(incoming().itemId)).data
+        )
+        && (incoming().subCategory != 'bridal_jewellery' || incoming().jewelleryDisclaimerChecked == true)
+        && (
+          (incoming().orderStatus == 'awaiting_escrow_payment' && incoming().escrowStatus == 'awaiting_payment') ||
+          (incoming().orderStatus == 'escrow_locked' && incoming().escrowStatus == 'held_in_escrow' && 'transactionId' in incoming())
+        )
+        && incoming().inspectionStatus == 'not_started'
+        && !('cancelledAt' in incoming())
+        && !('cancellationFee' in incoming())
+        && !('adminResolutionNotes' in incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(orderId)
+        && isValidRentalOrder(incoming())
+        && incoming().orderId == existing().orderId
+        && incoming().referenceCode == existing().referenceCode
+        && incoming().itemId == existing().itemId
+        && incoming().subCategory == existing().subCategory
+        && incoming().partnerUid == existing().partnerUid
+        && incoming().customerUid == existing().customerUid
+        && incoming().orderType == existing().orderType
+        && incoming().rentAmount == existing().rentAmount
+        && incoming().depositAmount == existing().depositAmount
+        && incoming().salePrice == existing().salePrice
+        && incoming().deliveryFee == existing().deliveryFee
+        && incoming().totalPaidInApp == existing().totalPaidInApp
+        && incoming().commissionRate == existing().commissionRate
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            existing().customerUid == request.auth.uid &&
+            (
+              // C1: Lock in-app escrow payment
+              (
+                existing().orderStatus == 'awaiting_escrow_payment' &&
+                incoming().orderStatus == 'escrow_locked' &&
+                incoming().escrowStatus == 'held_in_escrow' &&
+                'transactionId' in incoming() &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'orderStatus', 'escrowStatus', 'transactionId', 'updatedAt'
+                ])
+              ) ||
+              // C2: Cancel BEFORE delivery (Cancellation Fee from live config or Rs. 500)
+              (
+                existing().orderStatus in ['awaiting_escrow_payment', 'escrow_locked'] &&
+                incoming().orderStatus == 'cancelled' &&
+                incoming().escrowStatus == 'cancelled_refunded' &&
+                incoming().cancellationFee == (
+                  exists(/databases/$(database)/documents/rental_platform_config/default)
+                    ? get(/databases/$(database)/documents/rental_platform_config/default).data.cancellationFeePkr
+                    : 500
+                ) &&
+                incoming().cancelledAt == request.time &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'orderStatus', 'escrowStatus', 'cancellationFee',
+                  'cancelledAt', 'cancellationRefundAmount',
+                  'customerRefundAmount', 'updatedAt'
+                ])
+              ) ||
+              // C3: Customer submits return handover video -> starts 6h inspection window
+              (
+                existing().orderStatus in ['active_rental_72h', 'overdue'] &&
+                'returnHandoverVideoUrl' in incoming() &&
+                isHttpsUrl(incoming().returnHandoverVideoUrl) &&
+                incoming().returnedAt == request.time &&
+                incoming().inspectionStartedAt == request.time &&
+                incoming().inspectionStatus == 'pending_6h' &&
+                incoming().orderStatus == 'return_submitted_6h_inspect' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'returnHandoverVideoUrl', 'returnedAt', 'inspectionStartedAt',
+                  'inspectionDeadlineAt', 'inspectionStatus', 'lateDaysCount',
+                  'lateFeeDeducted', 'orderStatus', 'updatedAt'
+                ])
+              ) ||
+              // C4: Trigger 6h Inspection Auto-Approval Protection after deadline
+              (
+                existing().orderStatus == 'return_submitted_6h_inspect' &&
+                existing().inspectionStatus == 'pending_6h' &&
+                'inspectionDeadlineAt' in existing() &&
+                request.time >= existing().inspectionDeadlineAt &&
+                incoming().inspectionStatus == 'auto_approved_timeout' &&
+                incoming().orderStatus == 'completed_returned' &&
+                incoming().escrowStatus == 'settled_returned' &&
+                incoming().refundCompletedAt == request.time &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'inspectionStatus', 'orderStatus', 'escrowStatus',
+                  'platformCommissionAmount', 'partnerPayoutAmount',
+                  'customerRefundAmount', 'refundCompletedAt', 'updatedAt'
+                ])
+              )
+            )
+          ) ||
+          (
+            isVerifiedRentalPartner(request.auth.uid) &&
+            existing().partnerUid == request.auth.uid &&
+            (
+              // P1a: Dispatch Packing Video for Partner Delivery -> 'dispatched'
+              (
+                existing().orderStatus == 'escrow_locked' &&
+                existing().fulfillmentMethod == 'partner_delivery' &&
+                'dispatchPackingVideoUrl' in incoming() &&
+                isHttpsUrl(incoming().dispatchPackingVideoUrl) &&
+                incoming().orderStatus == 'dispatched' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'dispatchPackingVideoUrl', 'orderStatus', 'updatedAt'
+                ])
+              ) ||
+              // P1b: Mark Delivered (starts exact 72h timer)
+              (
+                existing().orderStatus == 'dispatched' &&
+                existing().fulfillmentMethod == 'partner_delivery' &&
+                incoming().handoverTimestamp == request.time &&
+                'returnDeadlineAt' in incoming() &&
+                incoming().orderStatus == 'active_rental_72h' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'handoverTimestamp', 'returnDeadlineAt', 'orderStatus', 'updatedAt'
+                ])
+              ) ||
+              // P2a: Mark Ready for Self-Pickup
+              (
+                existing().orderStatus == 'escrow_locked' &&
+                existing().fulfillmentMethod == 'customer_self_pickup' &&
+                incoming().orderStatus == 'ready_for_pickup' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'orderStatus', 'updatedAt'
+                ])
+              ) ||
+              // P2b: Self-Pickup Handover (Condition Video + Customer CNIC + Live Photo, starts 72h timer)
+              (
+                existing().orderStatus in ['escrow_locked', 'ready_for_pickup'] &&
+                existing().fulfillmentMethod == 'customer_self_pickup' &&
+                'pickupConditionVideoUrl' in incoming() &&
+                'pickupCustomerCnicPhotoUrl' in incoming() &&
+                'pickupCustomerLivePhotoUrl' in incoming() &&
+                isHttpsUrl(incoming().pickupConditionVideoUrl) &&
+                isHttpsUrl(incoming().pickupCustomerCnicPhotoUrl) &&
+                isHttpsUrl(incoming().pickupCustomerLivePhotoUrl) &&
+                incoming().handoverTimestamp == request.time &&
+                'returnDeadlineAt' in incoming() &&
+                incoming().orderStatus == 'active_rental_72h' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'pickupConditionVideoUrl', 'pickupCustomerCnicPhotoUrl',
+                  'pickupCustomerLivePhotoUrl', 'handoverTimestamp',
+                  'returnDeadlineAt', 'orderStatus', 'updatedAt'
+                ])
+              ) ||
+              // P3: 6h Inspection Approve Return
+              (
+                existing().orderStatus == 'return_submitted_6h_inspect' &&
+                existing().inspectionStatus == 'pending_6h' &&
+                incoming().inspectionStatus == 'partner_approved' &&
+                incoming().orderStatus == 'completed_returned' &&
+                incoming().escrowStatus == 'settled_returned' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'inspectionStatus', 'orderStatus', 'escrowStatus',
+                  'platformCommissionAmount', 'partnerPayoutAmount',
+                  'customerRefundAmount', 'refundCompletedAt', 'updatedAt'
+                ])
+              ) ||
+              // P4: 6h Inspection Report Damage Dispute
+              (
+                existing().orderStatus == 'return_submitted_6h_inspect' &&
+                existing().inspectionStatus == 'pending_6h' &&
+                incoming().inspectionStatus == 'disputed_damage' &&
+                incoming().orderStatus == 'disputed' &&
+                'damageClaimAmount' in incoming() && incoming().damageClaimAmount > 0 &&
+                'damageProofUrls' in incoming() && incoming().damageProofUrls.size() >= 1 &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'inspectionStatus', 'orderStatus', 'damageClaimAmount',
+                  'damageProofUrls', 'damageRepairReceiptUrl', 'updatedAt'
+                ])
+              ) ||
+              // P5: Non-Return after 72h deadline -> sold_no_return
+              (
+                existing().orderStatus in ['active_rental_72h', 'overdue'] &&
+                'returnDeadlineAt' in existing() &&
+                request.time > existing().returnDeadlineAt &&
+                incoming().orderStatus == 'sold_no_return' &&
+                incoming().escrowStatus == 'settled_sold' &&
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'orderStatus', 'escrowStatus', 'platformCommissionAmount',
+                  'partnerPayoutAmount', 'customerRefundAmount', 'updatedAt'
+                ])
+              )
+            )
+          )
+        );
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    match /rental_platform_config/{configId} {
+      allow get: if isValidId(configId) && (isAdmin() || resource == null || configId == 'default');
+      allow list: if isAdmin();
+      allow create, update: if isAdmin()
+        && isValidId(configId)
+        && isValidRentalPlatformConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(configId);
+    }
+
+    match /rental_escrow_ledger/{ledgerId} {
+      allow get: if isAdmin() || (
+        isSignedIn() && isValidId(ledgerId) && (
+          existing().customerUid == request.auth.uid ||
+          existing().partnerUid == request.auth.uid
+        )
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.customerUid == request.auth.uid ||
+          resource.data.partnerUid == request.auth.uid
+        )
+      );
+      allow create: if isValidId(ledgerId)
+        && isValidRentalEscrowLedger(incoming())
+        && incoming().ledgerId == ledgerId
+        && incoming().createdAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            incoming().actorUid == request.auth.uid &&
+            existsAfter(/databases/$(database)/documents/rental_orders/$(incoming().orderId))
+          )
+        );
+      allow update, delete: if false;
+    }
+
+    match /rental_commission_audit_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(logId)
+        && isValidRentalCommissionAuditLog(incoming())
+        && incoming().logId == logId
+        && incoming().adminUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /rental_masked_calls/{callId} {
+      allow get: if isAdmin() || (
+        isSignedIn() && isValidId(callId) && (
+          existing().callerUid == request.auth.uid ||
+          existing().calleeUid == request.auth.uid
+        )
+      );
+      allow list: if isAdmin() || (
+        isSignedIn() && (
+          resource.data.callerUid == request.auth.uid ||
+          resource.data.calleeUid == request.auth.uid
+        )
+      );
+      allow create: if isVerifiedUser()
+        && isValidId(callId)
+        && isValidRentalMaskedCall(incoming())
+        && incoming().callId == callId
+        && incoming().callerUid == request.auth.uid
+        && incoming().status == 'initiated'
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(callId)
+        && isValidRentalMaskedCall(incoming())
+        && incoming().callId == existing().callId
+        && incoming().callerUid == existing().callerUid
+        && incoming().calleeUid == existing().calleeUid
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            (existing().callerUid == request.auth.uid || existing().calleeUid == request.auth.uid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(callId);
+    }
+
+    match /rental_partner_stats/{partnerId} {
+      allow get: if isValidId(partnerId) && (isAdmin() || existing().verified == true || (isSignedIn() && request.auth.uid == partnerId));
+      allow list: if isAdmin() || resource.data.verified == true;
+      allow create: if isAdmin()
+        && isValidId(partnerId)
+        && isValidRentalPartnerStats(incoming())
+        && incoming().partnerUid == partnerId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(partnerId)
+        && isValidRentalPartnerStats(incoming())
+        && incoming().partnerUid == existing().partnerUid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            isVerifiedUser() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['completedLaunchBookingsCount', 'updatedAt']) &&
+            incoming().completedLaunchBookingsCount == existing().completedLaunchBookingsCount + 1 &&
+            incoming().completedLaunchBookingsCount == getAfter(/databases/$(database)/documents/rental_partners/$(partnerId)).data.completedLaunchBookingsCount
+          )
+        );
+      allow delete: if isAdmin() && isValidId(partnerId);
+    }
+
+    // ===== Safe In-App Bidding, Masked Chat, Escrow & OTP Safety Rules =====
+    function isJobEscrowUnlocked(jobData) {
+      return jobData.escrowStatus in ['held_in_escrow', 'released', 'disputed'];
+    }
+
+    function isVerifiedServicePartner() {
+      return isWorker();
+    }
+
+    function isValidServiceJobCreate(data, jobId) {
+      return data.keys().hasAll([
+          'jobId', 'referenceCode', 'categoryId', 'subCategoryId', 'subCategoryTitle',
+          'issueTitle', 'issueDescription', 'photos', 'lahoreArea', 'preferredDate',
+          'preferredTime', 'customerUid', 'customerFirstName', 'status', 'escrowStatus',
+          'bidsCount', 'platformFeeRate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'jobId', 'referenceCode', 'categoryId', 'subCategoryId', 'subCategoryTitle',
+          'issueTitle', 'issueDescription', 'photos', 'voiceNoteUrl', 'voiceNoteDurationSec',
+          'autoDetectedCategory', 'lahoreArea', 'preferredDate', 'preferredTime',
+          'customerUid', 'userId', 'phone', 'customerFirstName', 'status', 'escrowStatus',
+          'bidsCount', 'platformFeeRate', 'createdAt', 'updatedAt'
+        ])
+        && data.jobId == jobId
+        && data.customerUid == request.auth.uid
+        && (!('userId' in data) || data.userId == request.auth.uid)
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 30))
+        && data.categoryId in ['handyman', 'solar', 'carwash', 'courier']
+        && data.customerFirstName is string && data.customerFirstName.size() >= 1 && data.customerFirstName.size() <= 32
+        && data.lahoreArea is string && data.lahoreArea.size() >= 2 && data.lahoreArea.size() <= 60
+        && data.issueTitle is string && data.issueTitle.size() >= 3 && data.issueTitle.size() <= 120
+        && data.issueDescription is string && data.issueDescription.size() >= 3 && data.issueDescription.size() <= 1000
+        && data.photos is list && data.photos.size() <= 3
+        && (!('voiceNoteUrl' in data) || isHttpsUrl(data.voiceNoteUrl))
+        && (!('voiceNoteDurationSec' in data) || (data.voiceNoteDurationSec is number && data.voiceNoteDurationSec >= 1 && data.voiceNoteDurationSec <= 180))
+        && (!('autoDetectedCategory' in data) || data.autoDetectedCategory is bool)
+        && data.status == 'open_for_bids'
+        && data.escrowStatus == 'not_funded'
+        && data.bidsCount == 0
+        && data.platformFeeRate == 0.2
+        && data.createdAt == request.time
+        && data.updatedAt == request.time;
+    }
+
+    function isCustomerOwnerOfJob(data) {
+      return isSignedIn() && (
+        data.customerUid == request.auth.uid ||
+        ('userId' in data && data.userId == request.auth.uid) ||
+        ('phone_number' in request.auth.token && 'phone' in data && data.phone == request.auth.token.phone_number) ||
+        (request.auth.token.email != null &&
+          request.auth.token.email.matches('^\\d{7,15}@lahoretask\\.test$') &&
+          'phone' in data && (
+            data.phone == ('+' + request.auth.token.email.split('@')[0]) ||
+            data.phone == request.auth.token.email.split('@')[0]
+          ))
+      );
+    }
+
+    match /service_job_requests/{jobId} {
+      allow get: if isValidId(jobId) && (
+        isAdmin() ||
+        isCustomerOwnerOfJob(existing()) ||
+        (isSignedIn() && (
+          existing().acceptedPartnerUid == request.auth.uid ||
+          existing().partnerId == request.auth.uid ||
+          (existing().status in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids', 'Rate Sent', 'rate_sent'] && isVerifiedServicePartner())
+        ))
+      );
+      allow list: if isAdmin() ||
+        isCustomerOwnerOfJob(resource.data) ||
+        (isSignedIn() && (
+          resource.data.acceptedPartnerUid == request.auth.uid ||
+          resource.data.partnerId == request.auth.uid ||
+          (resource.data.status in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids', 'Rate Sent', 'rate_sent'] && isVerifiedServicePartner())
+        ));
+      allow create: if isSignedIn()
+        && isValidId(jobId)
+        && isValidServiceJobCreate(incoming(), jobId);
+      allow update: if isValidId(jobId) && (
+        isAdmin() ||
+        // Customer accepts/rejects partner rate, accepts bid, funds 20% escrow advance, approves revised quote, releases, disputes, or rates
+        (isCustomerOwnerOfJob(existing()) &&
+          incoming().customerUid == existing().customerUid &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'escrowStatus', 'partnerRate', 'partnerId', 'partnerName',
+            'acceptedBidId', 'acceptedPartnerUid',
+            'acceptedPartnerName', 'acceptedPartnerVerified', 'baseBidAmount',
+            'agreedAmount', 'revisedQuotesTotal', 'escrowAdvancePercent',
+            'escrowAdvanceAmount', 'remainingAfterWorkAmount', 'platformFeeRate',
+            'platformFeeAmount', 'partnerPayoutAmount', 'bidLockExpiresAt', 'paymentMethod',
+            'escrowTransactionId', 'escrowPaidAt', 'customerConfirmedAt', 'releasedAt',
+            'disputeReason', 'disputedAt', 'disputedByUid',
+            'customerRating', 'customerReview', 'feedbackSubmittedAt', 'photos', 'updatedAt'
+          ]) &&
+          (!('escrowStatus' in incoming().diff(existing()).affectedKeys()) ||
+            incoming().escrowStatus in ['not_funded', 'awaiting_verification', 'disputed'] ||
+            (incoming().escrowStatus == 'released' &&
+              existing().status == 'completed_awaiting_release' &&
+              existing().escrowStatus == 'held_in_escrow'))
+        ) ||
+        // Verified partner sends rate directly on Pending / open job
+        (isVerifiedServicePartner() &&
+          existing().status in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids', 'Rate Sent', 'rate_sent'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'partnerRate', 'partnerId', 'partnerName', 'status', 'updatedAt'
+          ]) &&
+          incoming().partnerId == request.auth.uid &&
+          incoming().partnerRate is number &&
+          incoming().partnerRate >= 1 &&
+          incoming().partnerRate <= 1000000 &&
+          incoming().status == 'Rate Sent'
+        ) ||
+        // Verified partner increments bidsCount when placing a bid
+        (isVerifiedServicePartner() && existing().status in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids'] &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['bidsCount', 'updatedAt']) &&
+          incoming().bidsCount == existing().bidsCount + 1
+        ) ||
+        // Accepted partner updates Start/Complete OTP verification (validated against private/otp) or uploads Before/After photos
+        (isVerifiedServicePartner() && existing().acceptedPartnerUid == request.auth.uid && (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['startOtpAttempt', 'startOtpVerifiedAt', 'status', 'updatedAt']) &&
+            incoming().status == 'in_progress' &&
+            incoming().startOtpAttempt == get(/databases/$(database)/documents/service_job_requests/$(jobId)/private/otp).data.startOtp
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['completeOtpAttempt', 'completeOtpVerifiedAt', 'updatedAt']) &&
+            incoming().completeOtpAttempt == get(/databases/$(database)/documents/service_job_requests/$(jobId)/private/otp).data.completeOtp
+          ) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['beforeWorkPhotoUrl', 'beforeWorkUploadedAt', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['afterWorkPhotoUrl', 'afterWorkUploadedAt', 'autoReleaseAt', 'status', 'updatedAt'])
+        ))
+      );
+      allow delete: if isAdmin() && isValidId(jobId);
+
+      // Private address & customerPhone subcollection (enforces privacy during bidding)
+      match /private/escrow_details {
+        allow get: if isValidId(jobId) && (
+          isAdmin() || (
+            isSignedIn() && (
+              get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid ||
+              (
+                get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.acceptedPartnerUid == request.auth.uid &&
+                get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.status in ['escrow_confirmed', 'in_progress', 'completed_awaiting_release', 'released', 'disputed'] &&
+                isJobEscrowUnlocked(get(/databases/$(database)/documents/service_job_requests/$(jobId)).data)
+              )
+            )
+          )
+        );
+        allow list: if false;
+        allow create, update: if isValidId(jobId) && (
+          isAdmin() || (
+            isSignedIn() &&
+            incoming().jobId == jobId &&
+            incoming().keys().hasAll(['jobId', 'fullAddress', 'updatedAt']) &&
+            incoming().keys().hasOnly(['jobId', 'area', 'address', 'fullAddress', 'customerPhone', 'contactlessNotes', 'updatedAt']) &&
+            incoming().fullAddress is string && incoming().fullAddress.size() >= 1 && incoming().fullAddress.size() <= 200 &&
+            (!('address' in incoming()) || (incoming().address is string && incoming().address.size() <= 200)) &&
+            (!('area' in incoming()) || (incoming().area is string && incoming().area.size() <= 60)) &&
+            (!('customerPhone' in incoming()) || (incoming().customerPhone is string && incoming().customerPhone.size() <= 30)) &&
+            (!('contactlessNotes' in incoming()) || (incoming().contactlessNotes is string && incoming().contactlessNotes.size() <= 240)) &&
+            incoming().updatedAt == request.time &&
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid
+          )
+        );
+        allow delete: if isAdmin() && isValidId(jobId);
+      }
+
+      // Private 4-digit Start/Complete OTP secrets (ONLY Customer & Admin can read — Partner verifies via rule!)
+      match /private/otp {
+        allow get: if isAdmin() || (
+          isSignedIn() &&
+          get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid
+        );
+        allow list: if false;
+        allow create, update: if isAdmin() || (
+          isSignedIn() &&
+          get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid &&
+          incoming().startOtp is string && incoming().startOtp.size() == 4 &&
+          incoming().completeOtp is string && incoming().completeOtp.size() == 4
+        );
+        allow delete: if isAdmin();
+      }
+
+      // Structured Partner Bids
+      match /bids/{bidId} {
+        allow get: if isValidId(bidId) && (
+          isAdmin() ||
+          (isSignedIn() && (
+            existing().partnerUid == request.auth.uid ||
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid
+          ))
+        );
+        allow list: if isAdmin() || (
+          isSignedIn() && (
+            resource.data.partnerUid == request.auth.uid ||
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid
+          )
+        );
+        allow create: if isValidId(bidId)
+          && isVerifiedServicePartner()
+          && incoming().partnerUid == request.auth.uid
+          && incoming().bidId == bidId
+          && incoming().jobId == jobId
+          && incoming().bidAmount is number && incoming().bidAmount >= 200 && incoming().bidAmount <= 500000
+          && incoming().status == 'pending'
+          && get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.status in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids'];
+        allow update: if isValidId(bidId) && (
+          isAdmin() || (
+            isSignedIn() &&
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+          )
+        );
+        allow delete: if isAdmin() && isValidId(bidId);
+      }
+
+      // On-site Revised Quotes (No outside cash — Customer approves & updates Escrow)
+      match /revised_quotes/{quoteId} {
+        allow get, list: if isAdmin() || (
+          isSignedIn() && (
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid ||
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.acceptedPartnerUid == request.auth.uid
+          )
+        );
+        allow create: if isValidId(quoteId)
+          && isVerifiedServicePartner()
+          && get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.acceptedPartnerUid == request.auth.uid
+          && incoming().partnerUid == request.auth.uid
+          && incoming().additionalAmount is number && incoming().additionalAmount >= 100 && incoming().additionalAmount <= 250000
+          && incoming().status == 'pending_customer_approval';
+        allow update: if isValidId(quoteId) && (
+          isAdmin() || (
+            isSignedIn() &&
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'escrowTopUpMethod', 'escrowTopUpTransactionId', 'approvedAt', 'updatedAt'
+            ])
+          )
+        );
+        allow delete: if isAdmin() && isValidId(quoteId);
+      }
+
+      // Masked In-App Chat (ONLY open after Escrow is confirmed)
+      match /chat_messages/{messageId} {
+        allow get, list: if isAdmin() || (
+          isSignedIn() &&
+          isJobEscrowUnlocked(get(/databases/$(database)/documents/service_job_requests/$(jobId)).data) && (
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid ||
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.acceptedPartnerUid == request.auth.uid
+          )
+        );
+        allow create: if isValidId(messageId)
+          && isSignedIn()
+          && incoming().senderUid == request.auth.uid
+          && incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 600
+          && isJobEscrowUnlocked(get(/databases/$(database)/documents/service_job_requests/$(jobId)).data)
+          && (
+            isAdmin() ||
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.customerUid == request.auth.uid ||
+            get(/databases/$(database)/documents/service_job_requests/$(jobId)).data.acceptedPartnerUid == request.auth.uid
+          );
+        allow update, delete: if false;
+      }
+    }
+  }
+}

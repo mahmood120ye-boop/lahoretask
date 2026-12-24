@@ -1,0 +1,998 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  KeyRound,
+  Loader2,
+  Lock,
+  MessageCircle,
+  Mic,
+  Plus,
+  ShieldCheck,
+  Star,
+} from 'lucide-react';
+import { formatAreaOptionLabel, formatPKR } from '../../data/services';
+import { extractFirestoreErrorMessage } from '../../firebase';
+import {
+  computeHandymanEscrowAdvance,
+  formatTimeAgo,
+  getJobCategoryDisplayName,
+  isJobTimeExpired,
+} from '../../utils/handymanAutoDetect';
+import {
+  customerAcceptBid,
+  customerApproveRevisedQuote,
+  customerCancelOpenJob,
+  customerConfirmAndReleaseEscrow,
+  customerDeleteOpenJob,
+  customerRateCompletedJob,
+  customerRejectRevisedQuote,
+  customerSubmitEscrowPayment,
+  fetchEscrowDetails,
+  fetchJobOtpSecrets,
+  raiseJobDispute,
+  subscribeBidsForJob,
+  subscribeCustomerServiceJobs,
+  subscribeRevisedQuotes,
+} from '../../services/jobsService';
+import { buildOfficialWhatsappSupportUrl } from '../../services/rentalService';
+import { LanguageMode, UserProfile } from '../../types';
+import {
+  ServiceJobBid,
+  ServiceJobEscrowDetails,
+  ServiceJobOtpSecrets,
+  ServiceJobRequest,
+  ServiceJobRevisedQuote,
+} from '../../types/jobs';
+import { MaskedJobChatModal } from './MaskedJobChatModal';
+import { PostJobRequestModal } from './PostJobRequestModal';
+import { ManualEscrowPaymentSection } from '../ManualEscrowPaymentSection';
+import { PhotoLightboxModal } from '../PhotoLightboxModal';
+import { VerifiedBadge } from '../VerifiedBadge';
+
+interface CustomerBiddingJobsPanelProps {
+  currentUser: UserProfile | null;
+  language: LanguageMode;
+  onRequireLogin: () => void;
+  hideHeaderPostButton?: boolean;
+  recentJobs?: ServiceJobRequest[];
+  onJobPosted?: (job: ServiceJobRequest) => void;
+}
+
+function formatCountdown(targetIso?: string): string {
+  if (!targetIso) return '';
+  const diff = new Date(targetIso).getTime() - Date.now();
+  if (diff <= 0) return '00:00:00';
+  const h = Math.floor(diff / 3600000);
+  const m = Math.floor((diff % 3600000) / 60000);
+  const s = Math.floor((diff % 60000) / 1000);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> = ({
+  currentUser,
+  language,
+  onRequireLogin,
+  hideHeaderPostButton = false,
+  recentJobs = [],
+  onJobPosted,
+}) => {
+  const isUr = language === 'ur';
+  const [jobs, setJobs] = useState<ServiceJobRequest[]>([]);
+  const [bidsByJob, setBidsByJob] = useState<Record<string, ServiceJobBid[]>>({});
+  const [quotesByJob, setQuotesByJob] = useState<Record<string, ServiceJobRevisedQuote[]>>({});
+  const [otpsByJob, setOtpsByJob] = useState<Record<string, ServiceJobOtpSecrets>>({});
+  const [escrowDetailsByJob, setEscrowDetailsByJob] = useState<
+    Record<string, ServiceJobEscrowDetails>
+  >({});
+  const [isPostOpen, setIsPostOpen] = useState(false);
+  const [chatJob, setChatJob] = useState<ServiceJobRequest | null>(null);
+  const [lightbox, setLightbox] = useState<{ url: string; caption?: string } | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
+  const [, setTick] = useState(0);
+
+  // Inline Escrow form state per job
+  const [payMethodByJob, setPayMethodByJob] = useState<Record<string, 'JazzCash' | 'EasyPaisa'>>({});
+  const [tidByJob, setTidByJob] = useState<Record<string, string>>({});
+  const [senderMobileByJob, setSenderMobileByJob] = useState<Record<string, string>>({});
+  const [txnErrorByJob, setTxnErrorByJob] = useState<Record<string, string>>({});
+  const [quoteTidById, setQuoteTidById] = useState<Record<string, string>>({});
+  const [disputeByJob, setDisputeByJob] = useState<Record<string, string>>({});
+  const [showDisputeJobId, setShowDisputeJobId] = useState<string | null>(null);
+  const [ratingByJob, setRatingByJob] = useState<Record<string, number>>({});
+  const [reviewByJob, setReviewByJob] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setJobs([]);
+    setBidsByJob({});
+    setQuotesByJob({});
+    setOtpsByJob({});
+    setErrorMsg('');
+    setInfoMsg('');
+    if (!currentUser?.id) return;
+    const unsub = subscribeCustomerServiceJobs(
+      currentUser.id,
+      setJobs,
+      (err) => {
+        setErrorMsg(`Firestore error loading jobs: ${extractFirestoreErrorMessage(err)}`);
+      },
+      currentUser.phone
+    );
+    return () => unsub();
+  }, [currentUser?.id, currentUser?.phone]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((n) => n + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const unsubs: (() => void)[] = [];
+    jobs.forEach((job) => {
+      unsubs.push(
+        subscribeBidsForJob(job.jobId, (bids) => {
+          setBidsByJob((prev) => ({ ...prev, [job.jobId]: bids }));
+        })
+      );
+      unsubs.push(
+        subscribeRevisedQuotes(job.jobId, (quotes) => {
+          setQuotesByJob((prev) => ({ ...prev, [job.jobId]: quotes }));
+        })
+      );
+      if (
+        (job.escrowStatus === 'held_in_escrow' || job.status === 'in_progress') &&
+        !otpsByJob[job.jobId]
+      ) {
+        void fetchJobOtpSecrets(job.jobId).then((secrets) => {
+          if (secrets) {
+            setOtpsByJob((prev) => ({ ...prev, [job.jobId]: secrets }));
+          }
+        });
+      }
+      if (!escrowDetailsByJob[job.jobId]) {
+        void fetchEscrowDetails(job.jobId).then((details) => {
+          if (details) {
+            setEscrowDetailsByJob((prev) => ({ ...prev, [job.jobId]: details }));
+          }
+        });
+      }
+    });
+    return () => unsubs.forEach((u) => u());
+  }, [jobs, otpsByJob, escrowDetailsByJob]);
+
+  const displayedJobs = useMemo(() => {
+    const byKey = new Map<string, ServiceJobRequest>();
+    // Merge listener results + server-confirmed newly posted jobs (never unconfirmed drafts)
+    [...jobs, ...recentJobs].forEach((j) => {
+      const dedupKey = j.referenceCode || j.jobId;
+      const existing = byKey.get(dedupKey);
+      if (!existing || (existing.photos.length === 0 && j.photos.length > 0)) {
+        byKey.set(dedupKey, j);
+      }
+    });
+    return Array.from(byKey.values()).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+  }, [jobs, recentJobs]);
+
+  const runAction = async (id: string, fn: () => Promise<void>, successText: string) => {
+    setErrorMsg('');
+    setInfoMsg('');
+    setBusyId(id);
+    try {
+      await fn();
+      setInfoMsg(successText);
+    } catch (err) {
+      setErrorMsg(`Firestore error: ${extractFirestoreErrorMessage(err)}`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <section className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="font-display text-lg sm:text-xl font-bold text-white">
+            {isUr ? 'Mere Kaam' : 'My Jobs'}
+          </h2>
+          <p className="text-xs text-slate-400">
+            {isUr
+              ? 'Pay 20% advance in Escrow to confirm booking, remaining 80% after work completion.'
+              : 'Pay 20% advance in Escrow to confirm booking, remaining 80% after work completion.'}
+          </p>
+        </div>
+        {!hideHeaderPostButton && (
+          <button
+            type="button"
+            onClick={() => (currentUser ? setIsPostOpen(true) : onRequireLogin())}
+            className="min-h-[42px] px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isUr ? 'Rate Lagwayein' : 'Get Rates'}</span>
+          </button>
+        )}
+      </div>
+
+      {errorMsg && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-red-950/75 border border-red-500/65 text-xs sm:text-sm font-semibold text-red-100"
+        >
+          {errorMsg}
+        </div>
+      )}
+      {infoMsg && (
+        <div className="p-3 rounded-xl bg-emerald-950/50 border border-emerald-500/40 text-xs text-emerald-200">
+          {infoMsg}
+        </div>
+      )}
+
+      {displayedJobs.length === 0 ? (
+        <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-6 text-center text-xs text-slate-400">
+          {isUr ? 'Abhi koi kaam nahi lagaya.' : 'No jobs posted yet.'}
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {displayedJobs.map((job) => {
+            const bids = bidsByJob[job.jobId] || [];
+            const quotes = quotesByJob[job.jobId] || [];
+            const otps = otpsByJob[job.jobId];
+            const isEscrowActive =
+              job.escrowStatus === 'held_in_escrow' ||
+              job.escrowStatus === 'released' ||
+              job.escrowStatus === 'disputed';
+            const bidLockCountdown = formatCountdown(job.bidLockExpiresAt);
+            const autoReleaseCountdown = formatCountdown(job.autoReleaseAt);
+            const chosenPayMethod = payMethodByJob[job.jobId] || 'JazzCash';
+            const escrowSplit = computeHandymanEscrowAdvance(
+              job.agreedAmount || job.partnerRate || job.baseBidAmount || 0
+            );
+            const categoryLabel = getJobCategoryDisplayName(
+              job.subCategoryId,
+              job.subCategoryTitle,
+              isUr
+            );
+            const postedAgo = formatTimeAgo(job.createdAt, isUr);
+            const isExpired = isJobTimeExpired(job);
+            const canCancelOrDelete =
+              job.status === 'open_for_bids' && bids.length === 0 && (job.bidsCount ?? 0) === 0;
+
+            return (
+              <article
+                key={job.jobId}
+                className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/30 p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-bold text-[#D4AF37] tabular-nums">
+                      {job.referenceCode} · {categoryLabel} · {formatAreaOptionLabel(job.lahoreArea, language)} · {postedAgo}
+                    </p>
+                    <h3 className="text-base sm:text-lg font-bold text-white mt-0.5">
+                      {job.issueTitle}
+                    </h3>
+                    <p className="text-xs text-slate-300 mt-1">{job.issueDescription}</p>
+                    <p className="text-[11px] text-slate-300 mt-1 font-medium tabular-nums">
+                      {isUr ? 'Pasandida Waqt' : 'Selected Slot'}: {job.preferredDate} · {job.preferredTime}
+                    </p>
+                    {(escrowDetailsByJob[job.jobId]?.fullAddress ||
+                      escrowDetailsByJob[job.jobId]?.address ||
+                      job.fullAddress ||
+                      job.address) && (
+                      <p className="text-[11px] text-slate-200 mt-1 break-words">
+                        <span className="text-slate-400 font-semibold">Address: </span>
+                        {escrowDetailsByJob[job.jobId]?.fullAddress ||
+                          escrowDetailsByJob[job.jobId]?.address ||
+                          job.fullAddress ||
+                          job.address}
+                      </p>
+                    )}
+                  </div>
+                  <div className="text-right shrink-0 space-y-1.5">
+                    <span
+                      className={`inline-block px-2.5 py-1 rounded-lg border text-[11px] font-bold uppercase ${
+                        isExpired
+                          ? 'bg-red-950/60 border-red-500/50 text-red-200'
+                          : job.status === 'cancelled'
+                          ? 'bg-slate-900 border-slate-600 text-slate-300'
+                          : 'bg-[#131620] border-[#D4AF37]/35 text-[#F4E4B0]'
+                      }`}
+                    >
+                      {isExpired
+                        ? 'Expired / Time Passed'
+                        : job.status === 'open_for_bids'
+                        ? 'Open for Bids / Bids Aa Rahe Hain'
+                        : job.status === 'bid_accepted_awaiting_escrow' &&
+                          job.escrowStatus === 'awaiting_verification'
+                        ? 'Payment Submitted — Pending Verification'
+                        : job.status.replace(/_/g, ' ')}
+                    </span>
+                    {canCancelOrDelete && (
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyId === job.jobId}
+                          onClick={() =>
+                            void runAction(
+                              job.jobId,
+                              () => customerCancelOpenJob(job.jobId),
+                              isUr ? 'Job cancel kar di gayi.' : 'Job cancelled.'
+                            )
+                          }
+                          className="min-h-[30px] px-2.5 py-1 rounded-lg border border-amber-400/50 text-amber-200 hover:bg-amber-950/50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {isUr ? 'Cancel' : 'Cancel'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === job.jobId}
+                          onClick={() =>
+                            void runAction(
+                              job.jobId,
+                              async () => {
+                                const res = await customerDeleteOpenJob(job.jobId);
+                                if (res === 'deleted') {
+                                  setJobs((prev) =>
+                                    prev.filter((j) => j.jobId !== job.jobId)
+                                  );
+                                }
+                              },
+                              isUr ? 'Job delete kar di gayi.' : 'Job deleted.'
+                            )
+                          }
+                          className="min-h-[30px] px-2.5 py-1 rounded-lg border border-red-500/60 text-red-200 hover:bg-red-950/60 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          {isUr ? 'Delete' : 'Delete'}
+                        </button>
+                      </div>
+                    )}
+                    {job.agreedAmount !== undefined && (
+                      <div className="text-xs tabular-nums">
+                        <p className="text-sm font-extrabold text-white">
+                          {isUr ? 'Total Rate' : 'Total Rate'}: {formatPKR(escrowSplit.totalAmount)}
+                        </p>
+                        <p className="text-emerald-300 font-semibold">
+                          {isUr
+                            ? `20% Escrow: ${formatPKR(escrowSplit.advance20Online)}`
+                            : `20% Escrow: ${formatPKR(escrowSplit.advance20Online)}`}
+                        </p>
+                        <p className="text-slate-400">
+                          {isUr
+                            ? `80% kaam ke baad: ${formatPKR(escrowSplit.remaining80AfterWork)}`
+                            : `80% after work: ${formatPKR(escrowSplit.remaining80AfterWork)}`}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Voice Note Player */}
+                {job.voiceNoteUrl && (
+                  <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-2.5 flex flex-wrap items-center gap-2.5">
+                    <Mic className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                    <span className="text-[11px] font-bold text-[#F4E4B0]">
+                      {isUr ? 'Voice Note' : 'Voice Note'}
+                    </span>
+                    <audio controls src={job.voiceNoteUrl} className="flex-1 min-w-[180px] h-8" />
+                  </div>
+                )}
+
+                {/* Request Photos */}
+                {job.photos.length > 0 && (
+                  <div className="flex gap-2.5 overflow-x-auto pb-1">
+                    {job.photos.map((url, idx) => (
+                      <button
+                        key={`${job.jobId}-p-${idx}`}
+                        type="button"
+                        onClick={() =>
+                          setLightbox({
+                            url,
+                            caption: isUr
+                              ? `Kaam Photo ${idx + 1} / ${job.photos.length}`
+                              : `Issue Photo ${idx + 1} of ${job.photos.length}`,
+                          })
+                        }
+                        className="w-20 h-20 rounded-xl overflow-hidden border border-[#D4AF37]/35 hover:border-[#D4AF37] shrink-0 cursor-pointer group"
+                        aria-label={isUr ? `Photo ${idx + 1} bara dekhein` : `View photo ${idx + 1}`}
+                      >
+                        <img
+                          src={url}
+                          alt={`Issue ${idx + 1}`}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                        />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Stage 1: Open Bids */}
+                {job.status === 'open_for_bids' && (
+                  <div className="space-y-2.5 pt-3 border-t border-white/10">
+                    <p className="text-xs font-bold text-[#F4E4B0]">
+                      {isUr ? `Verified Partner Bids (${bids.length})` : `Verified Partner Bids (${bids.length})`}
+                    </p>
+                    {bids.length === 0 ? (
+                      <p className="text-xs text-slate-400">
+                        {isUr
+                          ? `${formatAreaOptionLabel(job.lahoreArea, language)} ke CNIC-verified partners ki bid ka intezar hai...`
+                          : `Waiting for CNIC-Verified Partners in ${formatAreaOptionLabel(job.lahoreArea, language)} to submit bids...`}
+                      </p>
+                    ) : (
+                      bids.map((bid) => (
+                        <div
+                          key={bid.bidId}
+                          className="rounded-xl bg-[#131620] border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-white">
+                                {bid.partnerDisplayName}
+                              </span>
+                              {bid.partnerVerified && <VerifiedBadge language={language} />}
+                              <span className="text-xs text-amber-300 font-semibold tabular-nums">
+                                ★ {bid.partnerRating.toFixed(1)} ({bid.partnerReviewsCount})
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-300">
+                              {isUr ? 'Visit waqt' : 'Visit'}: {bid.visitTime}
+                              {bid.note ? ` · "${bid.note}"` : ''}
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <span className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                              {formatPKR(bid.bidAmount)}
+                            </span>
+                            <button
+                              type="button"
+                              disabled={busyId === bid.bidId}
+                              onClick={() =>
+                                void runAction(
+                                  bid.bidId,
+                                  () => customerAcceptBid(job, bid),
+                                  isUr
+                                    ? 'Bid qubool ho gayi aur 30 minute ke liye lock hai. Partner kholne ke liye neeche Escrow mein payment karein.'
+                                    : 'Bid accepted & locked for 30 minutes. Pay into App Escrow below to unlock partner.'
+                                )
+                              }
+                              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer"
+                            >
+                              {busyId === bid.bidId
+                                ? isUr
+                                  ? 'Lock ho raha hai...'
+                                  : 'Locking...'
+                                : isUr
+                                  ? 'Bid Qubool Karein'
+                                  : 'Accept Bid'}
+                            </button>
+                          </div>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                )}
+
+                {/* Stage 2: 30-Minute Bid Lock -> Pay 20% Online Escrow (80% After Work) */}
+                {job.status === 'bid_accepted_awaiting_escrow' && (
+                  <div className="space-y-3 pt-2">
+                    {job.escrowStatus === 'awaiting_verification' && job.escrowTransactionId ? (
+                      <div
+                        role="status"
+                        className="rounded-2xl bg-[#131620] border border-[#D4AF37]/60 p-4 space-y-2.5"
+                      >
+                        <div className="flex items-start gap-2.5">
+                          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
+                          <div className="space-y-1">
+                            <p className="text-sm font-extrabold text-[#F4E4B0]">
+                              Payment submitted. Your booking will be confirmed after verification.
+                            </p>
+                            <p className="text-xs text-slate-300">
+                              {isUr
+                                ? 'Admin aapki 20% Escrow payment verify karega, us ke baad booking confirm aur partner ko address share hoga.'
+                                : 'Once Admin verifies your 20% Escrow payment, your booking will be confirmed and your address will be shared with your assigned partner.'}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 rounded-xl bg-[#06070A] border border-white/10 p-3 text-xs tabular-nums">
+                          <div>
+                            <span className="text-slate-400 block">
+                              {isUr ? 'Tariqa' : 'Payment Method'}
+                            </span>
+                            <span className="text-white font-bold">
+                              {job.paymentMethod || chosenPayMethod}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">Transaction ID</span>
+                            <span className="text-[#F4E4B0] font-bold break-all">
+                              {job.escrowTransactionId}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">Escrow Advance 20%</span>
+                            <span className="text-emerald-400 font-extrabold">
+                              {formatPKR(escrowSplit.advance20Online)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                          <span className="text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1.5">
+                            <Lock className="w-4 h-4 text-[#D4AF37]" />
+                            {isUr
+                              ? `Rate Manzoor — 20% Escrow (${formatPKR(escrowSplit.advance20Online)}) Bhejein`
+                              : `Rate Accepted — Pay 20% Escrow Advance (${formatPKR(escrowSplit.advance20Online)})`}
+                          </span>
+                          {bidLockCountdown && (
+                            <span className="text-xs font-extrabold text-amber-300 tabular-nums">
+                              Lock Timer: {bidLockCountdown}
+                            </span>
+                          )}
+                        </div>
+                        <ManualEscrowPaymentSection
+                          language={language}
+                          totalPriceLabel={isUr ? 'Manzoor Shuda Rate' : 'Accepted Partner Rate'}
+                          totalPriceDisplay={formatPKR(escrowSplit.totalAmount)}
+                          advanceAmount={escrowSplit.advance20Online}
+                          remainingAmount={escrowSplit.remaining80AfterWork}
+                          transactionId={tidByJob[job.jobId] || ''}
+                          onTransactionIdChange={(val) => {
+                            setTidByJob((prev) => ({ ...prev, [job.jobId]: val }));
+                            if (txnErrorByJob[job.jobId]) {
+                              setTxnErrorByJob((prev) => ({ ...prev, [job.jobId]: '' }));
+                            }
+                          }}
+                          transactionIdError={txnErrorByJob[job.jobId]}
+                          senderMobile={senderMobileByJob[job.jobId] || ''}
+                          onSenderMobileChange={(val) =>
+                            setSenderMobileByJob((prev) => ({ ...prev, [job.jobId]: val }))
+                          }
+                          onPaymentMethodSelect={(method) =>
+                            setPayMethodByJob((prev) => ({ ...prev, [job.jobId]: method }))
+                          }
+                          idPrefix={`panel-job-${job.jobId}`}
+                        />
+                        <button
+                          type="button"
+                          disabled={busyId === job.jobId}
+                          onClick={() => {
+                            const cleanTid = (tidByJob[job.jobId] || '').trim();
+                            if (cleanTid.length < 4) {
+                              setTxnErrorByJob((prev) => ({
+                                ...prev,
+                                [job.jobId]: isUr
+                                  ? 'Barah-e-karam apni valid Transaction ID darj karein.'
+                                  : 'Please enter a valid Transaction ID (at least 4 characters).',
+                              }));
+                              return;
+                            }
+                            setTxnErrorByJob((prev) => ({ ...prev, [job.jobId]: '' }));
+                            void runAction(
+                              job.jobId,
+                              async () => {
+                                const updated = await customerSubmitEscrowPayment({
+                                  job,
+                                  paymentMethod: chosenPayMethod,
+                                  transactionId: cleanTid,
+                                });
+                                setJobs((prev) =>
+                                  prev.map((item) =>
+                                    item.jobId === updated.jobId ? updated : item
+                                  )
+                                );
+                              },
+                              'Payment submitted. Your booking will be confirmed after verification.'
+                            );
+                          }}
+                          className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs sm:text-sm font-extrabold cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2"
+                        >
+                          {busyId === job.jobId && (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          )}
+                          <span>
+                            {busyId === job.jobId
+                              ? isUr
+                                ? 'Payment jama ho rahi hai...'
+                                : 'Submitting Payment...'
+                              : isUr
+                              ? `Payment Submit Karein (${formatPKR(escrowSplit.advance20Online)})`
+                              : `Submit Payment (${formatPKR(escrowSplit.advance20Online)})`}
+                          </span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Escrow Active: OTPs + Masked Chat + Revised Quotes */}
+                {isEscrowActive && (
+                  <div className="space-y-3 pt-3 border-t border-white/10">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setChatJob(job)}
+                        className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>{isUr ? 'Safe Chat Kholein (Escrow Safe)' : 'Open Masked Chat (Escrow Safe)'}</span>
+                      </button>
+                      <a
+                        href={buildOfficialWhatsappSupportUrl(
+                          `Salam LahoreTask Support, inquiry about job ${job.referenceCode}.`
+                        )}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5"
+                      >
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>{isUr ? 'Official Madad' : 'Official Support'}</span>
+                      </a>
+                    </div>
+
+                    {/* Customer 4-Digit In-App OTPs */}
+                    {otps && job.status !== 'released' && job.status !== 'cancelled' && (
+                      <div className="grid grid-cols-2 gap-3 rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5">
+                        <div>
+                          <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
+                            <KeyRound className="w-3.5 h-3.5 text-[#D4AF37]" />
+                            {isUr ? 'Kaam Shuru OTP' : 'Start Job OTP'}
+                          </span>
+                          <p className="text-xl font-extrabold text-[#F4E4B0] tracking-widest tabular-nums mt-0.5">
+                            {otps.startOtp}
+                          </p>
+                          <span className="text-[10px] text-emerald-300">
+                            {job.startOtpVerifiedAt
+                              ? isUr
+                                ? 'Verified — Kaam Shuru'
+                                : 'Verified — Job Started'
+                              : isUr
+                                ? 'Partner ke aane par dein'
+                                : 'Share on arrival'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                            {isUr ? 'Kaam Mukammal OTP' : 'Complete Job OTP'}
+                          </span>
+                          <p className="text-xl font-extrabold text-emerald-400 tracking-widest tabular-nums mt-0.5">
+                            {otps.completeOtp}
+                          </p>
+                          <span className="text-[10px] text-slate-400">
+                            {job.completeOtpVerifiedAt
+                              ? 'Verified'
+                              : isUr
+                                ? 'SIRF kaam check karne ke baad dein'
+                                : 'Share ONLY after checking work'}
+                          </span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Pending Revised Quotes */}
+                    {quotes.map((q) => (
+                      <div
+                        key={q.quoteId}
+                        className="rounded-xl bg-amber-950/30 border border-amber-400/40 p-3.5 space-y-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-bold text-amber-200">
+                            {isUr
+                              ? `Naya Quote (+${formatPKR(q.additionalAmount)} → Naya Total ${formatPKR(q.newTotalAmount)})`
+                              : `Revised Quote (+${formatPKR(q.additionalAmount)} → New Total ${formatPKR(q.newTotalAmount)})`}
+                          </span>
+                          <span className="uppercase text-[10px] font-bold text-amber-300">
+                            {q.status.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <p className="text-slate-200">{q.reason}</p>
+                        {q.status === 'pending_customer_approval' && (
+                          <div className="flex flex-wrap items-center gap-2 pt-1">
+                            <input
+                              type="text"
+                              placeholder={isUr ? 'Extra Escrow TID likhein' : 'Top-Up Escrow TID'}
+                              value={quoteTidById[q.quoteId] || ''}
+                              onChange={(e) =>
+                                setQuoteTidById((prev) => ({
+                                  ...prev,
+                                  [q.quoteId]: e.target.value,
+                                }))
+                              }
+                              className="min-h-[36px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white"
+                            />
+                            <button
+                              type="button"
+                              disabled={busyId === q.quoteId}
+                              onClick={() =>
+                                void runAction(
+                                  q.quoteId,
+                                  () =>
+                                    customerApproveRevisedQuote({
+                                      job,
+                                      quote: q,
+                                      paymentMethod: 'JazzCash',
+                                      transactionId: quoteTidById[q.quoteId] || '',
+                                    }),
+                                  isUr
+                                    ? 'Naya quote manzoor ho gaya aur Escrow update ho gaya!'
+                                    : 'Revised quote approved & Escrow updated!'
+                                )
+                              }
+                              className="min-h-[36px] px-3.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
+                            >
+                              {isUr ? 'Manzoor Karein aur Escrow Update Karein' : 'Approve & Update Escrow'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId === q.quoteId}
+                              onClick={() =>
+                                void runAction(
+                                  q.quoteId,
+                                  () => customerRejectRevisedQuote(job.jobId, q.quoteId),
+                                  isUr ? 'Naya quote mustarad kar diya gaya.' : 'Revised quote declined.'
+                                )
+                              }
+                              className="min-h-[36px] px-3 rounded-lg bg-red-600/20 border border-red-500/40 text-red-200 font-bold cursor-pointer"
+                            >
+                              {isUr ? 'Mana Karein' : 'Reject'}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+
+                    {/* Before & After Work Photos */}
+                    {(job.beforeWorkPhotoUrl || job.afterWorkPhotoUrl) && (
+                      <div className="grid grid-cols-2 gap-3">
+                        {job.beforeWorkPhotoUrl && (
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-bold text-slate-300">
+                              {isUr ? 'Kaam Se Pehle Photo' : 'Before Work'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightbox({
+                                  url: job.beforeWorkPhotoUrl || '',
+                                  caption: isUr ? 'Kaam Se Pehle Photo' : 'Before Work Photo',
+                                })
+                              }
+                              className="w-full h-32 rounded-xl overflow-hidden border border-white/15 hover:border-[#D4AF37] cursor-pointer block"
+                            >
+                              <img
+                                src={job.beforeWorkPhotoUrl}
+                                alt="Before work"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          </div>
+                        )}
+                        {job.afterWorkPhotoUrl && (
+                          <div className="space-y-1">
+                            <span className="text-[11px] font-bold text-emerald-300">
+                              {isUr ? 'Kaam Ke Baad Photo' : 'After Work'}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLightbox({
+                                  url: job.afterWorkPhotoUrl || '',
+                                  caption: isUr ? 'Kaam Ke Baad Photo' : 'After Work Photo',
+                                })
+                              }
+                              className="w-full h-32 rounded-xl overflow-hidden border border-emerald-500/40 hover:border-emerald-400 cursor-pointer block"
+                            >
+                              <img
+                                src={job.afterWorkPhotoUrl}
+                                alt="After work"
+                                referrerPolicy="no-referrer"
+                                className="w-full h-full object-cover"
+                              />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {/* 24-Hour Auto-Release Countdown + Confirm / Dispute */}
+                    {job.status === 'completed_awaiting_release' && (
+                      <div className="rounded-xl bg-[#131620] border-2 border-emerald-500/50 p-4 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5">
+                            <Clock className="w-4 h-4" />
+                            {isUr
+                              ? 'Kaam Ke Baad Photo Upload Ho Gayi — Abhi Check Karein'
+                              : 'After-Work Photo Uploaded — Inspect Now'}
+                          </span>
+                          <span className="text-xs font-extrabold text-[#F4E4B0] tabular-nums">
+                            {isUr ? 'Auto-Release' : 'Auto-Release in'}: {autoReleaseCountdown}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-300">
+                          {isUr
+                            ? 'Agar aap 24 ghante mein confirm ya dispute na karein to Escrow payment release ho jayegi.'
+                            : 'If you do not confirm or raise a dispute within 24 hours, your Escrow payment will be automatically released.'}
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={busyId === job.jobId}
+                            onClick={() =>
+                              void runAction(
+                                job.jobId,
+                                () => customerConfirmAndReleaseEscrow(job),
+                                isUr
+                                  ? 'Escrow se payment release ho gayi!'
+                                  : 'Payment released from Escrow!'
+                              )
+                            }
+                            className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+                          >
+                            {isUr ? 'Confirm Karein aur Payment Release Karein' : 'Confirm & Release Payment'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowDisputeJobId(job.jobId)}
+                            className="min-h-[42px] px-4 py-2 rounded-xl bg-red-600/20 border border-red-500/45 text-red-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            <AlertTriangle className="w-4 h-4" />
+                            <span>{isUr ? 'Dispute Darj Karein (Support)' : 'Raise Dispute (Support)'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Dispute Form */}
+                    {showDisputeJobId === job.jobId && job.status !== 'disputed' && (
+                      <div className="rounded-xl bg-red-950/40 border border-red-500/45 p-3.5 space-y-2">
+                        <textarea
+                          rows={2}
+                          placeholder={
+                            isUr
+                              ? 'LahoreTask Admin ke liye masla likhein (faisla hone tak Escrow safe rahega)...'
+                              : 'Explain issue for LahoreTask Admin (Escrow remains held until Admin decision)...'
+                          }
+                          value={disputeByJob[job.jobId] || ''}
+                          onChange={(e) =>
+                            setDisputeByJob((prev) => ({
+                              ...prev,
+                              [job.jobId]: e.target.value,
+                            }))
+                          }
+                          className="w-full px-3 py-2 rounded-lg bg-[#0B0D13] border border-red-500/35 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={busyId === job.jobId}
+                          onClick={() =>
+                            void runAction(
+                              job.jobId,
+                              () =>
+                                raiseJobDispute(
+                                  job.jobId,
+                                  currentUser?.id || '',
+                                  disputeByJob[job.jobId] || ''
+                                ),
+                              isUr
+                                ? 'Dispute LahoreTask Admin ko bhej diya gaya. Escrow safe hold rahega.'
+                                : 'Dispute sent to LahoreTask Admin. Escrow stays safely held.'
+                            ).then(() => setShowDisputeJobId(null))
+                          }
+                          className="min-h-[38px] px-4 rounded-lg bg-red-600 text-white text-xs font-bold cursor-pointer inline-flex items-center gap-1.5"
+                        >
+                          {busyId === job.jobId && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{isUr ? 'Escrow Hold Karein aur Admin Ko Bhejein' : 'Hold Escrow & Send to Admin'}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Rating & Review after completion */}
+                    {job.status === 'released' && !job.customerRating && (
+                      <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 space-y-2">
+                        <p className="text-xs font-bold text-[#F4E4B0]">
+                          {isUr ? 'Verified Partner Ko Rate Dein' : 'Rate Verified Partner'}
+                        </p>
+                        <div className="flex items-center gap-1">
+                          {[1, 2, 3, 4, 5].map((star) => (
+                            <button
+                              key={star}
+                              type="button"
+                              onClick={() =>
+                                setRatingByJob((prev) => ({ ...prev, [job.jobId]: star }))
+                              }
+                              className="cursor-pointer p-1"
+                            >
+                              <Star
+                                className={`w-5 h-5 ${
+                                  (ratingByJob[job.jobId] || 0) >= star
+                                    ? 'text-[#D4AF37] fill-[#D4AF37]'
+                                    : 'text-slate-500'
+                                }`}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                        <input
+                          type="text"
+                          placeholder={isUr ? 'Chhota review likhein (optional)' : 'Short review (optional)'}
+                          value={reviewByJob[job.jobId] || ''}
+                          onChange={(e) =>
+                            setReviewByJob((prev) => ({ ...prev, [job.jobId]: e.target.value }))
+                          }
+                          className="w-full min-h-[38px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          disabled={!ratingByJob[job.jobId] || busyId === job.jobId}
+                          onClick={() =>
+                            void runAction(
+                              job.jobId,
+                              () =>
+                                customerRateCompletedJob(
+                                  job.jobId,
+                                  ratingByJob[job.jobId] || 5,
+                                  reviewByJob[job.jobId] || ''
+                                ),
+                              isUr ? 'Shukriya! Aapki rating save ho gayi.' : 'Thank you! Your rating has been saved.'
+                            )
+                          }
+                          className="min-h-[38px] px-4 rounded-lg bg-[#D4AF37] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-40"
+                        >
+                          {isUr ? 'Review Jama Karein' : 'Submit Review'}
+                        </button>
+                      </div>
+                    )}
+                    {job.customerRating && (
+                      <p className="text-xs text-emerald-300 font-semibold">
+                        {isUr ? 'Rating' : 'Rated'} ★ {job.customerRating}/5
+                        {job.customerReview ? ` · "${job.customerReview}"` : ''}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </div>
+      )}
+
+      <PostJobRequestModal
+        isOpen={isPostOpen}
+        currentUser={currentUser}
+        language={language}
+        onClose={() => setIsPostOpen(false)}
+        onRequireLogin={onRequireLogin}
+        onCreated={(created) => {
+          onJobPosted?.(created);
+          setInfoMsg(
+            isUr
+              ? `Aap ka kaam (${created.referenceCode}) save ho kar confirm ho gaya! Verified Partners rate bhej sakte hain.`
+              : `Job (${created.referenceCode}) verified and saved in Firestore! Verified Partners can now submit rates.`
+          );
+        }}
+      />
+
+      {chatJob && currentUser && (
+        <MaskedJobChatModal
+          isOpen={Boolean(chatJob)}
+          job={chatJob}
+          currentUserUid={currentUser.id}
+          currentUserRole="customer"
+          currentUserDisplayName={currentUser.fullName}
+          language={language}
+          onClose={() => setChatJob(null)}
+        />
+      )}
+
+      <PhotoLightboxModal
+        imageUrl={lightbox?.url || null}
+        caption={lightbox?.caption}
+        onClose={() => setLightbox(null)}
+      />
+    </section>
+  );
+};

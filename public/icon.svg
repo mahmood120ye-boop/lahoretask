@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="ltGold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F2DA91" />
+      <stop offset="50%" stop-color="#C9A243" />
+      <stop offset="100%" stop-color="#A67E23" />
+    </linearGradient>
+    <radialGradient id="ltNavy" cx="38%" cy="30%" r="72%">
+      <stop offset="0%" stop-color="#132B59" />
+      <stop offset="100%" stop-color="#0A1936" />
+    </radialGradient>
+  </defs>
+
+  <!-- Deep Dark Blue Circle -->
+  <circle cx="256" cy="256" r="248" fill="url(#ltNavy)" />
+
+  <!-- Outer Gold Ring & Subtle Inner Hairline -->
+  <circle
+    cx="256"
+    cy="256"
+    r="234"
+    fill="none"
+    stroke="url(#ltGold)"
+    stroke-width="10"
+  />
+  <circle
+    cx="256"
+    cy="256"
+    r="214"
+    fill="none"
+    stroke="#EFE2BD"
+    stroke-width="2"
+    stroke-opacity="0.3"
+  />
+
+  <!-- Crisp Luxury 'LT' Monogram in Gold -->
+  <g fill="url(#ltGold)">
+    <!-- Letter L -->
+    <path d="M142 172h54v12h-13v144h48c10 0 15-5 19-24h12l-4 36H142v-12h13V184h-13v-12z" />
+    <!-- Letter T -->
+    <path d="M242 172h132l2 34h-12c-3-16-9-22-21-22h-20v144h16v12h-62v-12h16V184h-20c-12 0-18 6-21 22h-12l2-34z" />
+  </g>
+</svg>

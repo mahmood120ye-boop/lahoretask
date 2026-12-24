@@ -1,0 +1,2270 @@
+import { useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signOut } from 'firebase/auth';
+import { CheckCircle2, Loader2 } from 'lucide-react';
+import { AdminDashboard } from './components/AdminDashboard';
+import { AdminLoginScreen } from './components/AdminLoginScreen';
+import { BookingSheet } from './components/BookingSheet';
+import { BookingsView } from './components/BookingsView';
+import { BrandLogo } from './components/BrandLogo';
+import { PendingHandymanJobDraft } from './components/HandymanFolderView';
+import { HomeView } from './components/HomeView';
+import { LoginScreen } from './components/LoginScreen';
+import { BottomTabBar, PublicPage, PublicSectionTarget, TopBar } from './components/Navigation';
+import { PrivacyPolicyView } from './components/PrivacyPolicyView';
+import { ProfileView } from './components/ProfileView';
+import {
+  ProviderAuthStep,
+  ProviderDraft,
+  ProviderRegistrationModal,
+} from './components/ProviderRegistrationModal';
+import { NewOrderAlertModal } from './components/NewOrderAlertModal';
+import { OfflineIndicator } from './components/PWAInstallButton';
+import { RentalPartnerPortal } from './components/rental/RentalPartnerPortal';
+import { WorkerDashboard } from './components/WorkerDashboard';
+import { formatPKR, SERVICE_CATEGORIES } from './data/services';
+import {
+  auth,
+  extractFirestoreErrorMessage,
+  firebaseConfigError,
+  isFirebaseConfigured,
+} from './firebase';
+import {
+  getAdminNotificationPermission,
+  initializeAdminPushNotifications,
+  isBackgroundNotificationsEnabled,
+  setAdminPushAuthorized,
+  setBackgroundNotificationsEnabled,
+  showAdminPushNotification,
+  subscribeServiceWorkerNotifications,
+} from './services/messagingService';
+import {
+  isAdminSoundEnabled,
+  playNewWorkerSound,
+  playTestOrderDing,
+  setAdminAudioAuthorized,
+  startNewOrderAlarm,
+  stopNewOrderAlarm,
+  subscribeOrderAlarmState,
+  unlockAdminAudio,
+} from './utils/sound';
+import {
+  adminClearAllDemoData,
+  adminUpdateBookingRecord,
+  cancelBookingRecord,
+  checkIsAdmin,
+  CreateBookingPayload,
+  createBookingRecord,
+  ensureUserProfile,
+  fetchActiveWorkersList,
+  getMyWorkerApplication,
+  isOwnerAdminEmail,
+  isVerifiedOwnerAdmin,
+  registerAsWorkerSelf,
+  removeBookingRecord,
+  removeWorkerRecord,
+  saveUserProfile,
+  saveWorkerRecord,
+  setWorkerApprovalStatus,
+  submitCustomerFeedback,
+  subscribeAllBookingsAdmin,
+  subscribeUserBookings,
+  subscribeWorkerBookings,
+  subscribeWorkersAdmin,
+  updateWorkerAdminNotes,
+  updateWorkerProgress,
+} from './services/firestoreService';
+import {
+  customerCancelOpenJob,
+  customerDeleteOpenJob,
+  fetchCustomerServiceJobsFromServer,
+  subscribeAllServiceJobsForAdmin,
+  subscribeCustomerServiceJobs,
+} from './services/jobsService';
+import { uploadWorkerCnicImages } from './services/storageService';
+import {
+  ActiveWorkerOption,
+  AppTab,
+  BookingRecord,
+  BookingStatus,
+  CategoryId,
+  LanguageMode,
+  PaymentStatus,
+  ServiceCategory,
+  SubService,
+  UserProfile,
+  WorkerProfile,
+  WorkerProgress,
+  WorkerVerificationStatus,
+} from './types';
+import { isWorkerProfileApproved, ServiceJobRequest } from './types/jobs';
+import {
+  clearVerifiedTestOtpPhone,
+  extractPhoneFromSyntheticEmail,
+  getAuthenticatedCustomerPhone,
+  getVerifiedTestOtpPhone,
+  isSyntheticTestEmail,
+  isTestPartnerBypassUser,
+  recordVerifiedTestOtpPhone,
+} from './utils/authSession';
+import { isJobTimeExpired } from './utils/handymanAutoDetect';
+import { getStoredLanguage, saveStoredLanguage } from './utils/i18n';
+
+function isHashAdmin(): boolean {
+  const hash = window.location.hash.toLowerCase();
+  return hash.startsWith('#admin') || hash.startsWith('#/admin');
+}
+
+function isHashWorker(): boolean {
+  const hash = window.location.hash.toLowerCase();
+  return hash.startsWith('#worker') || hash.startsWith('#/worker');
+}
+
+function isHashRentalPartner(): boolean {
+  const hash = window.location.hash.toLowerCase();
+  return hash.startsWith('#rental-partner') || hash.startsWith('#/rental-partner');
+}
+
+function parseAdminHashTarget(): {
+  orderId: string | null;
+  tab: 'bookings' | 'workers' | null;
+} {
+  const hash = window.location.hash || '';
+  const queryIndex = hash.indexOf('?');
+  if (queryIndex === -1) {
+    return { orderId: null, tab: null };
+  }
+  try {
+    const params = new URLSearchParams(hash.slice(queryIndex + 1));
+    const orderId = params.get('orderId')?.trim() || null;
+    const rawTab = params.get('tab')?.trim();
+    const tab = rawTab === 'workers' ? 'workers' : rawTab === 'bookings' ? 'bookings' : null;
+    return { orderId, tab };
+  } catch {
+    return { orderId: null, tab: null };
+  }
+}
+
+interface NavSnapshot {
+  ltNav: true;
+  activeTab: AppTab;
+  publicPage: PublicPage;
+  selectedCategoryId: CategoryId | null;
+  isProviderModalOpen: boolean;
+  providerAuthStep?: ProviderAuthStep;
+  isBookingOpen: boolean;
+  isAuthPromptOpen: boolean;
+  isPrivacyOpen: boolean;
+}
+
+const ROOT_NAV_SNAPSHOT: NavSnapshot = {
+  ltNav: true,
+  activeTab: 'home',
+  publicPage: 'home',
+  selectedCategoryId: null,
+  isProviderModalOpen: false,
+  providerAuthStep: 'form',
+  isBookingOpen: false,
+  isAuthPromptOpen: false,
+  isPrivacyOpen: false,
+};
+
+function isNavSnapshot(value: unknown): value is NavSnapshot {
+  return Boolean(value && typeof value === 'object' && (value as NavSnapshot).ltNav === true);
+}
+
+function isSameNavSnapshot(a: NavSnapshot, b: NavSnapshot): boolean {
+  return (
+    a.activeTab === b.activeTab &&
+    a.publicPage === b.publicPage &&
+    a.selectedCategoryId === b.selectedCategoryId &&
+    a.isProviderModalOpen === b.isProviderModalOpen &&
+    (a.providerAuthStep || 'form') === (b.providerAuthStep || 'form') &&
+    a.isBookingOpen === b.isBookingOpen &&
+    a.isAuthPromptOpen === b.isAuthPromptOpen &&
+    Boolean(a.isPrivacyOpen) === Boolean(b.isPrivacyOpen)
+  );
+}
+
+function isSameBasePage(a: NavSnapshot, b: NavSnapshot): boolean {
+  return (
+    a.activeTab === b.activeTab &&
+    a.publicPage === b.publicPage &&
+    a.selectedCategoryId === b.selectedCategoryId &&
+    Boolean(a.isPrivacyOpen) === Boolean(b.isPrivacyOpen)
+  );
+}
+
+export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [language, setLanguage] = useState<LanguageMode>(() => getStoredLanguage());
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [workerProfile, setWorkerProfile] = useState<WorkerProfile | null>(null);
+  const [workerApplication, setWorkerApplication] = useState<WorkerProfile | null>(null);
+  const [activeWorkers, setActiveWorkers] = useState<ActiveWorkerOption[]>([]);
+  const [firestoreBannerError, setFirestoreBannerError] = useState<string>('');
+  const pendingLoginOriginRef = useRef<'customer' | 'partner' | null>(null);
+  const pendingPostLoginTabRef = useRef<AppTab | null>(null);
+  const pendingTestOtpPhoneRef = useRef<string | null>(null);
+  const pendingHandymanDraftRef = useRef<PendingHandymanJobDraft | null>(null);
+  const lastAuthUidRef = useRef<string | null>(null);
+  const [restoredHandymanDraft, setRestoredHandymanDraft] =
+    useState<PendingHandymanJobDraft | null>(null);
+  const [isProviderModalOpen, setIsProviderModalOpen] = useState(false);
+  const [isLoginProviderOpen, setIsLoginProviderOpen] = useState(false);
+  const [providerAuthStep, setProviderAuthStep] = useState<ProviderAuthStep>('form');
+  const [preservedProviderDraft, setPreservedProviderDraft] = useState<ProviderDraft | null>(null);
+  const [submittedProviderRecord, setSubmittedProviderRecord] = useState<WorkerProfile | null>(
+    null
+  );
+  const [isUploadingProvider, setIsUploadingProvider] = useState(false);
+  const [providerUploadError, setProviderUploadError] = useState('');
+  const pendingProviderDraftRef = useRef<ProviderDraft | null>(null);
+  const [isAdminRoute, setIsAdminRoute] = useState<boolean>(() => isHashAdmin());
+  const [isWorkerRoute, setIsWorkerRoute] = useState<boolean>(() => isHashWorker());
+  const [isRentalPartnerRoute, setIsRentalPartnerRoute] = useState<boolean>(() =>
+    isHashRentalPartner()
+  );
+  const [forceAdminPrompt, setForceAdminPrompt] = useState(false);
+
+  const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [bookingsLoading, setBookingsLoading] = useState(false);
+  const [handymanJobs, setHandymanJobs] = useState<ServiceJobRequest[]>([]);
+  const [handymanJobsLoading, setHandymanJobsLoading] = useState(false);
+  const [handymanJobsError, setHandymanJobsError] = useState('');
+
+  const [adminBookings, setAdminBookings] = useState<BookingRecord[]>([]);
+  const [adminBookingsLoading, setAdminBookingsLoading] = useState(false);
+  const [adminServiceJobs, setAdminServiceJobs] = useState<ServiceJobRequest[]>([]);
+  const [workersList, setWorkersList] = useState<WorkerProfile[]>([]);
+  const [workersLoading, setWorkersLoading] = useState(false);
+
+  const [workerBookings, setWorkerBookings] = useState<BookingRecord[]>([]);
+  const [workerBookingsLoading, setWorkerBookingsLoading] = useState(false);
+
+  // Global Admin background alerts, deep-linked order view & alarm state
+  const [bgNotificationsEnabled, setBgNotificationsEnabled] = useState<boolean>(() =>
+    isBackgroundNotificationsEnabled()
+  );
+  const [unseenOrders, setUnseenOrders] = useState<BookingRecord[]>([]);
+  const [newWorkerAlert, setNewWorkerAlert] = useState<WorkerProfile | null>(null);
+  const [isOrderAlarmRinging, setIsOrderAlarmRinging] = useState<boolean>(false);
+  const [deepLinkOrderId, setDeepLinkOrderId] = useState<string | null>(
+    () => parseAdminHashTarget().orderId
+  );
+  const [deepLinkSection, setDeepLinkSection] = useState<'bookings' | 'workers' | null>(
+    () => parseAdminHashTarget().tab
+  );
+
+  const knownBookingIdsRef = useRef<Set<string>>(new Set());
+  const bookingsSeededRef = useRef<boolean>(false);
+  const knownWorkerUidsRef = useRef<Set<string>>(new Set());
+  const workersSeededRef = useRef<boolean>(false);
+  const suppressWorkerAlertUntilRef = useRef<number>(0);
+
+  const [queryErrorToast, setQueryErrorToast] = useState<string>('');
+  const queryErrorToastTimerRef = useRef<number | null>(null);
+  const showQueryErrorToast = (message: string) => {
+    setQueryErrorToast(message);
+    if (queryErrorToastTimerRef.current) {
+      window.clearTimeout(queryErrorToastTimerRef.current);
+    }
+    queryErrorToastTimerRef.current = window.setTimeout(() => {
+      setQueryErrorToast('');
+    }, 6500);
+  };
+
+  const [activeTab, setActiveTab] = useState<AppTab>('home');
+  const [publicPage, setPublicPage] = useState<PublicPage>('home');
+  const [addressEditSignal, setAddressEditSignal] = useState(0);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId | null>(null);
+  const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
+  const [isAuthPromptOpen, setIsAuthPromptOpen] = useState(false);
+  const isAuthPromptOpenRef = useRef(false);
+  useEffect(() => {
+    isAuthPromptOpenRef.current = isAuthPromptOpen;
+  }, [isAuthPromptOpen]);
+  const [pendingBookingLabel, setPendingBookingLabel] = useState<string | null>(null);
+  const pendingBookingDraftRef = useRef<{
+    service: SubService | null;
+    category: ServiceCategory | null;
+    workerName?: string;
+  } | null>(null);
+  const [bookingModal, setBookingModal] = useState<{
+    isOpen: boolean;
+    service: SubService | null;
+    category: ServiceCategory | null;
+    workerName?: string;
+  }>({
+    isOpen: false,
+    service: null,
+    category: null,
+  });
+  const [bookingSavedToast, setBookingSavedToast] = useState(false);
+  const bookingSavedToastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    saveStoredLanguage(language);
+  }, [language]);
+
+  const handleChangeLanguage = (nextLang: LanguageMode) => {
+    setLanguage(nextLang);
+    saveStoredLanguage(nextLang);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (bookingSavedToastTimerRef.current) {
+        window.clearTimeout(bookingSavedToastTimerRef.current);
+      }
+      if (queryErrorToastTimerRef.current) {
+        window.clearTimeout(queryErrorToastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const triggerBookingSavedToast = () => {
+    setBookingSavedToast(true);
+    if (bookingSavedToastTimerRef.current) {
+      window.clearTimeout(bookingSavedToastTimerRef.current);
+    }
+    bookingSavedToastTimerRef.current = window.setTimeout(() => {
+      setBookingSavedToast(false);
+    }, 3800);
+  };
+
+  const lastSnapshotRef = useRef<NavSnapshot>(ROOT_NAV_SNAPSHOT);
+  const currentSnapshotRef = useRef<NavSnapshot>(ROOT_NAV_SNAPSHOT);
+  const isRestoringHistoryRef = useRef(false);
+
+  const effectiveProviderModalOpen = isProviderModalOpen || isLoginProviderOpen;
+  const currentSnapshot: NavSnapshot = {
+    ltNav: true,
+    activeTab: user ? activeTab : 'home',
+    publicPage,
+    selectedCategoryId,
+    isProviderModalOpen: effectiveProviderModalOpen,
+    providerAuthStep: effectiveProviderModalOpen ? providerAuthStep : 'form',
+    isBookingOpen: Boolean(user && bookingModal.isOpen),
+    isAuthPromptOpen: Boolean(!user && isAuthPromptOpen),
+    isPrivacyOpen,
+  };
+  currentSnapshotRef.current = currentSnapshot;
+
+  useEffect(() => {
+    const onHashChange = () => {
+      const nextAdmin = isHashAdmin();
+      setIsAdminRoute(nextAdmin);
+      setIsWorkerRoute(isHashWorker());
+      setIsRentalPartnerRoute(isHashRentalPartner());
+      if (nextAdmin) {
+        const target = parseAdminHashTarget();
+        if (target.orderId) {
+          setDeepLinkOrderId(target.orderId);
+          setDeepLinkSection('bookings');
+          stopNewOrderAlarm();
+          setUnseenOrders((prev) => prev.filter((item) => item.id !== target.orderId));
+        } else if (target.tab) {
+          setDeepLinkSection(target.tab);
+        }
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  useEffect(() => {
+    if (
+      !isHashAdmin() &&
+      !isHashWorker() &&
+      !isHashRentalPartner() &&
+      !isNavSnapshot(window.history.state)
+    ) {
+      window.history.replaceState(
+        ROOT_NAV_SNAPSHOT,
+        '',
+        window.location.pathname + window.location.search
+      );
+    }
+
+    const handlePopState = (event: PopStateEvent) => {
+      const nextAdmin = isHashAdmin();
+      const nextWorker = isHashWorker();
+      const nextRentalPartner = isHashRentalPartner();
+      setIsAdminRoute(nextAdmin);
+      setIsWorkerRoute(nextWorker);
+      setIsRentalPartnerRoute(nextRentalPartner);
+
+      if (nextAdmin || nextWorker || nextRentalPartner) {
+        return;
+      }
+
+      const rawState = event.state;
+      if (!isNavSnapshot(rawState) && isAuthPromptOpenRef.current) {
+        window.history.replaceState(
+          currentSnapshotRef.current,
+          '',
+          window.location.pathname + window.location.search
+        );
+        return;
+      }
+
+      const target: NavSnapshot | null = isNavSnapshot(rawState)
+        ? rawState
+        : !isSameNavSnapshot(currentSnapshotRef.current, ROOT_NAV_SNAPSHOT)
+        ? ROOT_NAV_SNAPSHOT
+        : null;
+
+      if (!target) {
+        return;
+      }
+
+      if (!isNavSnapshot(rawState)) {
+        window.history.replaceState(
+          ROOT_NAV_SNAPSHOT,
+          '',
+          window.location.pathname + window.location.search
+        );
+      }
+
+      if (!isSameNavSnapshot(target, currentSnapshotRef.current)) {
+        isRestoringHistoryRef.current = true;
+      }
+      lastSnapshotRef.current = target;
+
+      setActiveTab(target.activeTab);
+      setPublicPage(target.publicPage);
+      setSelectedCategoryId(target.selectedCategoryId);
+      setIsPrivacyOpen(Boolean(target.isPrivacyOpen));
+
+      setProviderAuthStep(target.providerAuthStep || 'form');
+
+      if (!target.isProviderModalOpen) {
+        setIsProviderModalOpen(false);
+        setIsLoginProviderOpen(false);
+        setSubmittedProviderRecord(null);
+        setProviderUploadError('');
+        pendingProviderDraftRef.current = null;
+      } else if (target.isAuthPromptOpen) {
+        setIsLoginProviderOpen(true);
+      } else {
+        setIsProviderModalOpen(true);
+      }
+
+      if (!target.isBookingOpen) {
+        setBookingModal({ isOpen: false, service: null, category: null });
+      }
+
+      if (!target.isAuthPromptOpen) {
+        pendingBookingDraftRef.current = null;
+        setPendingBookingLabel(null);
+        setIsAuthPromptOpen(false);
+      } else {
+        setIsAuthPromptOpen(true);
+      }
+
+      if (!target.isProviderModalOpen) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  useEffect(() => {
+    if (isAdminRoute || isWorkerRoute || isRentalPartnerRoute) {
+      return;
+    }
+
+    if (isRestoringHistoryRef.current) {
+      isRestoringHistoryRef.current = false;
+      lastSnapshotRef.current = currentSnapshot;
+      return;
+    }
+
+    const prev = lastSnapshotRef.current;
+    if (isSameNavSnapshot(prev, currentSnapshot)) {
+      return;
+    }
+
+    const prevHadModal =
+      prev.isProviderModalOpen || prev.isBookingOpen || prev.isAuthPromptOpen;
+    const nextHasModal =
+      currentSnapshot.isProviderModalOpen ||
+      currentSnapshot.isBookingOpen ||
+      currentSnapshot.isAuthPromptOpen;
+
+    lastSnapshotRef.current = currentSnapshot;
+    const targetUrl = window.location.pathname + window.location.search;
+
+    if (
+      prev.isProviderModalOpen &&
+      currentSnapshot.isProviderModalOpen &&
+      (prev.providerAuthStep || 'form') !== 'form' &&
+      (currentSnapshot.providerAuthStep || 'form') === 'form' &&
+      isSameBasePage(prev, currentSnapshot) &&
+      isNavSnapshot(window.history.state) &&
+      (window.history.state.providerAuthStep || 'form') !== 'form'
+    ) {
+      window.history.back();
+      return;
+    }
+
+    if (
+      prevHadModal &&
+      !nextHasModal &&
+      isSameBasePage(prev, currentSnapshot) &&
+      isNavSnapshot(window.history.state) &&
+      (window.history.state.isProviderModalOpen ||
+        window.history.state.isBookingOpen ||
+        window.history.state.isAuthPromptOpen)
+    ) {
+      window.history.back();
+      return;
+    }
+
+    if (prev.isAuthPromptOpen && !currentSnapshot.isAuthPromptOpen) {
+      window.history.replaceState(currentSnapshot, '', targetUrl);
+      return;
+    }
+
+    if (prevHadModal && !nextHasModal && !isSameBasePage(prev, currentSnapshot)) {
+      window.history.replaceState(currentSnapshot, '', targetUrl);
+      return;
+    }
+
+    window.history.pushState(currentSnapshot, '', targetUrl);
+  }, [
+    isAdminRoute,
+    isWorkerRoute,
+    isRentalPartnerRoute,
+    currentSnapshot.activeTab,
+    currentSnapshot.publicPage,
+    currentSnapshot.selectedCategoryId,
+    currentSnapshot.isProviderModalOpen,
+    currentSnapshot.providerAuthStep,
+    currentSnapshot.isBookingOpen,
+    currentSnapshot.isAuthPromptOpen,
+    currentSnapshot.isPrivacyOpen,
+  ]);
+
+  const refreshActiveWorkers = () => {
+    void fetchActiveWorkersList().then((workers) => {
+      setActiveWorkers(workers);
+    });
+  };
+
+  // Wait for authReady and skip activeWorkers list fetch on #worker/#admin/#rental-partner login screens before login
+  useEffect(() => {
+    if (!authReady) return;
+    if ((isWorkerRoute || isAdminRoute || isRentalPartnerRoute) && !user) return;
+    let cancelled = false;
+    void fetchActiveWorkersList().then((workers) => {
+      if (!cancelled) {
+        setActiveWorkers(workers);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, user?.id, isWorkerRoute, isAdminRoute, isRentalPartnerRoute]);
+
+  const enterAdminRoute = () => {
+    setForceAdminPrompt(false);
+    window.location.hash = '#admin';
+    setIsAdminRoute(true);
+    setIsWorkerRoute(false);
+    setIsRentalPartnerRoute(false);
+  };
+
+  const enterWorkerRoute = () => {
+    setForceAdminPrompt(false);
+    window.location.hash = '#worker';
+    setIsWorkerRoute(true);
+    setIsAdminRoute(false);
+    setIsRentalPartnerRoute(false);
+  };
+
+  const enterRentalPartnerRoute = () => {
+    setForceAdminPrompt(false);
+    window.location.hash = '#rental-partner';
+    setIsRentalPartnerRoute(true);
+    setIsAdminRoute(false);
+    setIsWorkerRoute(false);
+  };
+
+  const exitSpecialRoute = () => {
+    setForceAdminPrompt(false);
+    if (window.location.hash) {
+      try {
+        window.location.hash = '';
+      } catch {
+        // ignore
+      }
+      window.history.replaceState(
+        null,
+        '',
+        window.location.pathname + window.location.search
+      );
+    }
+    setIsAdminRoute(false);
+    setIsWorkerRoute(false);
+    setIsRentalPartnerRoute(false);
+    setActiveTab('home');
+    setPublicPage('home');
+    setSelectedCategoryId(null);
+    setIsPrivacyOpen(false);
+  };
+
+
+  useEffect(() => {
+    const unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+      if (!firebaseUser) {
+        setAdminAudioAuthorized(false);
+        setAdminPushAuthorized(false);
+        stopNewOrderAlarm();
+        setUnseenOrders([]);
+        setNewWorkerAlert(null);
+        knownBookingIdsRef.current.clear();
+        knownWorkerUidsRef.current.clear();
+        bookingsSeededRef.current = false;
+        workersSeededRef.current = false;
+        setUser(null);
+        setIsAdmin(false);
+        setWorkerProfile(null);
+        setWorkerApplication(null);
+        setIsUploadingProvider(false);
+        setProviderUploadError('');
+        setFirestoreBannerError('');
+        setBookings([]);
+        setHandymanJobs([]);
+        setHandymanJobsError('');
+        setAdminBookings([]);
+        setWorkerBookings([]);
+        setWorkersList([]);
+        setBookingsLoading(false);
+        setHandymanJobsLoading(false);
+        setAdminBookingsLoading(false);
+        setWorkerBookingsLoading(false);
+        setActiveTab('home');
+        setAuthReady(true);
+        return;
+      }
+
+      // Never let a stale background anonymous session bypass Phone/OTP or Google login
+      let verifiedTestPhone: string | null = extractPhoneFromSyntheticEmail(firebaseUser.email);
+      if (firebaseUser.isAnonymous) {
+        verifiedTestPhone =
+          pendingTestOtpPhoneRef.current || getVerifiedTestOtpPhone(firebaseUser.uid);
+        if (!verifiedTestPhone) {
+          console.info(
+            '[LahoreTask][Auth] Signing out unverified background anonymous session',
+            { uid: firebaseUser.uid }
+          );
+          await signOut(auth).catch(() => undefined);
+          setUser(null);
+          setAuthReady(true);
+          return;
+        }
+        recordVerifiedTestOtpPhone(firebaseUser.uid, verifiedTestPhone);
+        pendingTestOtpPhoneRef.current = null;
+      } else if (verifiedTestPhone) {
+        recordVerifiedTestOtpPhone(firebaseUser.uid, verifiedTestPhone);
+        pendingTestOtpPhoneRef.current = null;
+      }
+
+      setFirestoreBannerError('');
+      const emailIsVerifiedOwner = isVerifiedOwnerAdmin(firebaseUser);
+      if (emailIsVerifiedOwner) {
+        setIsAdmin(true);
+        setForceAdminPrompt(false);
+      }
+      try {
+        let profile: UserProfile;
+        let adminFlag = emailIsVerifiedOwner;
+        const syntheticEmailUser = isSyntheticTestEmail(firebaseUser.email);
+        try {
+          const [ensuredProfile, ensuredAdmin] = await Promise.all([
+            ensureUserProfile(firebaseUser),
+            emailIsVerifiedOwner ? Promise.resolve(true) : checkIsAdmin(firebaseUser),
+          ]);
+          profile = ensuredProfile;
+          adminFlag = emailIsVerifiedOwner || ensuredAdmin;
+        } catch (profileErr) {
+          const readable = extractFirestoreErrorMessage(profileErr);
+          showQueryErrorToast(`Profile sync error: ${readable}`);
+          adminFlag = emailIsVerifiedOwner;
+          profile = {
+            id: firebaseUser.uid,
+            fullName: firebaseUser.displayName || '',
+            email: syntheticEmailUser ? '' : firebaseUser.email || '',
+            phone: firebaseUser.phoneNumber || verifiedTestPhone || '',
+            address: '',
+            preferredContact: 'WhatsApp',
+            authMethod: syntheticEmailUser || !firebaseUser.email ? 'phone' : 'google',
+            avatarUrl: firebaseUser.photoURL || '',
+            notificationsEnabled: true,
+            memberSince: new Date().toISOString().slice(0, 10),
+          };
+        }
+        if (syntheticEmailUser && isSyntheticTestEmail(profile.email)) {
+          profile = { ...profile, email: '', authMethod: 'phone' };
+        }
+        if (verifiedTestPhone && !profile.phone) {
+          profile = { ...profile, phone: verifiedTestPhone, authMethod: 'phone' };
+        }
+
+        const draft = pendingProviderDraftRef.current;
+        let application: WorkerProfile | null = null;
+        if (draft) {
+          pendingProviderDraftRef.current = null;
+          setIsLoginProviderOpen(false);
+          setIsProviderModalOpen(true);
+          setProviderAuthStep('form');
+          setIsUploadingProvider(true);
+          setProviderUploadError('');
+          try {
+            const uploadedCnic = await uploadWorkerCnicImages(
+              firebaseUser.uid,
+              draft.cnicFrontUrl ? null : draft.cnicFrontFile,
+              draft.cnicBackUrl ? null : draft.cnicBackFile,
+              draft.selfieUrl ? null : draft.selfieFile
+            );
+            application = await registerAsWorkerSelf(firebaseUser.uid, {
+              name: draft.name,
+              phone: draft.phone,
+              specialty: draft.specialty,
+              area: draft.area,
+              cnicNumber: draft.cnicNumber,
+              payoutWallet: draft.payoutWallet,
+              cnicFrontUrl: draft.cnicFrontUrl || uploadedCnic.cnicFrontUrl,
+              cnicBackUrl: draft.cnicBackUrl || uploadedCnic.cnicBackUrl,
+              selfieUrl: draft.selfieUrl || uploadedCnic.selfieUrl,
+            });
+            setPreservedProviderDraft(null);
+            setSubmittedProviderRecord(application);
+          } catch (uploadErr) {
+            setPreservedProviderDraft(draft);
+            const activeLang = getStoredLanguage();
+            setProviderUploadError(
+              uploadErr instanceof Error
+                ? uploadErr.message
+                : activeLang === 'ur'
+                ? 'CNIC tasveer upload nahi ho saki. Meharbani kar ke dobara photos chunein.'
+                : 'CNIC image upload failed. Please try selecting your CNIC photos again.'
+            );
+            application = await getMyWorkerApplication(firebaseUser.uid).catch(() => null);
+          } finally {
+            setIsUploadingProvider(false);
+          }
+        } else {
+          application = await getMyWorkerApplication(firebaseUser.uid).catch((workerErr) => {
+            console.error('[App] getMyWorkerApplication failed during auth setup:', workerErr);
+            return null;
+          });
+        }
+
+        const pendingBooking = pendingBookingDraftRef.current;
+        if (pendingBooking) {
+          pendingBookingDraftRef.current = null;
+          setPendingBookingLabel(null);
+          setBookingModal({
+            isOpen: true,
+            service: pendingBooking.service,
+            category: pendingBooking.category,
+            workerName: pendingBooking.workerName,
+          });
+        }
+
+        const pendingHandymanDraft = pendingHandymanDraftRef.current;
+        if (pendingHandymanDraft) {
+          pendingHandymanDraftRef.current = null;
+          setRestoredHandymanDraft(pendingHandymanDraft);
+        }
+
+        const signedInFromLoginPrompt = isAuthPromptOpenRef.current;
+        const pendingOrigin = pendingLoginOriginRef.current;
+        const postLoginTab = pendingPostLoginTabRef.current;
+        pendingLoginOriginRef.current = null;
+        pendingPostLoginTabRef.current = null;
+        setIsAuthPromptOpen(false);
+        setUser(profile);
+        setIsAdmin(adminFlag);
+        const isBypassPartner = isTestPartnerBypassUser(firebaseUser, verifiedTestPhone);
+        const firestoreApproved = isWorkerProfileApproved(application);
+        const effectiveWorkerApplication: WorkerProfile | null =
+          firestoreApproved && application
+            ? application
+            : isBypassPartner
+            ? {
+                ...(application || {}),
+                uid: firebaseUser.uid,
+                name: application?.name || profile.fullName || 'Verified Test Partner',
+                phone: application?.phone || verifiedTestPhone || '+923001234567',
+                specialty: application?.specialty || 'General Handyman',
+                area: application?.area || 'Lahore',
+                active: true,
+                verified: true,
+                status: 'Verified & Active',
+                createdAt: application?.createdAt || new Date().toISOString(),
+              }
+            : application;
+        const isApprovedWorker = isWorkerProfileApproved(effectiveWorkerApplication);
+        setWorkerApplication(effectiveWorkerApplication);
+        setWorkerProfile(isApprovedWorker ? effectiveWorkerApplication : null);
+
+        if (adminFlag && signedInFromLoginPrompt && !pendingBooking && !draft && !pendingHandymanDraft) {
+          setForceAdminPrompt(false);
+          window.location.hash = '#admin';
+          setIsAdminRoute(true);
+          setIsWorkerRoute(false);
+        } else if (
+          pendingOrigin === 'partner' ||
+          (isApprovedWorker &&
+            signedInFromLoginPrompt &&
+            !pendingBooking &&
+            !draft &&
+            !pendingHandymanDraft &&
+            !adminFlag)
+        ) {
+          window.location.hash = '#worker';
+          setIsAdminRoute(false);
+          setIsWorkerRoute(true);
+        } else if (pendingHandymanDraft) {
+          setIsAdminRoute(false);
+          setIsWorkerRoute(false);
+          setIsRentalPartnerRoute(false);
+          setPublicPage('home');
+          setActiveTab('home');
+          setSelectedCategoryId('handyman');
+        } else if (postLoginTab && !pendingBooking && !draft) {
+          setIsAdminRoute(false);
+          setIsWorkerRoute(false);
+          setIsRentalPartnerRoute(false);
+          setSelectedCategoryId(null);
+          setPublicPage('home');
+          setActiveTab(postLoginTab);
+        } else if (pendingOrigin === 'customer') {
+          setIsAdminRoute(false);
+          setIsWorkerRoute(false);
+          setIsRentalPartnerRoute(false);
+          setSelectedCategoryId(null);
+          setPublicPage('home');
+          setActiveTab('home');
+        }
+      } catch (err) {
+        setFirestoreBannerError(
+          `Firestore error during authentication setup: ${extractFirestoreErrorMessage(err)}`
+        );
+      } finally {
+        setAuthReady(true);
+      }
+    });
+
+    return unsubscribeAuth;
+  }, []);
+
+  const uid = user?.id;
+  const userPhone = user?.phone || '';
+  useEffect(() => {
+    if (lastAuthUidRef.current !== (uid || null)) {
+      lastAuthUidRef.current = uid || null;
+      setBookings([]);
+      setHandymanJobs([]);
+      setHandymanJobsError('');
+    }
+    if (!authReady || !uid || (isWorkerRoute && !isAdmin)) {
+      setBookingsLoading(false);
+      setHandymanJobsLoading(false);
+      return;
+    }
+    const effectiveUid = auth.currentUser?.uid || uid;
+    const normalizedPhone = getAuthenticatedCustomerPhone(auth.currentUser, userPhone);
+    setBookingsLoading(true);
+    setHandymanJobsLoading(true);
+    setHandymanJobsError('');
+
+    const unsubscribeBookings = subscribeUserBookings(
+      effectiveUid,
+      (records) => {
+        setBookings(records);
+        setBookingsLoading(false);
+      },
+      (err) => {
+        setBookingsLoading(false);
+        showQueryErrorToast(
+          `Could not load bookings: ${extractFirestoreErrorMessage(err)}`
+        );
+      },
+      normalizedPhone
+    );
+
+    const unsubscribeHandymanJobs = subscribeCustomerServiceJobs(
+      effectiveUid,
+      (jobs) => {
+        setHandymanJobs(jobs);
+        console.info('[LahoreTask][BookingsMerge] Handyman jobs synced from Firestore', {
+          customerUid: effectiveUid,
+          phone: normalizedPhone || null,
+          totalHandymanJobs: jobs.length,
+          refs: jobs.map((j) => `${j.referenceCode}(${j.photos.length}p)`),
+        });
+        setHandymanJobsError('');
+        setHandymanJobsLoading(false);
+      },
+      (err) => {
+        const readable = extractFirestoreErrorMessage(err);
+        setHandymanJobsError(`Firestore error loading Handyman jobs: ${readable}`);
+        showQueryErrorToast(`Could not load Handyman jobs: ${readable}`);
+        setHandymanJobsLoading(false);
+      },
+      normalizedPhone
+    );
+
+    return () => {
+      unsubscribeBookings();
+      unsubscribeHandymanJobs();
+    };
+  }, [authReady, uid, userPhone, isWorkerRoute, isAdmin]);
+
+  useEffect(() => {
+    if (!authReady || !uid || activeTab !== 'bookings') return;
+    let cancelled = false;
+    const effectiveUid = auth.currentUser?.uid || uid;
+    const normalizedPhone = getAuthenticatedCustomerPhone(auth.currentUser, userPhone);
+    void fetchCustomerServiceJobsFromServer(effectiveUid, normalizedPhone).then((serverJobs) => {
+      if (cancelled || serverJobs.length === 0) return;
+      setHandymanJobs((prev) => {
+        const byKey = new Map<string, ServiceJobRequest>();
+        [...serverJobs, ...prev].forEach((j) => {
+          const dedupKey = j.referenceCode || j.jobId;
+          const existing = byKey.get(dedupKey);
+          if (!existing || (existing.photos.length === 0 && j.photos.length > 0)) {
+            byKey.set(dedupKey, j);
+          }
+        });
+        return Array.from(byKey.values()).sort((a, b) =>
+          b.createdAt > a.createdAt ? 1 : -1
+        );
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, uid, userPhone, activeTab]);
+
+  // Only invoked with a job already verified on the Firestore server via REST readback
+  const handleHandymanJobCreated = (verifiedJob: ServiceJobRequest) => {
+    setHandymanJobs((prev) => {
+      const dedupKey = verifiedJob.referenceCode || verifiedJob.jobId;
+      return [
+        verifiedJob,
+        ...prev.filter((j) => (j.referenceCode || j.jobId) !== dedupKey),
+      ];
+    });
+    setHandymanJobsError('');
+    setHandymanJobsLoading(false);
+  };
+
+  useEffect(() => {
+    const unsubscribeAlarm = subscribeOrderAlarmState((playing) => {
+      setIsOrderAlarmRinging(playing);
+    });
+    return () => {
+      unsubscribeAlarm();
+      stopNewOrderAlarm();
+    };
+  }, []);
+
+  // Strictly synchronize Admin-only audio and push authorization with live auth role
+  useEffect(() => {
+    const strictAdmin = Boolean(authReady && uid && isAdmin && !forceAdminPrompt);
+    setAdminAudioAuthorized(strictAdmin);
+    setAdminPushAuthorized(strictAdmin);
+    if (!strictAdmin) {
+      stopNewOrderAlarm();
+      setUnseenOrders([]);
+      setNewWorkerAlert(null);
+    }
+  }, [authReady, uid, isAdmin, forceAdminPrompt]);
+
+  // Unlock Mobile Chrome audio channel on any user tap when signed in as Admin
+  useEffect(() => {
+    if (!authReady || !uid || !isAdmin || forceAdminPrompt) return;
+    const handleUnlock = () => {
+      unlockAdminAudio();
+    };
+    window.addEventListener('pointerdown', handleUnlock, { passive: true });
+    window.addEventListener('touchstart', handleUnlock, { passive: true });
+    window.addEventListener('keydown', handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', handleUnlock);
+      window.removeEventListener('touchstart', handleUnlock);
+      window.removeEventListener('keydown', handleUnlock);
+    };
+  }, [authReady, uid, isAdmin, forceAdminPrompt]);
+
+  // Listen for Service Worker notification clicks strictly for verified Admin sessions
+  useEffect(() => {
+    if (!authReady || !uid || !isAdmin || forceAdminPrompt) return;
+    return subscribeServiceWorkerNotifications(
+      (payload) => {
+        if (payload.bookingId) {
+          stopNewOrderAlarm();
+          setUnseenOrders((prev) => prev.filter((item) => item.id !== payload.bookingId));
+          setDeepLinkOrderId(payload.bookingId);
+          setDeepLinkSection('bookings');
+          setForceAdminPrompt(false);
+          window.location.hash = `#admin?orderId=${encodeURIComponent(payload.bookingId)}`;
+          setIsAdminRoute(true);
+          setIsWorkerRoute(false);
+        } else if (payload.workerUid || payload.alertType === 'new_worker') {
+          setDeepLinkSection('workers');
+          setForceAdminPrompt(false);
+          window.location.hash = '#admin?tab=workers';
+          setIsAdminRoute(true);
+          setIsWorkerRoute(false);
+        } else {
+          setForceAdminPrompt(false);
+          window.location.hash = '#admin';
+          setIsAdminRoute(true);
+          setIsWorkerRoute(false);
+        }
+      },
+      (pushEvent) => {
+        if (!isAdmin || !bgNotificationsEnabled) return;
+        if (pushEvent.alertType === 'new_worker') {
+          if (isAdminSoundEnabled()) {
+            void playNewWorkerSound();
+          }
+        } else if (isAdminSoundEnabled()) {
+          startNewOrderAlarm();
+        }
+      }
+    );
+  }, [authReady, uid, isAdmin, forceAdminPrompt, bgNotificationsEnabled]);
+
+  // Keep FCM + Push listener initialized globally for signed-in Admin even outside #admin
+  useEffect(() => {
+    if (!authReady || !uid || !isAdmin) return;
+    if (!bgNotificationsEnabled && !isAdminRoute) return;
+    let active = true;
+    void initializeAdminPushNotifications({
+      adminUid: uid,
+      requestPermission: false,
+      onForegroundMessage: (payload) => {
+        if (!active || !bgNotificationsEnabled) return;
+        const data = payload.data || {};
+        if (data.type === 'new_worker') {
+          if (isAdminSoundEnabled()) {
+            void playNewWorkerSound();
+          }
+        } else if (isAdminSoundEnabled()) {
+          startNewOrderAlarm(data.referenceCode || undefined);
+        }
+      },
+    });
+    return () => {
+      active = false;
+    };
+  }, [authReady, uid, isAdmin, isAdminRoute, bgNotificationsEnabled]);
+
+  // Keep Admin Bookings & Workers live globally when Background Notifications are ON or Admin Panel is open
+  useEffect(() => {
+    const ownerUnverified = Boolean(
+      auth.currentUser &&
+        isOwnerAdminEmail(auth.currentUser.email) &&
+        !auth.currentUser.emailVerified
+    );
+    if (
+      !authReady ||
+      !uid ||
+      !isAdmin ||
+      ownerUnverified ||
+      (!isAdminRoute && !bgNotificationsEnabled)
+    ) {
+      bookingsSeededRef.current = false;
+      workersSeededRef.current = false;
+      knownBookingIdsRef.current.clear();
+      knownWorkerUidsRef.current.clear();
+      setAdminBookingsLoading(false);
+      setWorkersLoading(false);
+      setAdminServiceJobs([]);
+      return;
+    }
+
+    setAdminBookingsLoading(true);
+    setWorkersLoading(true);
+
+    const unsubscribeAdminJobs = subscribeAllServiceJobsForAdmin(
+      (jobs) => {
+        setAdminServiceJobs(jobs);
+      },
+      (err) => {
+        console.warn('[App] Admin service jobs subscribe error:', err);
+      }
+    );
+
+    const unsubscribeAdmin = subscribeAllBookingsAdmin(
+      (records) => {
+        setAdminBookings(records);
+        setAdminBookingsLoading(false);
+
+        if (!bookingsSeededRef.current) {
+          bookingsSeededRef.current = true;
+          records.forEach((b) => knownBookingIdsRef.current.add(b.id));
+          return;
+        }
+
+        const newlyArrived: BookingRecord[] = [];
+        records.forEach((b) => {
+          if (!knownBookingIdsRef.current.has(b.id)) {
+            knownBookingIdsRef.current.add(b.id);
+            newlyArrived.push(b);
+          }
+        });
+
+        if (newlyArrived.length === 0) return;
+
+        setUnseenOrders((prev) => {
+          const existingIds = new Set(prev.map((item) => item.id));
+          const uniqueNew = newlyArrived.filter((item) => !existingIds.has(item.id));
+          return [...uniqueNew, ...prev];
+        });
+
+        const latestOrder = newlyArrived[0];
+        if (isAdminSoundEnabled()) {
+          startNewOrderAlarm(`${latestOrder.referenceCode} · ${latestOrder.serviceName}`);
+        }
+
+        if (bgNotificationsEnabled) {
+          void showAdminPushNotification({
+            title: `NEW ORDER RECEIVED · ${latestOrder.referenceCode}`,
+            body: `${latestOrder.serviceName} (${formatPKR(latestOrder.price)}) — ${
+              latestOrder.customerName || 'Customer'
+            } · ${latestOrder.date} ${latestOrder.timeSlot}`,
+            tag: `lahoretask-order-${latestOrder.id}`,
+            bookingId: latestOrder.id,
+            type: 'new_order',
+          });
+        }
+      },
+      (err) => {
+        setAdminBookingsLoading(false);
+        setAdminBookings([]);
+        showQueryErrorToast(
+          `Bookings list access denied or failed: ${extractFirestoreErrorMessage(err)}`
+        );
+      }
+    );
+
+    const unsubscribeWorkers = subscribeWorkersAdmin(
+      (workers) => {
+        setWorkersList(workers);
+        setWorkersLoading(false);
+
+        if (!workersSeededRef.current) {
+          workersSeededRef.current = true;
+          workers.forEach((w) => knownWorkerUidsRef.current.add(w.uid));
+          return;
+        }
+
+        const newlyJoined: WorkerProfile[] = [];
+        workers.forEach((w) => {
+          if (!knownWorkerUidsRef.current.has(w.uid)) {
+            knownWorkerUidsRef.current.add(w.uid);
+            newlyJoined.push(w);
+          }
+        });
+
+        if (newlyJoined.length === 0) return;
+        if (Date.now() < suppressWorkerAlertUntilRef.current) return;
+
+        const latestWorker = newlyJoined[0];
+        setNewWorkerAlert(latestWorker);
+        if (isAdminSoundEnabled()) {
+          void playNewWorkerSound();
+        }
+
+        if (bgNotificationsEnabled) {
+          void showAdminPushNotification({
+            title: 'New Partner Joined / Applied · LahoreTask',
+            body: `${latestWorker.name} (${latestWorker.specialty || 'Specialist'} · ${
+              latestWorker.area || 'Lahore'
+            })`,
+            tag: `lahoretask-worker-${latestWorker.uid}`,
+            workerUid: latestWorker.uid,
+            type: 'new_worker',
+          });
+        }
+      },
+      (err) => {
+        setWorkersLoading(false);
+        setWorkersList([]);
+        showQueryErrorToast(
+          `Workers list access denied or failed: ${extractFirestoreErrorMessage(err)}`
+        );
+      }
+    );
+
+    return () => {
+      unsubscribeAdmin();
+      unsubscribeWorkers();
+      unsubscribeAdminJobs();
+    };
+  }, [authReady, uid, isAdmin, isAdminRoute, bgNotificationsEnabled]);
+
+  const isVerifiedWorkerDoc = isWorkerProfileApproved(workerProfile);
+  const isAuthorizedWorker = isVerifiedWorkerDoc;
+  useEffect(() => {
+    if (!authReady || !uid || !isWorkerRoute || isAdmin || isVerifiedWorkerDoc) {
+      return;
+    }
+    let cancelled = false;
+    const effectiveUid = auth.currentUser?.uid || uid;
+    void getMyWorkerApplication(effectiveUid)
+      .then((app) => {
+        if (cancelled || !app) return;
+        setWorkerApplication(app);
+        if (isWorkerProfileApproved(app)) {
+          setWorkerProfile(app);
+        }
+      })
+      .catch((err) => {
+        console.error('[App] Worker route direct UID verification failed:', err);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, uid, isWorkerRoute, isAdmin, isVerifiedWorkerDoc]);
+  useEffect(() => {
+    if (!authReady || !uid || !isWorkerRoute || (!isAdmin && !isVerifiedWorkerDoc)) {
+      setWorkerBookingsLoading(false);
+      return;
+    }
+    setWorkerBookingsLoading(true);
+    const effectiveUid = auth.currentUser?.uid || uid;
+    const unsubscribeWorker =
+      isAdmin && !isVerifiedWorkerDoc
+        ? subscribeAllBookingsAdmin(
+            (records) => {
+              setWorkerBookings(records);
+              setWorkerBookingsLoading(false);
+            },
+            (err) => {
+              setWorkerBookingsLoading(false);
+              console.error('[App] admin-view partner bookings listener error:', err);
+              const readable = extractFirestoreErrorMessage(err);
+              showQueryErrorToast(`Could not load partner bookings: ${readable}`);
+            }
+          )
+        : subscribeWorkerBookings(
+            effectiveUid,
+            (records) => {
+              setWorkerBookings(records);
+              setWorkerBookingsLoading(false);
+            },
+            (err) => {
+              setWorkerBookingsLoading(false);
+              console.error('[App] partner bookings listener error:', err);
+              const readable = extractFirestoreErrorMessage(err);
+              showQueryErrorToast(`Could not load partner bookings: ${readable}`);
+            }
+          );
+
+    return unsubscribeWorker;
+  }, [authReady, uid, isWorkerRoute, isAdmin, isVerifiedWorkerDoc]);
+
+  const handleTestOtpAuthenticated = ({
+    phone,
+    isPartnerLogin,
+  }: {
+    phone: string;
+    isPartnerLogin: boolean;
+  }) => {
+    pendingTestOtpPhoneRef.current = phone;
+    pendingLoginOriginRef.current = isPartnerLogin ? 'partner' : 'customer';
+  };
+
+  const handleSignOut = async () => {
+    clearVerifiedTestOtpPhone(auth.currentUser?.uid || user?.id);
+    pendingTestOtpPhoneRef.current = null;
+    pendingLoginOriginRef.current = null;
+    pendingPostLoginTabRef.current = null;
+    pendingHandymanDraftRef.current = null;
+    setRestoredHandymanDraft(null);
+    setFirestoreBannerError('');
+    setAdminAudioAuthorized(false);
+    setAdminPushAuthorized(false);
+    stopNewOrderAlarm();
+    setUnseenOrders([]);
+    setNewWorkerAlert(null);
+    knownBookingIdsRef.current.clear();
+    knownWorkerUidsRef.current.clear();
+    bookingsSeededRef.current = false;
+    workersSeededRef.current = false;
+    pendingProviderDraftRef.current = null;
+    pendingBookingDraftRef.current = null;
+    setBookingModal({ isOpen: false, service: null, category: null });
+    setPendingBookingLabel(null);
+    setIsAuthPromptOpen(false);
+    setSubmittedProviderRecord(null);
+    setProviderUploadError('');
+    setPreservedProviderDraft(null);
+    setProviderAuthStep('form');
+    setIsLoginProviderOpen(false);
+    setIsProviderModalOpen(false);
+    setBookings([]);
+    setHandymanJobs([]);
+    setHandymanJobsError('');
+    setAdminServiceJobs([]);
+    setUser(null);
+    setWorkerProfile(null);
+    setWorkerApplication(null);
+    setIsAdmin(false);
+    await signOut(auth).catch(() => undefined);
+    setSelectedCategoryId(null);
+    setPublicPage('home');
+    setActiveTab('home');
+  };
+
+  const handleClearCategory = () => {
+    if (
+      isNavSnapshot(window.history.state) &&
+      window.history.state.selectedCategoryId &&
+      !window.history.state.isBookingOpen &&
+      !window.history.state.isProviderModalOpen
+    ) {
+      window.history.back();
+      return;
+    }
+    setSelectedCategoryId(null);
+  };
+
+  const handleOpenSignIn = (targetTabAfterLogin?: AppTab) => {
+    pendingBookingDraftRef.current = null;
+    pendingPostLoginTabRef.current = targetTabAfterLogin || null;
+    setBookingModal({ isOpen: false, service: null, category: null });
+    setPendingBookingLabel(
+      targetTabAfterLogin === 'bookings'
+        ? language === 'ur'
+          ? 'Aap Ki Bookings Dekhein'
+          : 'View Your Booking History'
+        : null
+    );
+    setIsAuthPromptOpen(true);
+  };
+
+  const handleOpenBooking = (
+    service: SubService | null,
+    category: ServiceCategory | null,
+    preferredWorkerName?: string
+  ) => {
+    refreshActiveWorkers();
+    if (!user) {
+      pendingBookingDraftRef.current = { service, category, workerName: preferredWorkerName };
+      setPendingBookingLabel(
+        service
+          ? `${language === 'ur' ? service.romanName : service.name} · ${formatPKR(
+              service.price,
+              language === 'ur' ? service.romanPriceUnit ?? service.priceUnit : service.priceUnit
+            )}`
+          : preferredWorkerName
+          ? language === 'ur'
+            ? `${preferredWorkerName} ke sath booking`
+            : `Booking with ${preferredWorkerName}`
+          : language === 'ur'
+          ? 'LahoreTask Khidmat'
+          : 'LahoreTask Service'
+      );
+      setIsAuthPromptOpen(true);
+      return;
+    }
+    setBookingModal({ isOpen: true, service, category, workerName: preferredWorkerName });
+  };
+
+  const openPrivacyPolicy = () => {
+    setIsPrivacyOpen(true);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const closePrivacyPolicy = () => {
+    if (isNavSnapshot(window.history.state) && window.history.state.isPrivacyOpen) {
+      window.history.back();
+      return;
+    }
+    setIsPrivacyOpen(false);
+  };
+
+  const handleNavigateSection = (section: PublicSectionTarget) => {
+    setIsPrivacyOpen(false);
+    setSelectedCategoryId(null);
+    setActiveTab('home');
+    if (section === 'workers-section') {
+      refreshActiveWorkers();
+      setPublicPage('workers');
+    } else if (section === 'about-section') {
+      setPublicPage('about');
+    } else if (section === 'contact-section') {
+      setPublicPage('contact');
+    } else {
+      setPublicPage('home');
+    }
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleConfirmBooking = async (payload: CreateBookingPayload): Promise<BookingRecord> => {
+    if (!user) {
+      throw new Error(
+        language === 'ur'
+          ? 'Booking pakki karne ke liye pehle login karein.'
+          : 'You must be signed in to confirm a booking.'
+      );
+    }
+    return createBookingRecord(user.id, payload);
+  };
+
+  const handleCancelBooking = async (bookingId: string): Promise<void> => {
+    await cancelBookingRecord(bookingId);
+  };
+
+  const handleCancelHandymanJob = async (jobId: string): Promise<void> => {
+    await customerCancelOpenJob(jobId);
+    setHandymanJobs((prev) =>
+      prev.map((j) => (j.jobId === jobId ? { ...j, status: 'cancelled' } : j))
+    );
+  };
+
+  const handleDeleteHandymanJob = async (
+    jobId: string
+  ): Promise<'deleted' | 'cancelled'> => {
+    const res = await customerDeleteOpenJob(jobId);
+    if (res === 'deleted') {
+      setHandymanJobs((prev) => prev.filter((j) => j.jobId !== jobId));
+    } else {
+      setHandymanJobs((prev) =>
+        prev.map((j) => (j.jobId === jobId ? { ...j, status: 'cancelled' } : j))
+      );
+    }
+    return res;
+  };
+
+  const handleSubmitFeedback = async (
+    bookingId: string,
+    rating: number,
+    review: string
+  ): Promise<void> => {
+    await submitCustomerFeedback(bookingId, rating, review);
+  };
+
+  const handleUpdateWorkerProgress = async (
+    bookingId: string,
+    progress: WorkerProgress
+  ): Promise<void> => {
+    await updateWorkerProgress(bookingId, progress);
+  };
+
+  const handleAdminUpdateBooking = async (
+    bookingId: string,
+    updates: {
+      status?: BookingStatus;
+      paymentStatus?: PaymentStatus;
+      assignedWorker?: string;
+      assignedWorkerUid?: string;
+      assignedWorkerVerified?: boolean;
+      workerProgress?: WorkerProgress;
+      adminNotes?: string;
+      flaggedIssue?: boolean;
+    }
+  ): Promise<void> => {
+    await adminUpdateBookingRecord(bookingId, updates);
+  };
+
+  const handleSaveProfile = async (updated: UserProfile): Promise<void> => {
+    try {
+      const saved = await saveUserProfile(updated);
+      setUser(saved);
+      setFirestoreBannerError('');
+    } catch (err) {
+      const readable = extractFirestoreErrorMessage(err);
+      setFirestoreBannerError(`Firestore error saving profile: ${readable}`);
+      throw new Error(readable);
+    }
+  };
+
+  const handleSubmitProviderApplication = async (
+    draft: ProviderDraft
+  ): Promise<WorkerProfile> => {
+    if (!user) {
+      throw new Error(
+        language === 'ur'
+          ? 'Partner darkhwast jama karne ke liye pehle login karein.'
+          : 'Please sign in first to submit your partner application.'
+      );
+    }
+    setProviderUploadError('');
+    const uploadedCnic = await uploadWorkerCnicImages(
+      user.id,
+      draft.cnicFrontUrl ? null : draft.cnicFrontFile,
+      draft.cnicBackUrl ? null : draft.cnicBackFile,
+      draft.selfieUrl ? null : draft.selfieFile
+    );
+    const saved = await registerAsWorkerSelf(user.id, {
+      name: draft.name,
+      phone: draft.phone,
+      specialty: draft.specialty,
+      area: draft.area,
+      cnicNumber: draft.cnicNumber,
+      payoutWallet: draft.payoutWallet,
+      cnicFrontUrl: draft.cnicFrontUrl || uploadedCnic.cnicFrontUrl,
+      cnicBackUrl: draft.cnicBackUrl || uploadedCnic.cnicBackUrl,
+      selfieUrl: draft.selfieUrl || uploadedCnic.selfieUrl,
+    });
+    setPreservedProviderDraft(null);
+    setWorkerApplication(saved);
+    setWorkerProfile(saved.active ? saved : null);
+    return saved;
+  };
+
+  const handleSetWorkerApproval = async (
+    worker: WorkerProfile,
+    status: WorkerVerificationStatus,
+    rejectReason?: string
+  ): Promise<void> => {
+    const isActive = status === 'Verified & Active';
+    await setWorkerApprovalStatus(worker, status, { rejectReason });
+    if (workerApplication && workerApplication.uid === worker.uid) {
+      const updated: WorkerProfile = {
+        ...workerApplication,
+        active: isActive,
+        verified: isActive,
+        status,
+        rejectReason: isActive ? undefined : rejectReason,
+      };
+      setWorkerApplication(updated);
+      setWorkerProfile(isActive ? updated : null);
+    }
+  };
+
+  const handleOrderSeen = (orderId?: string) => {
+    stopNewOrderAlarm();
+    if (!orderId) {
+      setUnseenOrders([]);
+      return;
+    }
+    setUnseenOrders((prev) => prev.filter((item) => item.id !== orderId));
+  };
+
+  const handleOpenOrderFromAlert = (order: BookingRecord) => {
+    handleOrderSeen(order.id);
+    setDeepLinkOrderId(order.id);
+    setDeepLinkSection('bookings');
+    setForceAdminPrompt(false);
+    window.location.hash = `#admin?orderId=${encodeURIComponent(order.id)}`;
+    setIsAdminRoute(true);
+    setIsWorkerRoute(false);
+    setIsRentalPartnerRoute(false);
+  };
+
+  const handleToggleBackgroundNotifications = async (enabled: boolean) => {
+    unlockAdminAudio();
+    setBgNotificationsEnabled(enabled);
+    setBackgroundNotificationsEnabled(enabled);
+    if (enabled && uid) {
+      const result = await initializeAdminPushNotifications({
+        adminUid: uid,
+        requestPermission: getAdminNotificationPermission() === 'default',
+      });
+      if (result.permission === 'granted') {
+        void playTestOrderDing();
+        void showAdminPushNotification({
+          title: 'Background Notifications Active · LahoreTask',
+          body: 'You will receive WhatsApp-style order alerts even when outside Admin Panel or app is minimized.',
+          tag: 'lahoretask-bg-enabled',
+          url: '/#admin',
+          type: 'test',
+          force: true,
+        });
+      }
+      return result;
+    }
+    return null;
+  };
+
+  const activeSystemError = (!isFirebaseConfigured && firebaseConfigError) || firestoreBannerError;
+  const globalSystemErrorBanner = activeSystemError ? (
+    <div
+      role="alert"
+      className="bg-red-950/95 border-b border-red-500/80 text-red-100 px-4 py-2.5 text-xs sm:text-sm font-semibold flex items-center justify-between gap-3 z-50"
+    >
+      <span className="break-words">{activeSystemError}</span>
+      {firestoreBannerError && isFirebaseConfigured && (
+        <button
+          type="button"
+          onClick={() => setFirestoreBannerError('')}
+          className="px-2.5 py-1 rounded-lg bg-red-900/70 hover:bg-red-800 border border-red-400/50 text-xs font-bold shrink-0 cursor-pointer"
+        >
+          Dismiss
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  const globalAlertPopup =
+    isAdmin && user && !forceAdminPrompt ? (
+      <NewOrderAlertModal
+        unseenOrders={unseenOrders}
+        isAlarmRinging={isOrderAlarmRinging}
+        language={language}
+        onOpenOrder={handleOpenOrderFromAlert}
+        onOrderSeen={handleOrderSeen}
+      />
+    ) : null;
+
+  if (!authReady && (isAdminRoute || isWorkerRoute || isRentalPartnerRoute)) {
+    return (
+      <div className="min-h-screen bg-[#06070A] flex flex-col items-center justify-center p-6 text-white">
+        <BrandLogo size="xl" className="mb-4 shadow-lg" />
+        <p className="font-display text-xl tracking-wide text-white">LahoreTask</p>
+        <div className="mt-3 flex items-center gap-2 text-xs text-[#E5C76B]">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>{language === 'ur' ? 'Khul raha hai...' : 'Loading...'}</span>
+        </div>
+      </div>
+    );
+  }
+
+  const queryErrorToastNode = queryErrorToast ? (
+    <div
+      role="alert"
+      aria-live="assertive"
+      className="fixed top-4 right-4 z-[90] w-[calc(100%-2rem)] max-w-md rounded-xl bg-red-950/95 border border-red-400/70 shadow-2xl px-4 py-3 text-xs sm:text-sm font-semibold text-red-50 flex items-start gap-2.5"
+    >
+      <span className="flex-1 break-words leading-snug">{queryErrorToast}</span>
+      <button
+        type="button"
+        onClick={() => setQueryErrorToast('')}
+        className="px-2 py-0.5 rounded-md bg-red-900/70 hover:bg-red-800 border border-red-400/40 text-xs font-bold shrink-0 cursor-pointer"
+      >
+        Dismiss
+      </button>
+    </div>
+  ) : null;
+
+  if (isAdminRoute) {
+    const signedInOwnerFbUser =
+      auth.currentUser && isOwnerAdminEmail(auth.currentUser.email) ? auth.currentUser : null;
+    const isVerifiedOwnerSignedIn = Boolean(
+      signedInOwnerFbUser && isVerifiedOwnerAdmin(signedInOwnerFbUser)
+    );
+    const effectiveAdminUser: UserProfile | null =
+      user ||
+      (signedInOwnerFbUser
+        ? {
+            id: signedInOwnerFbUser.uid,
+            fullName: signedInOwnerFbUser.displayName || 'Admin',
+            email: signedInOwnerFbUser.email || '',
+            phone: signedInOwnerFbUser.phoneNumber || '',
+            address: '',
+            preferredContact: 'WhatsApp',
+            authMethod: 'google',
+            avatarUrl: signedInOwnerFbUser.photoURL || '',
+            notificationsEnabled: true,
+            memberSince: new Date().toISOString().slice(0, 10),
+          }
+        : null);
+    // Strict rule match: only open AdminDashboard when verified owner OR Firestore admins/{uid} doc
+    const effectiveIsAdmin = Boolean(isAdmin || isVerifiedOwnerSignedIn);
+    const blockForUnverifiedOwner = Boolean(
+      signedInOwnerFbUser && !signedInOwnerFbUser.emailVerified && !isAdmin
+    );
+
+    if (
+      !effectiveAdminUser ||
+      !effectiveIsAdmin ||
+      blockForUnverifiedOwner ||
+      (forceAdminPrompt && !isVerifiedOwnerSignedIn)
+    ) {
+      return (
+        <>
+          <AdminLoginScreen
+            currentUser={effectiveAdminUser}
+            isAuthorizedAdmin={effectiveIsAdmin && !blockForUnverifiedOwner}
+            language={language}
+            onExitAdmin={exitSpecialRoute}
+            onAuthSuccess={(fbUser) => {
+              if (fbUser && isVerifiedOwnerAdmin(fbUser)) {
+                setForceAdminPrompt(false);
+                setIsAdmin(true);
+                setUser((prev) =>
+                  prev && isOwnerAdminEmail(prev.email)
+                    ? prev
+                    : {
+                        id: fbUser.uid,
+                        fullName: fbUser.displayName || 'Admin',
+                        email: fbUser.email || '',
+                        phone: fbUser.phoneNumber || '',
+                        address: '',
+                        preferredContact: 'WhatsApp',
+                        authMethod: 'google',
+                        avatarUrl: fbUser.photoURL || '',
+                        notificationsEnabled: true,
+                        memberSince: new Date().toISOString().slice(0, 10),
+                      }
+                );
+              }
+            }}
+          />
+          {queryErrorToastNode}
+        </>
+      );
+    }
+
+    return (
+      <>
+        <AdminDashboard
+          adminUser={effectiveAdminUser}
+          bookings={adminBookings}
+          biddingJobs={adminServiceJobs}
+          isLoading={adminBookingsLoading}
+          workers={workersList}
+          isWorkersLoading={workersLoading}
+          language={language}
+          deepLinkOrderId={deepLinkOrderId}
+          deepLinkSection={deepLinkSection}
+          onClearDeepLink={() => {
+            setDeepLinkOrderId(null);
+            setDeepLinkSection(null);
+          }}
+          bgNotificationsEnabled={bgNotificationsEnabled}
+          onToggleBackgroundNotifications={handleToggleBackgroundNotifications}
+          isOrderAlarmRinging={isOrderAlarmRinging}
+          newWorkerAlert={newWorkerAlert}
+          onDismissNewWorkerAlert={() => setNewWorkerAlert(null)}
+          onOrderOpened={(bookingId) => handleOrderSeen(bookingId)}
+          onSuppressNextWorkerAlert={() => {
+            suppressWorkerAlertUntilRef.current = Date.now() + 6000;
+          }}
+          onUpdateBooking={handleAdminUpdateBooking}
+          onDeleteBooking={async (bookingId) => {
+            const cleanId = bookingId.trim();
+            if (!cleanId) return;
+            await removeBookingRecord(cleanId);
+            setAdminBookings((prev) => prev.filter((item) => item.id !== cleanId));
+            setWorkerBookings((prev) => prev.filter((item) => item.id !== cleanId));
+            setUnseenOrders((prev) => prev.filter((item) => item.id !== cleanId));
+            refreshActiveWorkers();
+          }}
+          onClearAllDemoData={async () => {
+            const result = await adminClearAllDemoData();
+            stopNewOrderAlarm();
+            setUnseenOrders([]);
+            setNewWorkerAlert(null);
+            knownBookingIdsRef.current.clear();
+            knownWorkerUidsRef.current.clear();
+            setAdminBookings([]);
+            setWorkersList([]);
+            setActiveWorkers([]);
+            setWorkerBookings([]);
+            refreshActiveWorkers();
+            return result;
+          }}
+          onSaveWorker={async (name, specialty, customUid, phone, area) => {
+            suppressWorkerAlertUntilRef.current = Date.now() + 6000;
+            await saveWorkerRecord(name, specialty, customUid, phone, true, area);
+            refreshActiveWorkers();
+          }}
+          onSetWorkerApproval={async (worker, status, rejectReason) => {
+            await handleSetWorkerApproval(worker, status, rejectReason);
+            refreshActiveWorkers();
+          }}
+          onSaveWorkerNotes={async (workerUid, adminNotes) => {
+            await updateWorkerAdminNotes(workerUid, adminNotes);
+            if (workerApplication && workerApplication.uid === workerUid) {
+              setWorkerApplication({ ...workerApplication, adminNotes });
+            }
+          }}
+          onRemoveWorker={async (workerUid) => {
+            await removeWorkerRecord(workerUid);
+            refreshActiveWorkers();
+          }}
+          onOpenWorkerConsole={enterWorkerRoute}
+          onExitToCustomerApp={exitSpecialRoute}
+          onSignOut={handleSignOut}
+        />
+        {globalAlertPopup}
+        {queryErrorToastNode}
+      </>
+    );
+  }
+
+  const loginBottomNav = (
+    <BottomTabBar
+      activeTab="home"
+      activePublicPage={publicPage}
+      user={null}
+      isLoginView
+      language={language}
+      onSelectTab={(tab) => {
+        setIsPrivacyOpen(false);
+        setSelectedCategoryId(null);
+        if (tab === 'home') setPublicPage('home');
+        setActiveTab(tab);
+      }}
+      onNavigateSection={handleNavigateSection}
+      onOpenSignIn={(tab) => handleOpenSignIn(tab)}
+      onClearCategory={() => setSelectedCategoryId(null)}
+      onExitLogin={() => {
+        pendingBookingDraftRef.current = null;
+        pendingPostLoginTabRef.current = null;
+        setPendingBookingLabel(null);
+        setIsLoginProviderOpen(false);
+        setProviderAuthStep('form');
+        setIsAuthPromptOpen(false);
+        if (isWorkerRoute || isRentalPartnerRoute) {
+          exitSpecialRoute();
+        }
+      }}
+      upcomingCount={0}
+    />
+  );
+
+  if (isWorkerRoute) {
+    if (!user) {
+      if (isPrivacyOpen) {
+        return (
+          <div className="min-h-screen bg-[#06070A] text-white pb-24 md:pb-0">
+            <PrivacyPolicyView language={language} onBack={closePrivacyPolicy} />
+            {loginBottomNav}
+          </div>
+        );
+      }
+      return (
+        <>
+          <LoginScreen
+            language={language}
+            loginOrigin="partner"
+            onTestOtpAuthenticated={handleTestOtpAuthenticated}
+            onTriggerAdminLogin={enterAdminRoute}
+            onOpenPrivacyPolicy={openPrivacyPolicy}
+            preservedProviderDraft={preservedProviderDraft}
+            onPreserveProviderDraft={setPreservedProviderDraft}
+            isProviderOpen={isLoginProviderOpen}
+            onProviderOpenChange={setIsLoginProviderOpen}
+            providerAuthStep={providerAuthStep}
+            onProviderAuthStepChange={setProviderAuthStep}
+            onPrepareProviderDraft={(draft) => {
+              pendingProviderDraftRef.current = draft;
+            }}
+            onCancelProviderDraft={() => {
+              pendingProviderDraftRef.current = null;
+            }}
+          />
+          {loginBottomNav}
+        </>
+      );
+    }
+
+    return (
+      <>
+        {globalSystemErrorBanner}
+        <WorkerDashboard
+          currentUser={user}
+          workerProfile={workerProfile}
+          isAdmin={isAdmin}
+          language={language}
+          bookings={workerBookings}
+          isLoading={workerBookingsLoading}
+          onUpdateProgress={handleUpdateWorkerProgress}
+          onExitToCustomerApp={exitSpecialRoute}
+          onOpenRentalPartnerPortal={enterRentalPartnerRoute}
+          onSignOut={handleSignOut}
+        />
+        {globalAlertPopup}
+      </>
+    );
+  }
+
+  if (isRentalPartnerRoute) {
+    if (!user) {
+      if (isPrivacyOpen) {
+        return (
+          <div className="min-h-screen bg-[#06070A] text-white pb-24 md:pb-0">
+            <PrivacyPolicyView language={language} onBack={closePrivacyPolicy} />
+            {loginBottomNav}
+          </div>
+        );
+      }
+      return (
+        <>
+          <LoginScreen
+            language={language}
+            loginOrigin="partner"
+            onTestOtpAuthenticated={handleTestOtpAuthenticated}
+            onTriggerAdminLogin={enterAdminRoute}
+            onOpenPrivacyPolicy={openPrivacyPolicy}
+            preservedProviderDraft={preservedProviderDraft}
+            onPreserveProviderDraft={setPreservedProviderDraft}
+            isProviderOpen={isLoginProviderOpen}
+            onProviderOpenChange={setIsLoginProviderOpen}
+            providerAuthStep={providerAuthStep}
+            onProviderAuthStepChange={setProviderAuthStep}
+            onPrepareProviderDraft={(draft) => {
+              pendingProviderDraftRef.current = draft;
+            }}
+            onCancelProviderDraft={() => {
+              pendingProviderDraftRef.current = null;
+            }}
+          />
+          {loginBottomNav}
+        </>
+      );
+    }
+
+    return (
+      <>
+        <RentalPartnerPortal
+          currentUser={user}
+          language={language}
+          onExitToCustomerApp={exitSpecialRoute}
+          onSwitchToFieldJobs={enterWorkerRoute}
+          onSignOut={handleSignOut}
+        />
+        {globalAlertPopup}
+      </>
+    );
+  }
+
+  if (!user && isAuthPromptOpen) {
+    if (isPrivacyOpen) {
+      return (
+        <div className="min-h-screen bg-[#06070A] text-white pb-24 md:pb-0">
+          <PrivacyPolicyView language={language} onBack={closePrivacyPolicy} />
+          {loginBottomNav}
+        </div>
+      );
+    }
+    return (
+      <>
+        <LoginScreen
+          language={language}
+          loginOrigin="customer"
+          onTestOtpAuthenticated={handleTestOtpAuthenticated}
+          onTriggerAdminLogin={enterAdminRoute}
+          onOpenPrivacyPolicy={openPrivacyPolicy}
+          bookingPromptLabel={pendingBookingLabel}
+          preservedProviderDraft={preservedProviderDraft}
+          onPreserveProviderDraft={setPreservedProviderDraft}
+          isProviderOpen={isLoginProviderOpen}
+          onProviderOpenChange={setIsLoginProviderOpen}
+          providerAuthStep={providerAuthStep}
+          onProviderAuthStepChange={setProviderAuthStep}
+          onBackToHome={() => {
+            pendingBookingDraftRef.current = null;
+            pendingPostLoginTabRef.current = null;
+            setPendingBookingLabel(null);
+            setIsLoginProviderOpen(false);
+            setProviderAuthStep('form');
+            setIsAuthPromptOpen(false);
+          }}
+          onPrepareProviderDraft={(draft) => {
+            pendingProviderDraftRef.current = draft;
+          }}
+          onCancelProviderDraft={() => {
+            pendingProviderDraftRef.current = null;
+          }}
+        />
+        {loginBottomNav}
+      </>
+    );
+  }
+
+  const upcomingCount =
+    bookings.filter((b) => b.status === 'Upcoming').length +
+    handymanJobs.filter(
+      (j) =>
+        j.status !== 'released' &&
+        j.status !== 'cancelled' &&
+        !isJobTimeExpired(j)
+    ).length;
+  const selectedCategoryObj = selectedCategoryId
+    ? SERVICE_CATEGORIES.find((c) => c.id === selectedCategoryId) || null
+    : null;
+  const selectedCategoryTitle = selectedCategoryObj
+    ? language === 'ur'
+      ? selectedCategoryObj.romanTitle
+      : selectedCategoryObj.name
+    : null;
+  const effectiveTab: AppTab = user ? activeTab : 'home';
+
+  return (
+    <div className="min-h-screen bg-[#06070A] text-white flex flex-col">
+      {globalSystemErrorBanner}
+      <TopBar
+        activeTab={effectiveTab}
+        activePublicPage={publicPage}
+        language={language}
+        onChangeLanguage={handleChangeLanguage}
+        onSelectTab={(tab) => {
+          setIsPrivacyOpen(false);
+          setSelectedCategoryId(null);
+          if (tab === 'home') setPublicPage('home');
+          setActiveTab(tab);
+        }}
+        onNavigateSection={handleNavigateSection}
+        onOpenSignIn={() => handleOpenSignIn()}
+        selectedCategoryTitle={selectedCategoryTitle}
+        onClearCategory={handleClearCategory}
+        onQuickBook={() => handleOpenBooking(null, null)}
+        onSignOut={handleSignOut}
+        user={user}
+        upcomingCount={upcomingCount}
+      />
+
+      <main className="flex-1 pb-24 md:pb-12">
+        {isPrivacyOpen ? (
+          <PrivacyPolicyView language={language} onBack={closePrivacyPolicy} />
+        ) : (
+          <>
+            {effectiveTab === 'home' && (
+              <HomeView
+                user={user}
+                language={language}
+                activePublicPage={publicPage}
+                activeWorkers={activeWorkers}
+                selectedCategoryId={selectedCategoryId}
+                onSelectCategory={setSelectedCategoryId}
+                onChangePublicPage={(page) => {
+                  setIsPrivacyOpen(false);
+                  setSelectedCategoryId(null);
+                  if (page === 'workers') refreshActiveWorkers();
+                  setPublicPage(page);
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onBookService={(service, category, preferredWorkerName) =>
+                  handleOpenBooking(service, category, preferredWorkerName)
+                }
+                onOpenProviderRegistration={() => {
+                  setProviderUploadError('');
+                  setIsProviderModalOpen(true);
+                }}
+                onOpenPartnerLogin={enterWorkerRoute}
+                onOpenPrivacyPolicy={openPrivacyPolicy}
+                onRequireSignIn={(draft?: PendingHandymanJobDraft) => {
+                  if (draft) {
+                    pendingHandymanDraftRef.current = draft;
+                  }
+                  handleOpenSignIn();
+                }}
+                restoredHandymanDraft={restoredHandymanDraft}
+                onClearRestoredHandymanDraft={() => setRestoredHandymanDraft(null)}
+                onHandymanJobPosted={handleHandymanJobCreated}
+                onOpenBookings={() => {
+                  setIsPrivacyOpen(false);
+                  setSelectedCategoryId(null);
+                  setActiveTab('bookings');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              />
+            )}
+
+            {user && effectiveTab === 'bookings' && (
+              <BookingsView
+                bookings={bookings}
+                handymanJobs={handymanJobs}
+                handymanJobsLoading={handymanJobsLoading}
+                handymanJobsError={handymanJobsError}
+                activeWorkers={activeWorkers}
+                currentUser={user}
+                language={language}
+                isLoading={bookingsLoading}
+                onCancelBooking={handleCancelBooking}
+                onCancelHandymanJob={handleCancelHandymanJob}
+                onDeleteHandymanJob={handleDeleteHandymanJob}
+                onHandymanJobUpdated={handleHandymanJobCreated}
+                onSubmitFeedback={handleSubmitFeedback}
+                onRequireLogin={() => handleOpenSignIn()}
+                onRebookService={(service, category) => handleOpenBooking(service, category)}
+                onBrowseServices={() => {
+                  setIsPrivacyOpen(false);
+                  setSelectedCategoryId(null);
+                  setPublicPage('home');
+                  setActiveTab('home');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+              />
+            )}
+
+            {user && effectiveTab === 'profile' && (
+              <ProfileView
+                user={user}
+                bookings={bookings}
+                isAdmin={isAdmin}
+                language={language}
+                workerApplication={workerApplication}
+                focusAddressSignal={addressEditSignal}
+                onOpenAdmin={enterAdminRoute}
+                onOpenWorkerConsole={enterWorkerRoute}
+                onOpenRentalPartnerPortal={enterRentalPartnerRoute}
+                onOpenProviderRegistration={() => {
+                  setProviderUploadError('');
+                  setIsProviderModalOpen(true);
+                }}
+                onSaveProfile={handleSaveProfile}
+                onSignOut={handleSignOut}
+                onOpenPrivacyPolicy={openPrivacyPolicy}
+              />
+            )}
+          </>
+        )}
+      </main>
+
+      <footer className="hidden md:block border-t border-[#D4AF37]/20 bg-[#0B0D13] py-6">
+        <div className="max-w-7xl mx-auto px-6 lg:px-10 flex items-center justify-between gap-4 text-xs text-slate-400">
+          <span>
+            LahoreTask —{' '}
+            {language === 'ur'
+              ? 'Lahore Ki Bharosemand Gharailu Khidmat'
+              : 'Your City, Your Services'}
+          </span>
+          <div className="flex items-center gap-5 font-medium">
+            <button
+              type="button"
+              onClick={() => handleNavigateSection('service-categories-section')}
+              className="hover:text-[#E5C76B] cursor-pointer transition-colors"
+            >
+              {language === 'ur' ? 'Khidmat aur Qimatein' : 'Services & Prices'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavigateSection('workers-section')}
+              className="hover:text-[#E5C76B] cursor-pointer transition-colors"
+            >
+              {language === 'ur' ? 'Partner' : 'Partners'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavigateSection('about-section')}
+              className="hover:text-[#E5C76B] cursor-pointer transition-colors"
+            >
+              {language === 'ur' ? 'Taaruf' : 'About'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleNavigateSection('contact-section')}
+              className="hover:text-[#E5C76B] cursor-pointer transition-colors"
+            >
+              {language === 'ur' ? 'Rabta' : 'Contact'}
+            </button>
+            <button
+              type="button"
+              onClick={openPrivacyPolicy}
+              className="hover:text-[#E5C76B] cursor-pointer transition-colors"
+            >
+              {language === 'ur' ? 'Raazdari Policy' : 'Privacy Policy'}
+            </button>
+          </div>
+        </div>
+      </footer>
+
+      <BottomTabBar
+        activeTab={effectiveTab}
+        activePublicPage={publicPage}
+        user={user}
+        language={language}
+        onSelectTab={(tab) => {
+          setIsPrivacyOpen(false);
+          setSelectedCategoryId(null);
+          if (tab === 'home') setPublicPage('home');
+          setActiveTab(tab);
+        }}
+        onNavigateSection={handleNavigateSection}
+        onOpenSignIn={(tab) => handleOpenSignIn(tab)}
+        onClearCategory={() => setSelectedCategoryId(null)}
+        upcomingCount={upcomingCount}
+      />
+
+      {user && bookingModal.isOpen && (
+        <BookingSheet
+          isOpen={bookingModal.isOpen}
+          initialService={bookingModal.service}
+          initialCategory={bookingModal.category}
+          initialWorkerName={bookingModal.workerName}
+          user={user}
+          existingBookings={bookings}
+          activeWorkers={activeWorkers}
+          language={language}
+          onClose={() => {
+            setBookingModal({ isOpen: false, service: null, category: null });
+            setPendingBookingLabel(null);
+            pendingBookingDraftRef.current = null;
+          }}
+          onConfirmBooking={handleConfirmBooking}
+          onGoToBookings={() => {
+            setBookingModal({ isOpen: false, service: null, category: null });
+            setPendingBookingLabel(null);
+            pendingBookingDraftRef.current = null;
+            setActiveTab('bookings');
+          }}
+          onDoneAfterConfirm={() => {
+            setBookingModal({ isOpen: false, service: null, category: null });
+            setPendingBookingLabel(null);
+            pendingBookingDraftRef.current = null;
+            setIsPrivacyOpen(false);
+            setSelectedCategoryId(null);
+            setPublicPage('home');
+            setActiveTab('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            triggerBookingSavedToast();
+          }}
+        />
+      )}
+
+      {isProviderModalOpen && (
+        <ProviderRegistrationModal
+          isOpen={isProviderModalOpen}
+          user={user}
+          language={language}
+          existingApplication={workerApplication}
+          initialSubmittedRecord={submittedProviderRecord}
+          isUploadingExternal={isUploadingProvider}
+          externalError={providerUploadError}
+          preservedDraft={preservedProviderDraft}
+          externalAuthStep={providerAuthStep}
+          onPreserveDraft={setPreservedProviderDraft}
+          onAuthStepChange={setProviderAuthStep}
+          onClose={() => {
+            setProviderAuthStep('form');
+            setIsProviderModalOpen(false);
+            setSubmittedProviderRecord(null);
+            setProviderUploadError('');
+            pendingProviderDraftRef.current = null;
+          }}
+          onSubmitApplication={handleSubmitProviderApplication}
+          onPrepareUnauthenticatedSubmit={(draft) => {
+            pendingProviderDraftRef.current = draft;
+          }}
+          onCancelUnauthenticatedSubmit={() => {
+            pendingProviderDraftRef.current = null;
+          }}
+        />
+      )}
+
+      {bookingSavedToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl bg-[#0B0D13] border border-emerald-400/60 ring-1 ring-[#D4AF37]/45 shadow-[0_14px_40px_rgba(0,0,0,0.65),0_0_20px_rgba(212,175,55,0.18)] flex items-center gap-2.5 text-sm font-bold text-[#F4E4B0] whitespace-nowrap"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{language === 'ur' ? 'Booking Save Ho Gayi!' : 'Booking Saved!'}</span>
+        </div>
+      )}
+
+      <OfflineIndicator language={language} />
+      {globalAlertPopup}
+      {queryErrorToastNode}
+    </div>
+  );
+}

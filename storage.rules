@@ -1,0 +1,44 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAdmin() {
+      return request.auth != null &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email in ['lahoretask@gmail.com'];
+    }
+
+    // Existing Worker KYC paths (Solar, Car Wash, Courier) — unchanged
+    match /worker-cnic/{uid}/{allPaths=**} {
+      allow read, write: if request.auth != null || isAdmin();
+    }
+    match /worker-selfie/{uid}/{allPaths=**} {
+      allow read, write: if request.auth != null || isAdmin();
+    }
+
+    // Wedding Dress & Jewellery Rental: Customer KYC (CNIC Front/Back + Live Selfie)
+    match /customer-kyc/{uid}/{allPaths=**} {
+      allow read, write: if request.auth != null && (request.auth.uid == uid || isAdmin());
+    }
+
+    // Wedding Dress & Jewellery Rental: Partner KYC & Item 6 Watermarked Photos + 360° Video
+    match /rental-items/{uid}/{allPaths=**} {
+      allow read: if true;
+      allow write: if request.auth != null && (request.auth.uid == uid || isAdmin());
+    }
+
+    // Wedding Dress & Jewellery Rental: Handover Videos, Self-Pickup Proofs, Return Video & Damage Proofs
+    match /rental-handover/{orderId}/{allPaths=**} {
+      allow read, write: if request.auth != null || isAdmin();
+    }
+
+    // Handyman & Home Services: Job Photos (max 3), Voice Notes & Before/After Work Photos
+    match /service_jobs/{jobId}/{allPaths=**} {
+      allow read, write: if request.auth != null || isAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if isAdmin();
+    }
+  }
+}

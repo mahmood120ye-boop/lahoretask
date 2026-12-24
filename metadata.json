@@ -1,0 +1,6 @@
+{
+  "name": "GetServe",
+  "description": "Luxury on-demand service booking for solar care, home and wedding rentals, mobile car wash, and city courier.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

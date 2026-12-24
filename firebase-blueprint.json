@@ -1,0 +1,820 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted administrator access marker keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "enum": ["owner", "admin"]
+        }
+      },
+      "required": ["email", "role"]
+    },
+    "WorkerRecord": {
+      "title": "WorkerRecord",
+      "description": "Field specialist profile (self-registered or admin-added) keyed by UID, pending admin approval until active=true.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "specialty": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "area": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "cnicNumber": {
+          "type": "string",
+          "maxLength": 25
+        },
+        "payoutWallet": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending Verification", "Verified & Active", "Rejected / Blocked"]
+        },
+        "rejectReason": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "adminNotes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "cnicFrontUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "cnicBackUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "selfieUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "active", "createdAt"]
+    },
+    "ActiveWorkerDirectory": {
+      "title": "ActiveWorkerDirectory",
+      "description": "Non-PII directory of admin-approved active specialists for homepage Worker Cards, customer booking selection, and auto-assignment.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "specialty": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "area": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "photoUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "pendingJobsCount": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "name", "active", "updatedAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated LahoreTask member profile and Lahore service preferences.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fullName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "preferredContact": {
+          "type": "string",
+          "enum": ["WhatsApp", "Email", "Phone Call"]
+        },
+        "authMethod": {
+          "type": "string",
+          "enum": ["google", "phone"]
+        },
+        "avatarUrl": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "notificationsEnabled": {
+          "type": "boolean"
+        },
+        "memberSince": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "fullName",
+        "email",
+        "phone",
+        "address",
+        "preferredContact",
+        "authMethod",
+        "avatarUrl",
+        "notificationsEnabled",
+        "memberSince",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Booking": {
+      "title": "Booking",
+      "description": "A scheduled LahoreTask service booking with live worker progress and customer rating.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "customerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "customerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "assignedWorker": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "assignedWorkerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "assignedWorkerVerified": {
+          "type": "boolean"
+        },
+        "workerAssignmentStatus": {
+          "type": "string",
+          "enum": [
+            "Assigned",
+            "Pending Admin Confirmation",
+            "Pending Confirmation / Auto-Assign Queue",
+            "Confirmed by Admin"
+          ]
+        },
+        "workerProgress": {
+          "type": "string",
+          "enum": ["Pending", "On the Way", "Started Work", "Job Completed"]
+        },
+        "workerUpdatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "customerRating": {
+          "type": "number"
+        },
+        "customerReview": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "feedbackSubmittedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "adminNotes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "flaggedIssue": {
+          "type": "boolean"
+        },
+        "referenceCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 16,
+          "pattern": "^GS-[0-9]{4,6}$"
+        },
+        "categoryId": {
+          "type": "string",
+          "enum": ["solar", "rentals", "carwash", "courier", "handyman"]
+        },
+        "categoryName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60
+        },
+        "serviceId": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 60,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "serviceName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "price": {
+          "type": "number"
+        },
+        "priceUnit": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "advanceAmount": {
+          "type": "number"
+        },
+        "remainingCashAmount": {
+          "type": "number"
+        },
+        "transactionId": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": [
+            "Cash on Service",
+            "Direct Transfer to Admin JazzCash/EasyPaisa",
+            "JazzCash",
+            "EasyPaisa"
+          ]
+        },
+        "paymentAccount": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["Pending", "Awaiting Wallet PIN", "Cash on Arrival", "Paid"]
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "timeSlot": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "address": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 200
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Upcoming", "Completed", "Cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "referenceCode",
+        "categoryId",
+        "categoryName",
+        "serviceId",
+        "serviceName",
+        "price",
+        "paymentMethod",
+        "paymentStatus",
+        "date",
+        "timeSlot",
+        "address",
+        "notes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BookedSlot": {
+      "title": "BookedSlot",
+      "description": "Non-PII per-worker date and time-slot occupancy counter for live booking availability checks.",
+      "type": "object",
+      "properties": {
+        "slotId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "workerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "categoryId": {
+          "type": "string",
+          "enum": ["solar", "rentals", "carwash", "courier", "handyman"]
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "timeSlot": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "bookedCount": {
+          "type": "number"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "slotId",
+        "workerUid",
+        "categoryId",
+        "date",
+        "timeSlot",
+        "bookedCount",
+        "updatedAt"
+      ]
+    },
+    "AdminFcmToken": {
+      "title": "AdminFcmToken",
+      "description": "Firebase Cloud Messaging device registration token belonging to an authenticated LahoreTask Admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "token": {
+          "type": "string",
+          "minLength": 20,
+          "maxLength": 512
+        },
+        "platform": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "token", "updatedAt"]
+    },
+    "RentalItem": {
+      "title": "RentalItem",
+      "description": "Wedding Dress & Jewellery catalogue item with 6 mandatory watermarked photos, 15-30s 360 video, fixed Rent+Deposit+Sale breakdown, and structured attributes.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subCategory": { "type": "string", "enum": ["bridal_dress", "groom_dress", "bridal_jewellery"] },
+        "status": { "type": "string", "enum": ["pending_admin_review", "active", "currently_rented", "sold", "inactive"] },
+        "displayOrder": { "type": "number" },
+        "titleEn": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "titleUr": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "titleRoman": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "descriptionEn": { "type": "string", "maxLength": 500 },
+        "descriptionUr": { "type": "string", "maxLength": 500 },
+        "descriptionRoman": { "type": "string", "maxLength": 500 },
+        "rentPrice": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "totalUpfront": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "lateFeePerDay": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "isImitationGoldLook": { "type": "boolean" },
+        "mandatoryLabel": { "type": "string", "maxLength": 100 },
+        "photos": { "type": "object" },
+        "videoUrl": { "type": "string", "maxLength": 1000 },
+        "videoDurationSec": { "type": "number" },
+        "mediaComplianceVerified": { "type": "boolean" },
+        "rejectReason": { "type": "string", "maxLength": 300 },
+        "size": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "color": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "deliveryEstimate": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "fulfillmentOptions": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "itemId", "partnerUid", "subCategory", "status", "displayOrder",
+        "titleEn", "titleUr", "titleRoman", "rentPrice", "depositAmount",
+        "totalUpfront", "salePrice", "lateFeePerDay", "deliveryFee",
+        "isImitationGoldLook", "photos", "videoUrl", "videoDurationSec",
+        "mediaComplianceVerified", "size", "color", "deliveryEstimate",
+        "fulfillmentOptions", "createdAt", "updatedAt"
+      ]
+    },
+    "RentalPartner": {
+      "title": "RentalPartner",
+      "description": "Shop Partner registered with CNIC/NTN, payout wallet, per-partner First 10 Launch Bookings counter, and terms acceptance.",
+      "type": "object",
+      "properties": {
+        "partnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "internalPartnerCode": { "type": "string", "minLength": 2, "maxLength": 30 },
+        "ownerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "cnicNumber": { "type": "string", "minLength": 13, "maxLength": 25 },
+        "ntnNumber": { "type": "string", "maxLength": 30 },
+        "cnicFrontUrl": { "type": "string", "maxLength": 1000 },
+        "cnicBackUrl": { "type": "string", "maxLength": 1000 },
+        "selfieUrl": { "type": "string", "maxLength": 1000 },
+        "payoutAccount": { "type": "string", "maxLength": 60 },
+        "maskedCallId": { "type": "string", "maxLength": 60 },
+        "completedLaunchBookingsCount": { "type": "number" },
+        "lastSettledOrderId": { "type": "string", "maxLength": 128 },
+        "termsAcceptedAt": { "type": "string", "format": "date-time" },
+        "termsVersion": { "type": "string", "maxLength": 30 },
+        "verificationStatus": { "type": "string", "enum": ["pending", "verified", "rejected"] },
+        "rejectReason": { "type": "string", "maxLength": 300 },
+        "adminNotes": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "partnerUid", "internalPartnerCode", "ownerName", "cnicNumber",
+        "cnicFrontUrl", "cnicBackUrl", "selfieUrl", "payoutAccount",
+        "completedLaunchBookingsCount", "termsAcceptedAt", "termsVersion",
+        "verificationStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "CustomerKyc": {
+      "title": "CustomerKyc",
+      "description": "Mandatory Customer CNIC and Live Selfie verification required to unlock Book Now.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "cnicNumber": { "type": "string", "minLength": 13, "maxLength": 25 },
+        "cnicFrontUrl": { "type": "string", "maxLength": 1000 },
+        "cnicBackUrl": { "type": "string", "maxLength": 1000 },
+        "liveSelfieUrl": { "type": "string", "maxLength": 1000 },
+        "kycStatus": { "type": "string", "enum": ["pending_verification", "verified", "rejected"] },
+        "rejectReason": { "type": "string", "maxLength": 300 },
+        "verifiedAt": { "type": "string", "format": "date-time" },
+        "verifiedByAdminUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "fullName", "cnicNumber", "cnicFrontUrl", "cnicBackUrl",
+        "liveSelfieUrl", "kycStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "RentalOrder": {
+      "title": "RentalOrder",
+      "description": "Escrow-based Wedding Dress & Jewellery Rental/Sale order with 72h timer, 6h inspection, per-partner launch commission, handover videos, and cancellation policy.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceCode": { "type": "string", "minLength": 5, "maxLength": 20, "pattern": "^LTR-[0-9]{4,6}$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subCategory": { "type": "string", "enum": ["bridal_dress", "groom_dress", "bridal_jewellery"] },
+        "partnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderType": { "type": "string", "enum": ["rent", "sale"] },
+        "fulfillmentMethod": { "type": "string", "enum": ["partner_delivery", "customer_self_pickup"] },
+        "deliveryAddress": { "type": "string", "maxLength": 250 },
+        "paymentMethod": { "type": "string", "enum": ["JazzCash", "Easypaisa", "Bank Transfer", "Debit Card"] },
+        "transactionId": { "type": "string", "maxLength": 80 },
+        "rentAmount": { "type": "number" },
+        "depositAmount": { "type": "number" },
+        "salePrice": { "type": "number" },
+        "deliveryFee": { "type": "number" },
+        "totalPaidInApp": { "type": "number" },
+        "lateFeePerDay": { "type": "number" },
+        "escrowStatus": { "type": "string", "enum": ["awaiting_payment", "held_in_escrow", "settling", "settled_returned", "settled_sold", "cancelled_refunded"] },
+        "isLaunchOfferApplied": { "type": "boolean" },
+        "launchBookingNumber": { "type": "number" },
+        "commissionRate": { "type": "number" },
+        "platformCommissionAmount": { "type": "number" },
+        "jewelleryDisclaimerChecked": { "type": "boolean" },
+        "jewelleryDisclaimerText": { "type": "string", "maxLength": 300 },
+        "digitalAgreement": { "type": "object" },
+        "dispatchPackingVideoUrl": { "type": "string", "maxLength": 1000 },
+        "pickupConditionVideoUrl": { "type": "string", "maxLength": 1000 },
+        "pickupCustomerCnicPhotoUrl": { "type": "string", "maxLength": 1000 },
+        "pickupCustomerLivePhotoUrl": { "type": "string", "maxLength": 1000 },
+        "returnHandoverVideoUrl": { "type": "string", "maxLength": 1000 },
+        "handoverTimestamp": { "type": "string", "format": "date-time" },
+        "returnDeadlineAt": { "type": "string", "format": "date-time" },
+        "returnedAt": { "type": "string", "format": "date-time" },
+        "lateDaysCount": { "type": "number" },
+        "lateFeeDeducted": { "type": "number" },
+        "inspectionStartedAt": { "type": "string", "format": "date-time" },
+        "inspectionDeadlineAt": { "type": "string", "format": "date-time" },
+        "inspectionStatus": { "type": "string", "enum": ["not_started", "pending_6h", "partner_approved", "auto_approved_timeout", "disputed_damage", "admin_resolved"] },
+        "damageClaimAmount": { "type": "number" },
+        "damageProofUrls": { "type": "array" },
+        "damageRepairReceiptUrl": { "type": "string", "maxLength": 1000 },
+        "adminResolutionNotes": { "type": "string", "maxLength": 500 },
+        "partnerPayoutAmount": { "type": "number" },
+        "customerRefundAmount": { "type": "number" },
+        "cancellationFee": { "type": "number" },
+        "cancelledAt": { "type": "string", "format": "date-time" },
+        "cancellationRefundAmount": { "type": "number" },
+        "refundCompletedAt": { "type": "string", "format": "date-time" },
+        "orderStatus": { "type": "string", "enum": ["awaiting_escrow_payment", "escrow_locked", "dispatched", "ready_for_pickup", "active_rental_72h", "return_submitted_6h_inspect", "completed_returned", "overdue", "sold_no_return", "disputed", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId", "referenceCode", "itemId", "subCategory", "partnerUid",
+        "customerUid", "orderType", "fulfillmentMethod", "paymentMethod",
+        "rentAmount", "depositAmount", "salePrice", "deliveryFee",
+        "totalPaidInApp", "lateFeePerDay", "escrowStatus", "commissionRate",
+        "jewelleryDisclaimerChecked", "digitalAgreement", "inspectionStatus",
+        "orderStatus", "createdAt", "updatedAt"
+      ]
+    },
+    "RentalPlatformConfig": {
+      "title": "RentalPlatformConfig",
+      "description": "Global platform configuration for Wedding Dress & Jewellery Rental module (commission rates, item display cap, support WhatsApp hours).",
+      "type": "object",
+      "properties": {
+        "launchRentCommissionRate": { "type": "number" },
+        "standardRentCommissionRate": { "type": "number" },
+        "saleCommissionRate": { "type": "number" },
+        "cancellationFeePkr": { "type": "number" },
+        "maxItemsPerSubCategory": { "type": "number" },
+        "subCategoryItemCaps": { "type": "object" },
+        "officialSupportWhatsapp": { "type": "string", "maxLength": 30 },
+        "supportHoursStart": { "type": "string", "maxLength": 10 },
+        "supportHoursEnd": { "type": "string", "maxLength": 10 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "launchRentCommissionRate", "standardRentCommissionRate",
+        "saleCommissionRate", "cancellationFeePkr", "maxItemsPerSubCategory",
+        "officialSupportWhatsapp", "supportHoursStart", "supportHoursEnd", "updatedAt"
+      ]
+    },
+    "RentalEscrowLedgerEntry": {
+      "title": "RentalEscrowLedgerEntry",
+      "description": "Immutable financial escrow ledger record tracking every hold, commission, late fee, damage deduction, partner payout, cancellation fee, and customer refund tied to an Order ID.",
+      "type": "object",
+      "properties": {
+        "ledgerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceCode": { "type": "string", "minLength": 5, "maxLength": 20, "pattern": "^LTR-[0-9]{4,6}$" },
+        "partnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "entryType": {
+          "type": "string",
+          "enum": [
+            "escrow_hold",
+            "platform_commission",
+            "partner_payout",
+            "late_fee_deduction",
+            "damage_deduction",
+            "customer_deposit_refund",
+            "cancellation_fee_retained",
+            "customer_cancellation_refund",
+            "sale_conversion_payout"
+          ]
+        },
+        "direction": { "type": "string", "enum": ["debit", "credit"] },
+        "amountPkr": { "type": "number" },
+        "note": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorRole": { "type": "string", "enum": ["customer", "partner", "admin", "system"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ledgerId", "orderId", "referenceCode", "partnerUid", "customerUid",
+        "entryType", "direction", "amountPkr", "note", "actorUid", "actorRole", "createdAt"
+      ]
+    },
+    "RentalCommissionAuditLog": {
+      "title": "RentalCommissionAuditLog",
+      "description": "Immutable admin-only audit log recording commission rate or cancellation fee overrides with old/new values, admin ID, reason, and timestamp.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "adminEmail": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "oldLaunchRentCommissionRate": { "type": "number" },
+        "newLaunchRentCommissionRate": { "type": "number" },
+        "oldStandardRentCommissionRate": { "type": "number" },
+        "newStandardRentCommissionRate": { "type": "number" },
+        "oldSaleCommissionRate": { "type": "number" },
+        "newSaleCommissionRate": { "type": "number" },
+        "oldCancellationFeePkr": { "type": "number" },
+        "newCancellationFeePkr": { "type": "number" },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "logId", "adminUid", "adminEmail",
+        "oldLaunchRentCommissionRate", "newLaunchRentCommissionRate",
+        "oldStandardRentCommissionRate", "newStandardRentCommissionRate",
+        "oldSaleCommissionRate", "newSaleCommissionRate",
+        "oldCancellationFeePkr", "newCancellationFeePkr",
+        "reason", "createdAt"
+      ]
+    },
+    "RentalMaskedCall": {
+      "title": "RentalMaskedCall",
+      "description": "Masked in-app calling session relay linking Customer and Partner without exposing phone numbers.",
+      "type": "object",
+      "properties": {
+        "callId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "maxLength": 128 },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "calleeUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "callerRole": { "type": "string", "enum": ["customer", "partner"] },
+        "maskedBridgeLabel": { "type": "string", "maxLength": 60 },
+        "status": { "type": "string", "enum": ["initiated", "ringing", "connected", "ended"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "callId", "itemId", "callerUid", "calleeUid", "callerRole",
+        "maskedBridgeLabel", "status", "createdAt"
+      ]
+    },
+    "RentalPartnerStats": {
+      "title": "RentalPartnerStats",
+      "description": "Non-PII public verification badge and per-partner First 10 launch counter mirror for checkout commission calculation.",
+      "type": "object",
+      "properties": {
+        "partnerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "internalPartnerCode": { "type": "string", "minLength": 2, "maxLength": 30 },
+        "verified": { "type": "boolean" },
+        "completedLaunchBookingsCount": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["partnerUid", "internalPartnerCode", "verified", "completedLaunchBookingsCount", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Read-only owner/admin registry keyed by Auth UID."
+    },
+    "/workers/{workerId}": {
+      "schema": { "$ref": "#/entities/WorkerRecord" },
+      "description": "Private worker applications and admin-managed specialist roster (contains PII phone and CNIC images)."
+    },
+    "/activeWorkers/{workerId}": {
+      "schema": { "$ref": "#/entities/ActiveWorkerDirectory" },
+      "description": "Non-PII directory of admin-approved active specialists readable for customer Worker Cards and booking auto-assignment."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only user profile and Lahore service address."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/Booking" },
+      "description": "User-owned bookings for Solar, Car Wash, and Courier with optional partner, live progress, and one-time feedback."
+    },
+    "/bookedSlots/{slotId}": {
+      "schema": { "$ref": "#/entities/BookedSlot" },
+      "description": "Non-PII slot occupancy counters per active worker, date, and time slot."
+    },
+    "/adminFcmTokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/AdminFcmToken" },
+      "description": "Admin-only Firebase Cloud Messaging push notification tokens."
+    },
+    "/rental_items/{itemId}": {
+      "schema": { "$ref": "#/entities/RentalItem" },
+      "description": "Wedding Dress & Jewellery catalogue items (6 watermarked photos, 15-30s video, structured attributes)."
+    },
+    "/rental_partners/{partnerId}": {
+      "schema": { "$ref": "#/entities/RentalPartner" },
+      "description": "Private Rental Shop Partner KYC, NTN, payout wallet, and per-partner completedLaunchBookingsCount."
+    },
+    "/customer_kyc/{userId}": {
+      "schema": { "$ref": "#/entities/CustomerKyc" },
+      "description": "Private Customer CNIC and Live Selfie verification required before booking rental items."
+    },
+    "/rental_orders/{orderId}": {
+      "schema": { "$ref": "#/entities/RentalOrder" },
+      "description": "Escrow rental & sale orders with 72h timer, 6h inspection window, handover videos, and cancellation fee tracking."
+    },
+    "/rental_platform_config/{configId}": {
+      "schema": { "$ref": "#/entities/RentalPlatformConfig" },
+      "description": "Platform rules and item cap configuration for the Wedding Dress & Jewellery Rental module."
+    },
+    "/rental_masked_calls/{callId}": {
+      "schema": { "$ref": "#/entities/RentalMaskedCall" },
+      "description": "Masked in-app calling bridge sessions between Customers and Rental Partners."
+    },
+    "/rental_partner_stats/{partnerId}": {
+      "schema": { "$ref": "#/entities/RentalPartnerStats" },
+      "description": "Non-PII verification badge and per-partner launch bookings counter mirror."
+    },
+    "/rental_escrow_ledger/{ledgerId}": {
+      "schema": { "$ref": "#/entities/RentalEscrowLedgerEntry" },
+      "description": "Immutable escrow financial ledger entries recording every hold, commission, deduction, payout, and refund."
+    },
+    "/rental_commission_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/RentalCommissionAuditLog" },
+      "description": "Immutable admin commission override audit trail."
+    }
+  }
+}
