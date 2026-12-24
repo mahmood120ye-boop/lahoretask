@@ -31,12 +31,12 @@ if (typeof window !== 'undefined') {
 }
 
 const requiredEnvEntries = [
-  ['VITE_FIREBASE_API_KEY', import.meta.env.VITE_FIREBASE_API_KEY],
-  ['VITE_FIREBASE_AUTH_DOMAIN', import.meta.env.VITE_FIREBASE_AUTH_DOMAIN],
-  ['VITE_FIREBASE_PROJECT_ID', import.meta.env.VITE_FIREBASE_PROJECT_ID],
-  ['VITE_FIREBASE_STORAGE_BUCKET', import.meta.env.VITE_FIREBASE_STORAGE_BUCKET],
-  ['VITE_FIREBASE_MESSAGING_SENDER_ID', import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID],
-  ['VITE_FIREBASE_APP_ID', import.meta.env.VITE_FIREBASE_APP_ID],
+  ['VITE_FIREBASE_API_KEY', (import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyClLnr9OeAN11nMteRhNZV_-JY2xA195po')],
+  ['VITE_FIREBASE_AUTH_DOMAIN', (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'ai-studio-applet-webapp-c0d04.firebaseapp.com')],
+  ['VITE_FIREBASE_PROJECT_ID', (import.meta.env.VITE_FIREBASE_PROJECT_ID || 'ai-studio-applet-webapp-c0d04')],
+  ['VITE_FIREBASE_STORAGE_BUCKET', (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'ai-studio-applet-webapp-c0d04.firebasestorage.app')],
+  ['VITE_FIREBASE_MESSAGING_SENDER_ID', (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '819197397868')],
+  ['VITE_FIREBASE_APP_ID', (import.meta.env.VITE_FIREBASE_APP_ID || '1:819197397868:web:9d6c157042dfd37956c149')],
 ] as const;
 
 export const missingFirebaseEnvVars: string[] = requiredEnvEntries
@@ -50,12 +50,12 @@ export const firebaseConfigError: string | null = isFirebaseConfigured
   : `Firebase is not configured. Missing environment variables: ${missingFirebaseEnvVars.join(', ')}.`;
 
 const envFirebaseConfig = {
-  apiKey: (import.meta.env.VITE_FIREBASE_API_KEY || '').trim(),
-  authDomain: (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || '').trim(),
-  projectId: (import.meta.env.VITE_FIREBASE_PROJECT_ID || '').trim(),
-  storageBucket: (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || '').trim(),
-  messagingSenderId: (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '').trim(),
-  appId: (import.meta.env.VITE_FIREBASE_APP_ID || '').trim(),
+  apiKey: ((import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyClLnr9OeAN11nMteRhNZV_-JY2xA195po') || '').trim(),
+  authDomain: ((import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'ai-studio-applet-webapp-c0d04.firebaseapp.com') || '').trim(),
+  projectId: ((import.meta.env.VITE_FIREBASE_PROJECT_ID || 'ai-studio-applet-webapp-c0d04') || '').trim(),
+  storageBucket: ((import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'ai-studio-applet-webapp-c0d04.firebasestorage.app') || '').trim(),
+  messagingSenderId: ((import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '819197397868') || '').trim(),
+  appId: ((import.meta.env.VITE_FIREBASE_APP_ID || '1:819197397868:web:9d6c157042dfd37956c149') || '').trim(),
 };
 
 const appConfig = isFirebaseConfigured
