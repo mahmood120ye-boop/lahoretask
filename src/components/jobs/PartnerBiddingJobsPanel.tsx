@@ -72,6 +72,8 @@ interface PartnerBiddingJobsPanelProps {
   }) => void;
   onOpenMyJobs?: () => void;
   onExitToCustomerApp?: () => void;
+  isFirestoreApproved?: boolean;
+  onRefreshApproval?: () => Promise<boolean>;
 }
 
 export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = ({
@@ -82,6 +84,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   onCountsChange,
   onOpenMyJobs,
   onExitToCustomerApp,
+  isFirestoreApproved = true,
+  onRefreshApproval,
 }) => {
   const isUr = language === 'ur';
   const isVerified = isWorkerProfileApproved(workerProfile);
@@ -97,6 +101,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [checkingApproval, setCheckingApproval] = useState(false);
   const [toastAlert, setToastAlert] = useState<string | null>(null);
 
   // Inline rate input state
@@ -125,6 +130,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     () =>
       allPartnerJobs.filter((j) => {
         if (hasPartnerAlreadyBid(j)) return false;
+        if (j.acceptedPartnerUid && j.acceptedPartnerUid !== partnerUid) return false;
         const norm = (j.status || '').trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
         if (
           norm === 'confirmed' ||
@@ -178,40 +184,47 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
   useEffect(() => {
     setErrorMsg('');
-    const u1 = subscribePartnerServiceJobs(
-      (jobs) => {
-        console.info('[LahoreTask][PartnerPendingFilter]', {
-          partnerUid,
-          isVerified,
-          totalReceived: jobs.length,
-          jobs: jobs.map((j) => ({
-            jobId: j.jobId,
-            referenceCode: j.referenceCode,
-            rawStatus: j.rawStatus || j.status,
-            isOpenForBids: isOpenForBidsStatus(j.status),
-            isRateSent: isRateSentStatus(j.status),
-            categoryId: j.categoryId,
-            subCategoryId: j.subCategoryId,
-            lahoreArea: j.lahoreArea,
-            partnerId: j.partnerId || null,
-            acceptedPartnerUid: j.acceptedPartnerUid || null,
-            databaseId: j.sourceDatabaseId || null,
-            collectionPath: j.sourceCollection ? `${j.sourceCollection}/${j.jobId}` : `service_job_requests/${j.jobId}`,
-          })),
-        });
-        setAllPartnerJobs(jobs);
-      },
-      (err) => {
-        console.error('[PartnerBiddingJobsPanel] partner jobs error:', err);
-        const readable = extractFirestoreErrorMessage(err) || err?.message || 'Unknown error';
-        setErrorMsg(
-          isUr
-            ? `Kaam load karne mein masla aaya (${readable}). Dobara koshish karein ya Admin se Partner verification check karwayein.`
-            : `Unable to load Pending Jobs: ${readable}`
-        );
-      },
-      { partnerUid, isVerified }
-    );
+    const u1 = isFirestoreApproved
+      ? subscribePartnerServiceJobs(
+          (jobs) => {
+            console.info('[LahoreTask][PartnerPendingFilter]', {
+              partnerUid,
+              isVerified,
+              totalReceived: jobs.length,
+              jobs: jobs.map((j) => ({
+                jobId: j.jobId,
+                referenceCode: j.referenceCode,
+                rawStatus: j.rawStatus || j.status,
+                isOpenForBids: isOpenForBidsStatus(j.status),
+                isRateSent: isRateSentStatus(j.status),
+                categoryId: j.categoryId,
+                subCategoryId: j.subCategoryId,
+                lahoreArea: j.lahoreArea,
+                partnerId: j.partnerId || null,
+                acceptedPartnerUid: j.acceptedPartnerUid || null,
+                databaseId: j.sourceDatabaseId || null,
+                collectionPath: j.sourceCollection
+                  ? `${j.sourceCollection}/${j.jobId}`
+                  : `service_job_requests/${j.jobId}`,
+              })),
+            });
+            setAllPartnerJobs(jobs);
+          },
+          (err) => {
+            console.error('[PartnerBiddingJobsPanel] partner jobs error:', err);
+            const readable = extractFirestoreErrorMessage(err) || err?.message || 'Unknown error';
+            setErrorMsg(
+              isUr
+                ? `Kaam load karne mein masla aaya (${readable}). Dobara koshish karein ya Admin se Partner verification check karwayein.`
+                : `Unable to load Pending Jobs: ${readable}`
+            );
+          },
+          { partnerUid, isVerified }
+        )
+      : (() => {
+          setAllPartnerJobs([]);
+          return () => {};
+        })();
     const u2 = subscribePartnerAcceptedServiceJobs(
       partnerUid,
       setAcceptedJobs,
@@ -230,7 +243,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       u1();
       u2();
     };
-  }, [partnerUid, isVerified, isUr]);
+  }, [partnerUid, isVerified, isUr, isFirestoreApproved]);
 
   // Subscribe to this partner's own bids on all fetched + accepted jobs (no collectionGroup index needed)
   useEffect(() => {
@@ -655,6 +668,55 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           >
             <X className="w-4 h-4" />
           </button>
+        </div>
+      )}
+
+      {!isFirestoreApproved && (
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-amber-950/60 border border-amber-500/45 text-xs sm:text-sm text-amber-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <div className="space-y-1">
+            <p className="font-bold text-amber-200">
+              {isUr
+                ? 'Admin ki manzoori ka intizar hai'
+                : 'Waiting for Admin approval in Firestore'}
+            </p>
+            <p className="text-amber-100/90">
+              {isUr
+                ? `Aap ka workers/${partnerUid} record "Pending Verification" mein save ho chuka hai. Pending Jobs dekhne ke liye Admin Panel (#admin) se is UID ko Approve / Activate karein.`
+                : `Your workers/${partnerUid} record is saved as "Pending Verification". To unlock Pending Jobs, approve/activate this UID in Admin Panel (#admin) as lahoretask@gmail.com.`}
+            </p>
+          </div>
+          {onRefreshApproval && (
+            <button
+              type="button"
+              disabled={checkingApproval}
+              onClick={() => {
+                setCheckingApproval(true);
+                void onRefreshApproval()
+                  .then((approved) => {
+                    if (approved) {
+                      setInfoMsg(
+                        isUr
+                          ? 'Partner approve ho chuka hai — Pending Jobs load ho rahi hain.'
+                          : 'Partner approved — loading Pending Jobs.'
+                      );
+                    }
+                  })
+                  .finally(() => setCheckingApproval(false));
+              }}
+              className="shrink-0 min-h-[38px] px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-[#06070A] font-bold text-xs cursor-pointer disabled:opacity-60"
+            >
+              {checkingApproval
+                ? isUr
+                  ? 'Check ho raha hai...'
+                  : 'Checking...'
+                : isUr
+                ? 'Status Check Karein'
+                : 'Check Approval Status'}
+            </button>
+          )}
         </div>
       )}
 

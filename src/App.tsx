@@ -50,6 +50,7 @@ import {
 import {
   adminClearAllDemoData,
   adminUpdateBookingRecord,
+  backfillPendingWorkerDocIfMissing,
   cancelBookingRecord,
   checkIsAdmin,
   CreateBookingPayload,
@@ -201,6 +202,7 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [workerProfile, setWorkerProfile] = useState<WorkerProfile | null>(null);
   const [workerApplication, setWorkerApplication] = useState<WorkerProfile | null>(null);
+  const [isFirestoreWorkerApproved, setIsFirestoreWorkerApproved] = useState(false);
   const [activeWorkers, setActiveWorkers] = useState<ActiveWorkerOption[]>([]);
   const [firestoreBannerError, setFirestoreBannerError] = useState<string>('');
   const pendingLoginOriginRef = useRef<'customer' | 'partner' | null>(null);
@@ -633,6 +635,7 @@ export default function App() {
         setUser(null);
         setIsAdmin(false);
         setWorkerProfile(null);
+        setIsFirestoreWorkerApproved(false);
         setWorkerApplication(null);
         setIsUploadingProvider(false);
         setProviderUploadError('');
@@ -788,10 +791,30 @@ export default function App() {
         const postLoginTab = pendingPostLoginTabRef.current;
         pendingLoginOriginRef.current = null;
         pendingPostLoginTabRef.current = null;
+        const isBypassPartner = isTestPartnerBypassUser(firebaseUser, verifiedTestPhone);
+        const isPartnerEntry =
+          pendingOrigin === 'partner' ||
+          isBypassPartner ||
+          (typeof window !== 'undefined' &&
+            window.location.hash.toLowerCase().startsWith('#worker'));
+        if (!application && isPartnerEntry && !adminFlag) {
+          application = await backfillPendingWorkerDocIfMissing(
+            firebaseUser.uid,
+            profile,
+            verifiedTestPhone,
+            { isTestBypass: isBypassPartner }
+          ).catch((backfillErr) => {
+            const readable = extractFirestoreErrorMessage(backfillErr);
+            console.error('[App] backfillPendingWorkerDocIfMissing failed:', backfillErr);
+            setFirestoreBannerError(
+              `Partner profile backfill failed (workers/${firebaseUser.uid}): ${readable}`
+            );
+            return null;
+          });
+        }
         setIsAuthPromptOpen(false);
         setUser(profile);
         setIsAdmin(adminFlag);
-        const isBypassPartner = isTestPartnerBypassUser(firebaseUser, verifiedTestPhone);
         const firestoreApproved = isWorkerProfileApproved(application);
         const effectiveWorkerApplication: WorkerProfile | null =
           firestoreApproved && application
@@ -811,6 +834,7 @@ export default function App() {
               }
             : application;
         const isApprovedWorker = isWorkerProfileApproved(effectiveWorkerApplication);
+        setIsFirestoreWorkerApproved(firestoreApproved);
         setWorkerApplication(effectiveWorkerApplication);
         setWorkerProfile(isApprovedWorker ? effectiveWorkerApplication : null);
 
@@ -1218,7 +1242,7 @@ export default function App() {
   const isVerifiedWorkerDoc = isWorkerProfileApproved(workerProfile);
   const isAuthorizedWorker = isVerifiedWorkerDoc;
   useEffect(() => {
-    if (!authReady || !uid || !isWorkerRoute || isAdmin || isVerifiedWorkerDoc) {
+    if (!authReady || !uid || !isWorkerRoute || isAdmin || isFirestoreWorkerApproved) {
       return;
     }
     let cancelled = false;
@@ -1228,6 +1252,7 @@ export default function App() {
         if (cancelled || !app) return;
         setWorkerApplication(app);
         if (isWorkerProfileApproved(app)) {
+          setIsFirestoreWorkerApproved(true);
           setWorkerProfile(app);
         }
       })
@@ -1237,9 +1262,9 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, uid, isWorkerRoute, isAdmin, isVerifiedWorkerDoc]);
+  }, [authReady, uid, isWorkerRoute, isAdmin, isFirestoreWorkerApproved]);
   useEffect(() => {
-    if (!authReady || !uid || !isWorkerRoute || (!isAdmin && !isVerifiedWorkerDoc)) {
+    if (!authReady || !uid || !isWorkerRoute || (!isAdmin && !isFirestoreWorkerApproved)) {
       setWorkerBookingsLoading(false);
       return;
     }
@@ -1274,7 +1299,7 @@ export default function App() {
           );
 
     return unsubscribeWorker;
-  }, [authReady, uid, isWorkerRoute, isAdmin, isVerifiedWorkerDoc]);
+  }, [authReady, uid, isWorkerRoute, isAdmin, isFirestoreWorkerApproved]);
 
   const handleTestOtpAuthenticated = ({
     phone,
@@ -1321,6 +1346,7 @@ export default function App() {
     setAdminServiceJobs([]);
     setUser(null);
     setWorkerProfile(null);
+    setIsFirestoreWorkerApproved(false);
     setWorkerApplication(null);
     setIsAdmin(false);
     await signOut(auth).catch(() => undefined);
@@ -1880,6 +1906,21 @@ export default function App() {
           onExitToCustomerApp={exitSpecialRoute}
           onOpenRentalPartnerPortal={enterRentalPartnerRoute}
           onSignOut={handleSignOut}
+          isFirestoreApproved={isAdmin || isFirestoreWorkerApproved}
+          onRefreshApproval={async () => {
+            const effectiveUid = auth.currentUser?.uid || user.id;
+            const app = await getMyWorkerApplication(effectiveUid).catch(() => null);
+            if (app) {
+              setWorkerApplication(app);
+              const approved = isWorkerProfileApproved(app);
+              setIsFirestoreWorkerApproved(approved);
+              if (approved) {
+                setWorkerProfile(app);
+              }
+              return approved;
+            }
+            return false;
+          }}
         />
         {globalAlertPopup}
       </>

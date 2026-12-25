@@ -501,11 +501,19 @@ export async function getMyWorkerApplication(uid: string): Promise<WorkerProfile
     } catch (sdkErr) {
       const code = (sdkErr as { code?: string })?.code || 'unknown';
       const msg = sdkErr instanceof Error ? sdkErr.message : String(sdkErr);
-      console.error(`[LahoreTask][WorkerVerification] SDK getDoc failed for ${collectionName}/${targetUid}`, {
-        code,
-        message: msg,
-        databaseId: firestoreDatabaseId,
-      });
+      if (collectionName === 'activeWorkers' && code === 'permission-denied') {
+        console.warn(`[LahoreTask][WorkerVerification] Optional SDK getDoc denied for ${collectionName}/${targetUid}`, {
+          code,
+          message: msg,
+          databaseId: firestoreDatabaseId,
+        });
+      } else {
+        console.error(`[LahoreTask][WorkerVerification] SDK getDoc failed for ${collectionName}/${targetUid}`, {
+          code,
+          message: msg,
+          databaseId: firestoreDatabaseId,
+        });
+      }
     }
 
     try {
@@ -523,10 +531,17 @@ export async function getMyWorkerApplication(uid: string): Promise<WorkerProfile
       if (!res.ok) {
         if (res.status !== 404) {
           const errText = await res.text().catch(() => '');
-          console.error(
-            `[LahoreTask][WorkerVerification] REST GET failed for ${collectionName}/${targetUid}`,
-            { status: res.status, databaseId: firestoreDatabaseId, body: errText.slice(0, 300) }
-          );
+          if (collectionName === 'activeWorkers' && res.status === 403) {
+            console.warn(
+              `[LahoreTask][WorkerVerification] Optional REST GET 403 for ${collectionName}/${targetUid}`,
+              { status: res.status, databaseId: firestoreDatabaseId }
+            );
+          } else {
+            console.error(
+              `[LahoreTask][WorkerVerification] REST GET failed for ${collectionName}/${targetUid}`,
+              { status: res.status, databaseId: firestoreDatabaseId, body: errText.slice(0, 300) }
+            );
+          }
         }
         return null;
       }
@@ -832,6 +847,16 @@ export function subscribeUserBookings(
         (error) => {
           const code = (error as { code?: string })?.code || 'unknown';
           const message = error instanceof Error ? error.message : String(error);
+          if (isOptional && code === 'permission-denied') {
+            console.warn('[FirestoreQuerySkipped]', {
+              collection: path,
+              query: `where('${key}', '==', ...), limit(50)`,
+              databaseId: firestoreDatabaseId,
+              uid,
+              code,
+            });
+            return;
+          }
           console.error('[FirestoreQueryError]', {
             collection: path,
             operation: 'onSnapshot/list',
@@ -842,9 +867,6 @@ export function subscribeUserBookings(
             code,
             message,
           });
-          if (isOptional && code === 'permission-denied') {
-            return;
-          }
           try {
             handleFirestoreError(error, OperationType.LIST, path);
           } catch (wrapped) {
@@ -855,18 +877,14 @@ export function subscribeUserBookings(
     );
   };
 
-  // Only attach phone-based List queries when the auth token itself verifies that phone number,
-  // matching firestore.rules so Google/email customers never hit a permission-denied [List] error.
+  // Only attach phone-based List queries when Firebase Auth carries a real token.phone_number claim,
+  // because Firestore's static query analyzer cannot prove email.split('@')[0] synthetic claims.
+  // Synthetic Test OTP accounts use a deterministic UID, so where('userId', '==', uid) returns all their bookings.
   const currentFbUser = auth.currentUser;
-  const hasPhoneClaim = Boolean(
-    normalizedPhone &&
-      currentFbUser &&
-      (currentFbUser.phoneNumber === normalizedPhone ||
-        (currentFbUser.email &&
-          currentFbUser.email.toLowerCase() ===
-            `${normalizedPhone.replace(/^\+/, '')}@lahoretask.test`))
+  const hasRealPhoneClaim = Boolean(
+    normalizedPhone && currentFbUser && currentFbUser.phoneNumber === normalizedPhone
   );
-  if (hasPhoneClaim && normalizedPhone) {
+  if (hasRealPhoneClaim && normalizedPhone) {
     attach('phone', query(collection(db, path), where('phone', '==', normalizedPhone), limit(50)), true);
     attach(
       'customerPhone',
@@ -1070,7 +1088,7 @@ export function subscribeWorkersAdmin(
   onFatalError: (err: Error) => void
 ): () => void {
   const path = 'workers';
-  const q = query(collection(db, path), limit(50));
+  const q = query(collection(db, path), limit(200));
   let hasReceivedSnapshot = false;
 
   return onSnapshot(
@@ -1233,6 +1251,107 @@ export async function registerAsWorkerSelf(
   };
 }
 
+/**
+ * Ensures a rules-compliant pending workers/{uid} document exists when a partner
+ * logs in with missing worker records, without weakening security rules or
+ * self-granting active/verified status (Admin approval creates activeWorkers/{uid}).
+ */
+export async function backfillPendingWorkerDocIfMissing(
+  uid: string,
+  profile: UserProfile,
+  fallbackPhone?: string | null,
+  options?: { isTestBypass?: boolean }
+): Promise<WorkerProfile | null> {
+  const cleanUid = normalizeWorkerUid(auth.currentUser?.uid || uid);
+  if (!cleanUid || !auth.currentUser) {
+    console.warn('[LahoreTask][WorkerBackfill] Skipped: no authenticated Firebase user.', { uid });
+    return null;
+  }
+
+  const workerRef = doc(db, 'workers', cleanUid);
+  try {
+    const existingSnap = await getDoc(workerRef);
+    if (existingSnap.exists()) {
+      return mapWorkerProfileDoc(existingSnap);
+    }
+  } catch (readErr) {
+    console.error(`[LahoreTask][WorkerBackfill] getDoc workers/${cleanUid} failed:`, {
+      uid: cleanUid,
+      databaseId: firestoreDatabaseId,
+      code: (readErr as { code?: string })?.code || 'unknown',
+      message: readErr instanceof Error ? readErr.message : String(readErr),
+    });
+    throw readErr;
+  }
+
+  const defaultName = options?.isTestBypass ? 'Verified Test Partner' : 'Service Partner';
+  const rawName = (profile.fullName || auth.currentUser.displayName || '').trim();
+  const cleanName = clampString(rawName || defaultName, 80) || defaultName;
+  const rawPhone = (
+    profile.phone ||
+    fallbackPhone ||
+    auth.currentUser.phoneNumber ||
+    (options?.isTestBypass ? '+923001234567' : '')
+  ).trim();
+  const cleanPhone = rawPhone ? clampString(rawPhone, 30) : '';
+  const cleanArea = (profile.address || '').trim()
+    ? clampString(profile.address, 80)
+    : 'Lahore';
+
+  const createPayload: Record<string, unknown> = {
+    uid: cleanUid,
+    name: cleanName,
+    specialty: 'General Handyman',
+    area: cleanArea,
+    active: false,
+    verified: false,
+    status: 'Pending Verification',
+    rejectReason: '',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  if (cleanPhone) {
+    createPayload.phone = cleanPhone;
+  }
+
+  try {
+    await setDoc(workerRef, createPayload);
+    console.info('[LahoreTask][WorkerBackfill] Created pending workers doc', {
+      path: `workers/${cleanUid}`,
+      databaseId: firestoreDatabaseId,
+      uid: cleanUid,
+      phone: cleanPhone || null,
+      isTestBypass: Boolean(options?.isTestBypass),
+    });
+  } catch (writeErr) {
+    const code = (writeErr as { code?: string })?.code || 'unknown';
+    const message = writeErr instanceof Error ? writeErr.message : String(writeErr);
+    console.error(`[LahoreTask][WorkerBackfill] setDoc workers/${cleanUid} FAILED:`, {
+      path: `workers/${cleanUid}`,
+      databaseId: firestoreDatabaseId,
+      uid: cleanUid,
+      email: auth.currentUser.email || null,
+      code,
+      message,
+      payloadKeys: Object.keys(createPayload),
+    });
+    throw new Error(`[${code}] Failed to create workers/${cleanUid}: ${message}`);
+  }
+
+  return {
+    uid: cleanUid,
+    name: cleanName,
+    phone: cleanPhone || undefined,
+    specialty: 'General Handyman',
+    area: cleanArea,
+    active: false,
+    verified: false,
+    status: 'Pending Verification',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
 export async function saveWorkerRecord(
   name: string,
   specialty?: string,
@@ -1370,7 +1489,9 @@ export async function setWorkerApprovalStatus(
       ? clampString(options.rejectReason, 300)
       : '';
 
-  const path = `workers/${worker.uid}`;
+  const targetUid = normalizeWorkerUid(worker.uid);
+  const sourceDocId = normalizeWorkerUid(worker.docId) || targetUid;
+  const path = `workers/${targetUid} + activeWorkers/${targetUid}`;
   try {
     const updatePayload: Record<string, unknown> = {
       active: isActive,
@@ -1383,18 +1504,44 @@ export async function setWorkerApprovalStatus(
       updatePayload.adminNotes = clampString(options.adminNotes, 500);
     }
 
-    await updateDoc(doc(db, 'workers', worker.uid), updatePayload);
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'workers', sourceDocId), updatePayload);
 
-    const activeRef = doc(db, 'activeWorkers', worker.uid);
+    if (sourceDocId !== targetUid && targetUid) {
+      const canonicalRef = doc(db, 'workers', targetUid);
+      const canonicalSnap = await getDoc(canonicalRef);
+      const safeName = clampString(worker.name || 'Service Partner', 80) || 'Service Partner';
+      const canonicalPayload: Record<string, unknown> = {
+        uid: targetUid,
+        name: safeName,
+        ...updatePayload,
+        createdAt: canonicalSnap.exists()
+          ? canonicalSnap.data().createdAt || serverTimestamp()
+          : serverTimestamp(),
+      };
+      if (worker.phone && worker.phone.trim()) {
+        canonicalPayload.phone = clampString(worker.phone, 30);
+      }
+      if (worker.specialty && worker.specialty.trim()) {
+        canonicalPayload.specialty = clampString(worker.specialty, 80);
+      }
+      if (worker.area && worker.area.trim()) {
+        canonicalPayload.area = clampString(worker.area, 80);
+      }
+      batch.set(canonicalRef, canonicalPayload, { merge: true });
+    }
+
+    const activeRef = doc(db, 'activeWorkers', targetUid);
     if (isActive) {
       const existingActiveSnap = await getDoc(activeRef);
       const currentPendingCount = existingActiveSnap.exists()
         ? Number(existingActiveSnap.data().pendingJobsCount || 0)
         : 0;
 
+      const safeDirName = clampString(worker.name || 'Service Partner', 80) || 'Service Partner';
       const dirPayload: Record<string, unknown> = {
-        uid: worker.uid,
-        name: clampString(worker.name, 80),
+        uid: targetUid,
+        name: safeDirName,
         active: true,
         verified: true,
         pendingJobsCount: currentPendingCount,
@@ -1406,14 +1553,28 @@ export async function setWorkerApprovalStatus(
       if (worker.area && worker.area.trim()) {
         dirPayload.area = clampString(worker.area, 80);
       }
-      if (worker.selfieUrl && worker.selfieUrl.startsWith('https://')) {
-        dirPayload.photoUrl = clampString(worker.selfieUrl, 1000);
+      if (
+        worker.selfieUrl &&
+        worker.selfieUrl.startsWith('https://') &&
+        worker.selfieUrl.length <= 1000
+      ) {
+        dirPayload.photoUrl = worker.selfieUrl;
       }
-      await setDoc(activeRef, dirPayload);
+      batch.set(activeRef, dirPayload);
     } else {
-      await deleteDoc(activeRef).catch(() => undefined);
+      batch.delete(activeRef);
     }
+
+    await batch.commit();
   } catch (error) {
+    console.error('[LahoreTask][AdminWorkerApproval] Failed to save worker status:', {
+      workerUid: targetUid,
+      sourceDocId,
+      nextStatus,
+      databaseId: firestoreDatabaseId,
+      code: (error as { code?: string })?.code || 'unknown',
+      message: error instanceof Error ? error.message : String(error),
+    });
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
 }

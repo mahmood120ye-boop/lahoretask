@@ -33,9 +33,11 @@ service cloud.firestore {
 
     function isVerifiedUser() {
       return isSignedIn() && (
-        request.auth.token.email_verified == true ||
-        request.auth.token.phone_number != null ||
-        (request.auth.token.email != null && request.auth.token.email.matches('^\\d{7,15}@lahoretask\\.test$'))
+        ('email_verified' in request.auth.token && request.auth.token.email_verified == true) ||
+        ('phone_number' in request.auth.token && request.auth.token.phone_number != null) ||
+        ('email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.email.matches('^[0-9]{7,15}@lahoretask\\.test$'))
       );
     }
 
@@ -43,21 +45,30 @@ service cloud.firestore {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
         (
+          'email_verified' in request.auth.token &&
           request.auth.token.email_verified == true &&
+          'email' in request.auth.token &&
           request.auth.token.email in ['lahoretask@gmail.com']
         )
       );
     }
 
+    function isApprovedWorkerDoc(data) {
+      return data.get('active', false) == true ||
+        data.get('verified', false) == true ||
+        data.get('isVerified', false) == true ||
+        data.get('status', '') in ['approved', 'Approved', 'Verified & Active', 'verified', 'Verified'];
+    }
+
     function isWorker() {
       return isSignedIn() && (
-        exists(/databases/$(database)/documents/activeWorkers/$(request.auth.uid)) ||
         (
-          exists(/databases/$(database)/documents/workers/$(request.auth.uid)) && (
-            get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.active == true ||
-            get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.verified == true ||
-            get(/databases/$(database)/documents/workers/$(request.auth.uid)).data.status in ['approved', 'Verified & Active']
-          )
+          exists(/databases/$(database)/documents/activeWorkers/$(request.auth.uid)) &&
+          isApprovedWorkerDoc(get(/databases/$(database)/documents/activeWorkers/$(request.auth.uid)).data)
+        ) ||
+        (
+          exists(/databases/$(database)/documents/workers/$(request.auth.uid)) &&
+          isApprovedWorkerDoc(get(/databases/$(database)/documents/workers/$(request.auth.uid)).data)
         )
       );
     }
@@ -635,34 +646,33 @@ service cloud.firestore {
             !('adminNotes' in incoming())
           )
         );
-      allow update: if isValidId(workerId)
-        && isValidWorker(incoming())
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && (!('updatedAt' in incoming().diff(existing()).affectedKeys()) || incoming().updatedAt == request.time)
-        && (
-          isAdmin() ||
-          (
-            isVerifiedUser() &&
-            request.auth.uid == workerId &&
-            existing().active == false &&
-            incoming().active == false &&
-            (!('verified' in incoming()) || incoming().verified == false) &&
-            (!('status' in incoming()) || incoming().status == 'Pending Verification') &&
-            (!('rejectReason' in incoming()) || incoming().rejectReason == '') &&
-            incoming().diff(existing()).affectedKeys().hasOnly([
-              'name', 'phone', 'specialty', 'area', 'cnicNumber',
-              'payoutWallet', 'cnicFrontUrl', 'cnicBackUrl', 'selfieUrl',
-              'status', 'rejectReason', 'updatedAt'
-            ])
-          )
-        );
+      allow update: if isValidId(workerId) && (
+        isAdmin() ||
+        (
+          isValidWorker(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && (!('updatedAt' in incoming().diff(existing()).affectedKeys()) || incoming().updatedAt == request.time)
+          && isVerifiedUser()
+          && request.auth.uid == workerId
+          && existing().active == false
+          && incoming().active == false
+          && (!('verified' in incoming()) || incoming().verified == false)
+          && (!('status' in incoming()) || incoming().status == 'Pending Verification')
+          && (!('rejectReason' in incoming()) || incoming().rejectReason == '')
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'specialty', 'area', 'cnicNumber',
+            'payoutWallet', 'cnicFrontUrl', 'cnicBackUrl', 'selfieUrl',
+            'status', 'rejectReason', 'updatedAt'
+          ])
+        )
+      );
       allow delete: if isAdmin() && isValidId(workerId);
     }
 
     match /activeWorkers/{workerId} {
-      allow get: if isValidId(workerId) && (isAdmin() || (isSignedIn() && request.auth.uid == workerId) || existing().active == true);
-      allow list: if isAdmin() || resource.data.active == true;
+      allow get: if isValidId(workerId) && (isAdmin() || (isSignedIn() && request.auth.uid == workerId) || (resource != null && resource.data.get('active', false) == true));
+      allow list: if isAdmin() || ('active' in resource.data && resource.data.active == true);
       allow create: if isAdmin()
         && isValidId(workerId)
         && isValidActiveWorker(incoming())
@@ -755,12 +765,13 @@ service cloud.firestore {
 
     function isCustomerOwnerOfBooking(data) {
       return isSignedIn() && (
-        data.userId == request.auth.uid ||
+        ('userId' in data && data.userId == request.auth.uid) ||
         ('phone_number' in request.auth.token && (
           ('phone' in data && data.phone == request.auth.token.phone_number) ||
           ('customerPhone' in data && data.customerPhone == request.auth.token.phone_number)
         )) ||
-        (request.auth.token.email != null &&
+        ('email' in request.auth.token &&
+          request.auth.token.email != null &&
           request.auth.token.email.matches('^\\d{7,15}@lahoretask\\.test$') && (
             ('phone' in data && (
               data.phone == ('+' + request.auth.token.email.split('@')[0]) ||
@@ -775,8 +786,8 @@ service cloud.firestore {
     }
 
     match /bookings/{bookingId} {
-      allow get: if isAdmin() || (isWorker() && existing().assignedWorkerUid == request.auth.uid) || (isValidId(bookingId) && isCustomerOwnerOfBooking(existing()));
-      allow list: if isAdmin() || (isWorker() && resource.data.assignedWorkerUid == request.auth.uid) || isCustomerOwnerOfBooking(resource.data);
+      allow get: if isAdmin() || (isWorker() && 'assignedWorkerUid' in existing() && existing().assignedWorkerUid == request.auth.uid) || (isValidId(bookingId) && isCustomerOwnerOfBooking(existing()));
+      allow list: if isAdmin() || (isWorker() && 'assignedWorkerUid' in resource.data && resource.data.assignedWorkerUid == request.auth.uid) || isCustomerOwnerOfBooking(resource.data);
       allow create: if isVerifiedUser()
         && isValidId(bookingId)
         && isValidBooking(incoming())
@@ -809,6 +820,7 @@ service cloud.firestore {
           ) ||
           (
             isWorker() &&
+            'assignedWorkerUid' in existing() &&
             existing().assignedWorkerUid == request.auth.uid &&
             existing().status != 'Cancelled' &&
             incoming().workerUpdatedAt == request.time &&
@@ -1416,13 +1428,21 @@ service cloud.firestore {
         && data.updatedAt == request.time;
     }
 
+    function isOpenServiceJobStatus(status) {
+      return status in [
+        'open_for_bids', 'Pending', 'pending', 'open', 'Open',
+        'Open for Bids', 'Rate Sent', 'rate_sent'
+      ];
+    }
+
     function isCustomerOwnerOfJob(data) {
       return isSignedIn() && (
-        data.customerUid == request.auth.uid ||
+        ('customerUid' in data && data.customerUid == request.auth.uid) ||
         ('userId' in data && data.userId == request.auth.uid) ||
         ('phone_number' in request.auth.token && 'phone' in data && data.phone == request.auth.token.phone_number) ||
-        (request.auth.token.email != null &&
-          request.auth.token.email.matches('^\\d{7,15}@lahoretask\\.test$') &&
+        ('email' in request.auth.token &&
+          request.auth.token.email is string &&
+          request.auth.token.email.matches('^[0-9]{7,15}@lahoretask\\.test$') &&
           'phone' in data && (
             data.phone == ('+' + request.auth.token.email.split('@')[0]) ||
             data.phone == request.auth.token.email.split('@')[0]
@@ -1435,18 +1455,21 @@ service cloud.firestore {
         isAdmin() ||
         isCustomerOwnerOfJob(existing()) ||
         (isSignedIn() && (
-          existing().acceptedPartnerUid == request.auth.uid ||
-          existing().partnerId == request.auth.uid ||
-          (existing().status in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids', 'Rate Sent', 'rate_sent'] && isVerifiedServicePartner())
+          existing().get('acceptedPartnerUid', '') == request.auth.uid ||
+          existing().get('partnerId', '') == request.auth.uid ||
+          (isWorker() &&
+            isOpenServiceJobStatus(existing().get('status', '')) &&
+            existing().get('acceptedPartnerUid', '') in ['', null])
         ))
       );
       allow list: if isAdmin() ||
-        isCustomerOwnerOfJob(resource.data) ||
-        (isSignedIn() && (
-          resource.data.acceptedPartnerUid == request.auth.uid ||
-          resource.data.partnerId == request.auth.uid ||
-          (resource.data.status in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids', 'Rate Sent', 'rate_sent'] && isVerifiedServicePartner())
-        ));
+        (isWorker() && resource.data.status in [
+          'open_for_bids', 'Pending', 'pending', 'open', 'Open',
+          'Open for Bids', 'Rate Sent', 'rate_sent'
+        ]) ||
+        (isSignedIn() && 'acceptedPartnerUid' in resource.data && resource.data.acceptedPartnerUid == request.auth.uid) ||
+        (isSignedIn() && 'partnerId' in resource.data && resource.data.partnerId == request.auth.uid) ||
+        isCustomerOwnerOfJob(resource.data);
       allow create: if isSignedIn()
         && isValidId(jobId)
         && isValidServiceJobCreate(incoming(), jobId);
@@ -1472,9 +1495,11 @@ service cloud.firestore {
               existing().status == 'completed_awaiting_release' &&
               existing().escrowStatus == 'held_in_escrow'))
         ) ||
-        // Verified partner sends rate directly on Pending / open job
-        (isVerifiedServicePartner() &&
-          existing().status in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids', 'Rate Sent', 'rate_sent'] &&
+        // Approved worker sends rate directly on unassigned Pending / open job (can only assign self)
+        (isWorker() &&
+          isOpenServiceJobStatus(existing().get('status', '')) &&
+          existing().get('acceptedPartnerUid', '') in ['', null] &&
+          (existing().get('partnerId', '') in ['', null] || existing().get('partnerId', '') == request.auth.uid) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'partnerRate', 'partnerId', 'partnerName', 'status', 'updatedAt'
           ]) &&
@@ -1484,13 +1509,15 @@ service cloud.firestore {
           incoming().partnerRate <= 1000000 &&
           incoming().status == 'Rate Sent'
         ) ||
-        // Verified partner increments bidsCount when placing a bid
-        (isVerifiedServicePartner() && existing().status in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids'] &&
+        // Approved worker increments bidsCount when placing a bid on an unassigned open job
+        (isWorker() &&
+          existing().get('status', '') in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids'] &&
+          existing().get('acceptedPartnerUid', '') in ['', null] &&
           incoming().diff(existing()).affectedKeys().hasOnly(['bidsCount', 'updatedAt']) &&
           incoming().bidsCount == existing().bidsCount + 1
         ) ||
         // Accepted partner updates Start/Complete OTP verification (validated against private/otp) or uploads Before/After photos
-        (isVerifiedServicePartner() && existing().acceptedPartnerUid == request.auth.uid && (
+        (isWorker() && existing().acceptedPartnerUid == request.auth.uid && (
           (
             incoming().diff(existing()).affectedKeys().hasOnly(['startOtpAttempt', 'startOtpVerifiedAt', 'status', 'updatedAt']) &&
             incoming().status == 'in_progress' &&

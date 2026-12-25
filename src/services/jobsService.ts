@@ -1792,13 +1792,6 @@ export function subscribeCustomerServiceJobs(
     );
   };
 
-  // Primary key: normalized E.164 phone number so Sign Out -> Sign In always matches
-  if (normalizedPhone) {
-    attach(
-      'phone',
-      query(collection(db, 'service_job_requests'), where('phone', '==', normalizedPhone))
-    );
-  }
   // Secondary fallbacks: userId & customerUid
   attach(
     'userId',
@@ -1834,7 +1827,7 @@ export async function fetchPartnerServiceJobsFromServer(options?: {
   if (typeof auth.authStateReady === 'function') {
     await auth.authStateReady();
   }
-  const currentUid = options?.partnerUid || auth.currentUser?.uid;
+  const currentUid = auth.currentUser?.uid || options?.partnerUid || '';
   if (!firebaseProjectId || !auth.currentUser || !currentUid) return [];
   let idToken = '';
   try {
@@ -1929,18 +1922,31 @@ export async function fetchPartnerServiceJobsFromServer(options?: {
       ),
     ];
 
+    const queryLabels = [
+      'open_statuses',
+      'partnerId',
+      'acceptedPartnerUid',
+    ];
     const settled = await Promise.allSettled(tasks);
     const docs: ServiceJobRequest[] = [];
+    const errors: Array<{ label: string; reason: unknown }> = [];
     for (let i = 0; i < settled.length; i++) {
       const result = settled[i];
       if (result.status === 'fulfilled') {
         docs.push(...result.value);
-      } else if (throwOnError) {
-        console.error(`[LahoreTask][PartnerJobsRestError] db=${dbId} queryIndex=${i}`, result.reason);
-        throw result.reason instanceof Error
-          ? result.reason
-          : new Error(String(result.reason));
+      } else {
+        const label = queryLabels[i] || `query_${i}`;
+        errors.push({ label, reason: result.reason });
+        console.error(`[LahoreTask][PartnerJobsRestError] db=${dbId} query=${label}`, {
+          uid: currentUid,
+          reason: result.reason,
+        });
       }
+    }
+    if (throwOnError && errors.length === tasks.length && errors.length > 0) {
+      const firstErr = errors[0].reason;
+      const baseMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+      throw new Error(`${baseMsg} [queries: ${errors.map((e) => e.label).join(', ')}]`);
     }
     return docs;
   };
@@ -1984,7 +1990,7 @@ export function subscribePartnerServiceJobs(
   onError?: (err: Error) => void,
   options?: { partnerUid?: string; isVerified?: boolean }
 ): Unsubscribe {
-  const effectivePartnerUid = options?.partnerUid || auth.currentUser?.uid || '';
+  const effectivePartnerUid = auth.currentUser?.uid || options?.partnerUid || '';
   let disposed = false;
   const bucketBySource = new Map<string, ServiceJobRequest[]>();
 
@@ -2072,11 +2078,28 @@ export function subscribePartnerServiceJobs(
             code,
             message,
           });
-          onError?.(
-            new Error(
-              `[${code}] Partner query (${sourceKey} on db=${firestoreDatabaseId}/service_job_requests) failed: ${message}`
-            )
-          );
+          const baseMsg = `[${code}] Partner query (${sourceKey} on db=${firestoreDatabaseId}/service_job_requests) failed: ${message}`;
+          if (sourceKey === 'open_statuses' && code === 'permission-denied') {
+            void Promise.allSettled([
+              getDoc(doc(db, 'workers', effectivePartnerUid)),
+              getDoc(doc(db, 'activeWorkers', effectivePartnerUid)),
+            ]).then(([wRes, awRes]) => {
+              if (disposed) return;
+              const summarize = (res: PromiseSettledResult<Awaited<ReturnType<typeof getDoc>>>) => {
+                if (res.status === 'rejected') {
+                  return `err:${extractFirebaseErrorCode(res.reason)}`;
+                }
+                if (!res.value.exists()) return 'missing';
+                const data = res.value.data() as Record<string, unknown>;
+                return `active=${String(data.active)},verified=${String(data.verified)},status=${String(data.status || '')}`;
+              };
+              const diag = `uid=${effectivePartnerUid} | workers/${effectivePartnerUid}: ${summarize(wRes)} | activeWorkers/${effectivePartnerUid}: ${summarize(awRes)}`;
+              console.error('[LahoreTask][PartnerJobsPermissionDiag]', diag);
+              onError?.(new Error(`${baseMsg} (${diag})`));
+            });
+            return;
+          }
+          onError?.(new Error(baseMsg));
         }
       )
     );

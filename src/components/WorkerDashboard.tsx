@@ -44,6 +44,8 @@ interface WorkerDashboardProps {
   onOpenRentalPartnerPortal?: () => void;
   onSignOut: () => Promise<void>;
   language?: LanguageMode;
+  isFirestoreApproved?: boolean;
+  onRefreshApproval?: () => Promise<boolean>;
 }
 
 const PROGRESS_STEPS: { value: WorkerProgress; labelEn: string; labelUr: string }[] = [
@@ -141,6 +143,8 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
   onOpenRentalPartnerPortal,
   onSignOut,
   language = getStoredLanguage(),
+  isFirestoreApproved = true,
+  onRefreshApproval,
 }) => {
   const isUr = language === 'ur';
   const isAuthorized = Boolean(isWorkerProfileApproved(workerProfile) || isAdmin);
@@ -534,6 +538,8 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           onOpenMyJobs={() => setPartnerTab('my_jobs')}
           onCountsChange={handleCountsChange}
           onExitToCustomerApp={onExitToCustomerApp}
+          isFirestoreApproved={isFirestoreApproved}
+          onRefreshApproval={onRefreshApproval}
         />
 
         {partnerTab === 'my_jobs' && (

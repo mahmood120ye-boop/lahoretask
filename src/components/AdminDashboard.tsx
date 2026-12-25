@@ -52,6 +52,7 @@ import {
   initializeAdminPushNotifications,
   showAdminPushNotification,
 } from '../services/messagingService';
+import { extractFirestoreErrorMessage } from '../firebase';
 import { dedupeWorkersByUid } from '../services/firestoreService';
 import {
   BookingRecord,
@@ -1036,12 +1037,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         setWorkerSuccessNotice('');
       }, 4000);
     } catch (err: unknown) {
+      console.error('[AdminDashboard] setWorkerApprovalStatus failed:', err);
+      const readable = extractFirestoreErrorMessage(err);
       setWorkerError(
-        err instanceof Error
-          ? err.message
-          : isUr
-          ? 'Partner ki halat update nahi ho saki.'
-          : 'Unable to update partner status.'
+        readable ||
+          (isUr
+            ? 'Partner ki halat update nahi ho saki.'
+            : 'Unable to update partner status.')
       );
     } finally {
       setTogglingWorkerUid(null);
@@ -4731,6 +4733,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                     </div>
                   </div>
                 </div>
+              )}
+
+              {workerError && (
+                <p
+                  role="alert"
+                  className="text-xs font-medium text-red-100 bg-red-950/75 border border-red-500/55 rounded-xl px-3.5 py-2.5 break-words"
+                >
+                  {workerError}
+                </p>
               )}
 
               <div className="pt-2 flex items-center justify-end gap-2.5">
