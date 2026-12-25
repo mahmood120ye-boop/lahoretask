@@ -1034,15 +1034,26 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
               >
                 {isUr ? 'Partner Banein' : 'Join as Partner'}
               </button>
-              {onOpenPrivacyPolicy && (
-                <button
-                  type="button"
-                  onClick={onOpenPrivacyPolicy}
-                  className="font-semibold text-[#D4AF37] hover:text-[#F4E4B0] underline underline-offset-4 cursor-pointer transition-colors"
-                >
-                  {isUr ? 'Raazdari Policy' : 'Privacy Policy'}
-                </button>
-              )}
+              <div className="flex items-center gap-4">
+                {onTriggerAdminLogin && (
+                  <button
+                    type="button"
+                    onClick={onTriggerAdminLogin}
+                    className="text-slate-300 hover:text-[#F4E4B0] font-semibold underline underline-offset-4 cursor-pointer transition-colors"
+                  >
+                    {isUr ? 'Admin Login' : 'Admin Login'}
+                  </button>
+                )}
+                {onOpenPrivacyPolicy && (
+                  <button
+                    type="button"
+                    onClick={onOpenPrivacyPolicy}
+                    className="font-semibold text-[#D4AF37] hover:text-[#F4E4B0] underline underline-offset-4 cursor-pointer transition-colors"
+                  >
+                    {isUr ? 'Raazdari Policy' : 'Privacy Policy'}
+                  </button>
+                )}
+              </div>
             </footer>
           </div>
         </div>

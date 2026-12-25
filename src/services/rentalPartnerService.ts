@@ -13,9 +13,9 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { db, handleFirestoreError, OperationType, storage } from '../firebase';
+import { db, handleFirestoreError, OperationType } from '../firebase';
 import { LanguageMode } from '../types';
+import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
 import {
   RENTAL_DURATION_HOURS,
   RENTAL_LAUNCH_BOOKINGS_PER_PARTNER_CAP,
@@ -146,7 +146,7 @@ export async function validateRentalItemVideo15To30s(
 }
 
 export async function uploadRentalPartnerKycFile(
-  partnerUid: string,
+  _partnerUid: string,
   kind: 'cnicFront' | 'cnicBack' | 'selfie',
   file: File,
   lang: LanguageMode
@@ -154,40 +154,43 @@ export async function uploadRentalPartnerKycFile(
   const err = validatePartnerMediaFile(file, 'image', kind, lang);
   if (err) throw new Error(err);
 
-  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
-  const baseFolder = kind === 'selfie' ? 'worker-selfie' : 'worker-cnic';
-  const path = `${baseFolder}/${partnerUid}/rental-partner-${kind}-${Date.now()}.${ext}`;
-  const storageRef = ref(storage, path);
-  const snap = await uploadBytes(storageRef, file, {
-    contentType: file.type || 'image/jpeg',
-    customMetadata: { partnerUid, kind },
+  const compressed = await compressImageFileToBase64Jpeg(file, {
+    maxDimension: 800,
+    maxBytes: 140 * 1024,
+    initialQuality: 0.72,
   });
-  return getDownloadURL(snap.ref);
+  return compressed.dataUrl;
 }
 
 export async function uploadRentalItemMediaFile(
-  partnerUid: string,
-  itemId: string,
+  _partnerUid: string,
+  _itemId: string,
   slot: keyof RentalItemPhotos | 'video360',
   file: File,
   kind: 'image' | 'video',
   lang: LanguageMode
 ): Promise<string> {
-  const err = validatePartnerMediaFile(file, kind, String(slot), lang);
+  if (kind === 'video') {
+    throw new Error(
+      lang === 'ur'
+        ? 'Firebase Spark plan par video upload dastiyab nahi hai (Firebase Storage band hai).'
+        : 'Video upload is disabled on the Firebase Spark plan because Firebase Storage is not enabled.'
+    );
+  }
+  const err = validatePartnerMediaFile(file, 'image', String(slot), lang);
   if (err) throw new Error(err);
 
-  const ext = (file.name.split('.').pop() || (kind === 'image' ? 'jpg' : 'mp4')).toLowerCase();
-  const path = `rental-items/${partnerUid}/${itemId}/${slot}-${Date.now()}.${ext}`;
-  const storageRef = ref(storage, path);
-  const snap = await uploadBytes(storageRef, file, {
-    contentType: file.type || (kind === 'image' ? 'image/jpeg' : 'video/mp4'),
-    customMetadata: { partnerUid, itemId, slot: String(slot) },
+  // Target <= 100 KB per image so all 6 rental item photos fit comfortably in one Firestore document (< 1 MiB)
+  const compressed = await compressImageFileToBase64Jpeg(file, {
+    maxDimension: 800,
+    maxBytes: 100 * 1024,
+    initialQuality: 0.7,
   });
-  return getDownloadURL(snap.ref);
+  return compressed.dataUrl;
 }
 
 export async function uploadRentalPartnerOrderProof(
-  orderId: string,
+  _orderId: string,
   kind:
     | 'dispatchPacking'
     | 'pickupCondition'
@@ -199,17 +202,22 @@ export async function uploadRentalPartnerOrderProof(
   mediaKind: 'image' | 'video',
   lang: LanguageMode
 ): Promise<string> {
-  const err = validatePartnerMediaFile(file, mediaKind, kind, lang);
+  if (mediaKind === 'video') {
+    throw new Error(
+      lang === 'ur'
+        ? 'Firebase Spark plan par video upload dastiyab nahi hai (Firebase Storage band hai).'
+        : 'Video upload is disabled on the Firebase Spark plan because Firebase Storage is not enabled.'
+    );
+  }
+  const err = validatePartnerMediaFile(file, 'image', kind, lang);
   if (err) throw new Error(err);
 
-  const ext = (file.name.split('.').pop() || (mediaKind === 'image' ? 'jpg' : 'mp4')).toLowerCase();
-  const path = `rental-handover/${orderId}/${kind}-${Date.now()}.${ext}`;
-  const storageRef = ref(storage, path);
-  const snap = await uploadBytes(storageRef, file, {
-    contentType: file.type || (mediaKind === 'image' ? 'image/jpeg' : 'video/mp4'),
-    customMetadata: { orderId, kind },
+  const compressed = await compressImageFileToBase64Jpeg(file, {
+    maxDimension: 800,
+    maxBytes: 120 * 1024,
+    initialQuality: 0.72,
   });
-  return getDownloadURL(snap.ref);
+  return compressed.dataUrl;
 }
 
 export function subscribeMyRentalPartner(

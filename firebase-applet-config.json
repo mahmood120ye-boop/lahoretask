@@ -3,7 +3,10 @@
   "appId": "1:863901261165:web:03193474fb25ccd2c18e64",
   "apiKey": "AIzaSyBGxSF2xT3oFMtySSdL2Q8kl6aOKP2JhDM",
   "authDomain": "lahoretask-pk.firebaseapp.com",
-  "firestoreDatabaseId": "(default)",
+  "firestoreDatabaseId": "ai-studio-getserve-2261207a-a328-4888-80f3-8ab39cf26700",
   "storageBucket": "lahoretask-pk.firebasestorage.app",
-  "messagingSenderId": "863901261165"
+  "messagingSenderId": "863901261165",
+  "measurementId": "",
+  "oAuthClientId": "863901261165-lh5pq9msf33qg1odhdkni1st847l8tpb.apps.googleusercontent.com",
+  "recaptchaSiteKey": ""
 }

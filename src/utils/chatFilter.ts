@@ -1,12 +1,11 @@
-// Smart Anti-Bypass Chat Filter for LahoreTask Masked In-App Chat.
-// Blocks/redacts phone numbers, 4+ digit sequences, 03xx numbers, WhatsApp,
-// JazzCash/Easypaisa mentions, links, and phone-like number patterns.
-// Carefully preserves normal Roman Urdu words like "do" (give/two) unless part of a number pattern.
+// Smart Anti-Bypass Chat Filter for LahoreTask In-App Chat & Offer Model.
+// Before payment verified, strictly blocks phone numbers, WhatsApp, off-app links,
+// and phrases like 'call me', 'whatsapp', 'number bhejo'.
 
 export const CHAT_ANTI_BYPASS_WARNING_EN =
-  'Off-app contact or direct payment is not allowed. Your money is safe only in LahoreTask Escrow.';
+  'Phone number sharing is not allowed before payment. Keep chat in app for safety.';
 export const CHAT_ANTI_BYPASS_WARNING_UR =
-  'App ke bahar rabta ya direct payment mana hai. Aap ka paisa sirf LahoreTask Escrow mein safe hai.';
+  'Phone number sharing is not allowed before payment. Keep chat in app for safety.';
 
 export interface ChatFilterResult {
   sanitizedText: string;
@@ -28,12 +27,12 @@ const PHONE_WORD_SEQUENCE_REGEX = new RegExp(
 const PAK_PHONE_REGEX =
   /(?:\+?92[\s.-]?3\d{2}|0?3\d{2})[\s.-]?\d{3}[\s.-]?\d{4}/g;
 
-// Matches any sequence of 4+ digits (including digits separated by spaces/dashes/dots like "0 3 0 0" or "12-34")
-const FOUR_PLUS_DIGITS_REGEX = /\b(?:\d[\s.-]*){4,}\b/g;
+// Matches spaced phone sequences like "0 3 0 0 1 2 3" or 7+ digits
+const DIGIT_SEQUENCE_REGEX = /\b(?:\d[\s.-]*){7,}\b/g;
 
-// Matches WhatsApp / messaging app bypass keywords
-const WHATSAPP_REGEX =
-  /\b(?:wh?[a@4]ts?\s*a?pp?|watsapp|wa\.me|wa\s+number|call\s+me\s+on|my\s+number|mera\s+number|phone\s+num|mobile\s+num|contact\s+num|signal|telegram|t\.me|imo\s+id|direct\s+call|bahar\s+rabta)\b/gi;
+// Matches WhatsApp / messaging app bypass keywords and direct contact requests
+const WHATSAPP_AND_DIRECT_CONTACT_REGEX =
+  /\b(?:wh?[a@4]ts?\s*a?pp?|watsapp|wa\.me|wa\s+number|call\s+me|call\s+karo|rabta\s+karo|direct\s+call|number\s+bhejo|num\s+bhejo|apna\s+number|mera\s+number|phone\s+num|mobile\s+num|contact\s+num|signal|telegram|t\.me|imo\s+id|direct\s+rabta|bahar\s+rabta|phone\s+number|phon\s+number)\b/gi;
 
 // Matches off-app payment apps & direct cash bypass keywords
 const PAYMENT_BYPASS_REGEX =
@@ -42,6 +41,55 @@ const PAYMENT_BYPASS_REGEX =
 // Matches URLs, domains, social handles, and email addresses
 const LINKS_AND_EMAIL_REGEX =
   /(?:https?:\/\/\S+|www\.\S+|\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b|\b[a-zA-Z0-9-]+\.(?:com|pk|net|org|me|io|info|co)\b(?:\/\S*)?|@[a-zA-Z0-9_]{3,})/gi;
+
+/**
+ * Checks whether text contains direct contact attempts (phone numbers, WhatsApp keywords, links).
+ * Used to block messages before payment is verified.
+ */
+export function checkDirectContactViolation(text: string): {
+  isViolating: boolean;
+  reasons: string[];
+  warningBanner: string;
+} {
+  const input = text || '';
+  const reasons: string[] = [];
+
+  PAK_PHONE_REGEX.lastIndex = 0;
+  if (PAK_PHONE_REGEX.test(input)) {
+    reasons.push('Phone number detected');
+  }
+
+  DIGIT_SEQUENCE_REGEX.lastIndex = 0;
+  if (DIGIT_SEQUENCE_REGEX.test(input)) {
+    reasons.push('Digit sequence detected');
+  }
+
+  WHATSAPP_AND_DIRECT_CONTACT_REGEX.lastIndex = 0;
+  if (WHATSAPP_AND_DIRECT_CONTACT_REGEX.test(input)) {
+    reasons.push('Direct contact keyword detected');
+  }
+
+  LINKS_AND_EMAIL_REGEX.lastIndex = 0;
+  if (LINKS_AND_EMAIL_REGEX.test(input)) {
+    reasons.push('External link or email detected');
+  }
+
+  PHONE_WORD_SEQUENCE_REGEX.lastIndex = 0;
+  if (PHONE_WORD_SEQUENCE_REGEX.test(input)) {
+    reasons.push('Spelled phone pattern detected');
+  }
+
+  PAYMENT_BYPASS_REGEX.lastIndex = 0;
+  if (PAYMENT_BYPASS_REGEX.test(input)) {
+    reasons.push('Off-app payment keyword detected');
+  }
+
+  return {
+    isViolating: reasons.length > 0,
+    reasons,
+    warningBanner: CHAT_ANTI_BYPASS_WARNING_EN,
+  };
+}
 
 export function filterMaskedChatMessage(rawText: string): ChatFilterResult {
   const original = rawText || '';
@@ -59,10 +107,10 @@ export function filterMaskedChatMessage(rawText: string): ChatFilterResult {
 
   applyRule(PAK_PHONE_REGEX, '[Phone Hidden]', 'Phone number blocked');
   applyRule(LINKS_AND_EMAIL_REGEX, '[Link Hidden]', 'External link / email blocked');
-  applyRule(WHATSAPP_REGEX, '[Hidden]', 'Off-app contact blocked');
+  applyRule(WHATSAPP_AND_DIRECT_CONTACT_REGEX, '[Hidden]', 'Off-app contact blocked');
   applyRule(PAYMENT_BYPASS_REGEX, '[Escrow Only]', 'Off-app payment blocked');
   applyRule(PHONE_WORD_SEQUENCE_REGEX, '[Number Hidden]', 'Phone word pattern blocked');
-  applyRule(FOUR_PLUS_DIGITS_REGEX, '[Digits Hidden]', '4+ digit sequence blocked');
+  applyRule(DIGIT_SEQUENCE_REGEX, '[Digits Hidden]', 'Digit sequence blocked');
 
   const wasRedacted = reasons.length > 0;
   return {

@@ -7,9 +7,12 @@ import {
   MessageCircle,
   Mic,
   ShieldCheck,
+  Trash2,
 } from 'lucide-react';
 import { formatPKR } from '../../data/services';
+import { extractFirestoreErrorMessage } from '../../firebase';
 import {
+  adminDeleteServiceJob,
   adminResolveJobEscrow,
   adminSimulate24hElapsedForJob,
   adminVerifyJobEscrowPayment,
@@ -53,6 +56,7 @@ export const AdminJobsMonitorPanel: React.FC<AdminJobsMonitorPanelProps> = ({
   const [noteByJob, setNoteByJob] = useState<Record<string, string>>({});
   const [selectedWorkerByJob, setSelectedWorkerByJob] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState('');
 
   useEffect(() => {
@@ -413,6 +417,57 @@ export const AdminJobsMonitorPanel: React.FC<AdminJobsMonitorPanelProps> = ({
                     )}
                   </div>
                 )}
+
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-white/10">
+                  {confirmDeleteId === job.jobId ? (
+                    <>
+                      <span className="text-red-300 font-semibold mr-auto">
+                        Delete job {job.referenceCode}?
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busyId === job.jobId}
+                        onClick={() => setConfirmDeleteId(null)}
+                        className="min-h-[34px] px-3 rounded-lg border border-white/20 text-slate-200 font-semibold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === job.jobId}
+                        onClick={async () => {
+                          setBusyId(job.jobId);
+                          try {
+                            await adminDeleteServiceJob(job.jobId);
+                            setJobs((prev) => prev.filter((item) => item.jobId !== job.jobId));
+                            setConfirmDeleteId(null);
+                            setFeedback(`Deleted job ${job.referenceCode}.`);
+                          } catch (err) {
+                            setFeedback(
+                              `Delete failed for ${job.referenceCode}: ${extractFirestoreErrorMessage(err)}`
+                            );
+                          } finally {
+                            setBusyId(null);
+                          }
+                        }}
+                        className="min-h-[34px] px-3 rounded-lg bg-red-600 hover:bg-red-500 text-white font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{busyId === job.jobId ? 'Deleting...' : 'Confirm Delete'}</span>
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={busyId === job.jobId}
+                      onClick={() => setConfirmDeleteId(job.jobId)}
+                      className="min-h-[34px] px-3 rounded-lg border border-red-500/40 bg-red-950/40 hover:bg-red-900/60 text-red-200 font-semibold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete Job</span>
+                    </button>
+                  )}
+                </div>
               </article>
             );
           })}

@@ -7,6 +7,7 @@ import {
   X,
 } from 'lucide-react';
 import { HANDYMAN_SUB_CATEGORIES } from '../../data/handyman';
+import { SERVICE_CATEGORIES } from '../../data/services';
 import { extractFirestoreErrorMessage } from '../../firebase';
 import {
   ACCEPTED_JOB_IMAGE_TYPES,
@@ -14,14 +15,14 @@ import {
   isSupportedJobImageFile,
   prepareJobPhotoForUpload,
 } from '../../services/jobsService';
-import { LanguageMode, UserProfile } from '../../types';
+import { LanguageMode, ServiceCategory, UserProfile } from '../../types';
 import {
   HANDYMAN_ADDRESS_AREA_OPTIONS,
   MAX_JOB_REQUEST_PHOTOS,
   ServiceJobRequest,
 } from '../../types/jobs';
 import {
-  detectHandymanCategory,
+  detectServiceSubCategoryForCategory,
   formatKarachiTime12h,
   getFirstValidModalSlot,
   getKarachiDateOffset,
@@ -33,6 +34,7 @@ import { PhotoLightboxModal } from '../PhotoLightboxModal';
 interface PostJobRequestModalProps {
   isOpen: boolean;
   currentUser: UserProfile | null;
+  category?: ServiceCategory;
   defaultSubCategoryId?: string;
   language: LanguageMode;
   onClose: () => void;
@@ -61,6 +63,7 @@ function getInitialCustomerName(fullName?: string | null): string {
 export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
   isOpen,
   currentUser,
+  category = SERVICE_CATEGORIES[0],
   defaultSubCategoryId,
   language,
   onClose,
@@ -68,8 +71,21 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
   onCreated,
 }) => {
   const isUr = language === 'ur';
+  const subCategoryOptions =
+    category.id === 'handyman'
+      ? HANDYMAN_SUB_CATEGORIES.map((s) => ({
+          id: s.id as string,
+          name: s.name,
+          romanName: s.romanName,
+        }))
+      : category.subServices.map((s) => ({
+          id: s.id,
+          name: s.name,
+          romanName: s.romanName,
+        }));
+
   const [subCatId, setSubCatId] = useState(
-    defaultSubCategoryId || HANDYMAN_SUB_CATEGORIES[0].id
+    defaultSubCategoryId || subCategoryOptions[0]?.id || category.id
   );
   const [customerName, setCustomerName] = useState(() =>
     getInitialCustomerName(currentUser?.fullName)
@@ -107,7 +123,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      setSubCatId(defaultSubCategoryId || HANDYMAN_SUB_CATEGORIES[0].id);
+      setSubCatId(defaultSubCategoryId || subCategoryOptions[0]?.id || category.id);
       const profileName = getInitialCustomerName(currentUser?.fullName);
       if (profileName) {
         setCustomerName((prev) => (prev.trim() ? prev : profileName));
@@ -116,13 +132,17 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
     } else {
       setLightboxUrl(null);
     }
-  }, [isOpen, defaultSubCategoryId, currentUser?.fullName]);
+  }, [isOpen, defaultSubCategoryId, category.id, currentUser?.fullName]);
 
   if (!isOpen) return null;
 
   const selectedSubCat =
-    HANDYMAN_SUB_CATEGORIES.find((s) => s.id === subCatId) ||
-    HANDYMAN_SUB_CATEGORIES[0];
+    subCategoryOptions.find((s) => s.id === subCatId) ||
+    subCategoryOptions[0] || {
+      id: category.id,
+      name: category.name,
+      romanName: category.romanTitle,
+    };
 
   const handlePhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const input = e.currentTarget;
@@ -258,7 +278,10 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
       return;
     }
 
-    const detected = detectHandymanCategory(`${issueTitle} ${issueDescription}`);
+    const detected = detectServiceSubCategoryForCategory(
+      `${issueTitle} ${issueDescription}`,
+      category
+    );
     const resolvedSubCatId = detected.wasAutoDetected ? detected.id : selectedSubCat.id;
     const resolvedSubCatTitle = detected.wasAutoDetected ? detected.titleEn : selectedSubCat.name;
 
@@ -268,7 +291,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
         customerUid: currentUser.id,
         customerFullName: trimmedCustomerName,
         customerPhone: currentUser.phone,
-        categoryId: 'handyman',
+        categoryId: category.id,
         subCategoryId: resolvedSubCatId,
         subCategoryTitle: resolvedSubCatTitle,
         issueTitle,
@@ -318,13 +341,13 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
           <div>
             <h2 className="font-display text-lg font-bold text-white">
               {isUr
-                ? 'Custom Quote / Safe Bidding Request Post Karein'
-                : 'Post a Safe Bidding Job Request'}
+                ? `${category.romanTitle} — Chat & Offer Request`
+                : `${category.name} — Chat & Offer Request`}
             </h2>
             <p className="text-[11px] text-slate-400">
               {isUr
-                ? 'Verified partners rate bhejenge — phone aur ghar ka poora pata hidden rahega.'
-                : 'CNIC-Verified Partners send bids. Your phone, full name & address stay hidden.'}
+                ? 'Verified partners chat mein rate bhejenge — phone aur ghar ka poora pata payment verify hone tak hidden rahega.'
+                : 'Verified Partners send rate offers in chat. Your phone & full address stay hidden until payment.'}
             </p>
           </div>
           <button
@@ -360,10 +383,10 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
             </label>
             <select
               value={subCatId}
-              onChange={(e) => setSubCatId(e.target.value as typeof subCatId)}
+              onChange={(e) => setSubCatId(e.target.value)}
               className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm text-white"
             >
-              {HANDYMAN_SUB_CATEGORIES.map((s) => (
+              {subCategoryOptions.map((s) => (
                 <option key={s.id} value={s.id}>
                   {isUr ? s.romanName : s.name}
                 </option>
@@ -371,8 +394,8 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
             </select>
             <p className="mt-1 text-[11px] text-[#F4E4B0]/90 font-semibold">
               {isUr
-                ? 'Starting Price · Final rate partner ki bid / inspection se tay hoga'
-                : 'Starting Price · Final rate will be decided by partner bid / inspection'}
+                ? 'Final rate partner ke sath in-app chat offer se tay hoga aur payment par foran confirm hoga'
+                : 'Final rate is agreed via in-app chat offer and auto-confirms instantly upon payment'}
             </p>
           </div>
 
@@ -451,14 +474,26 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
 
           <div>
             <label className="block text-xs font-bold text-[#F4E4B0] mb-1">
-              {isUr ? 'Issue Title *' : 'Issue Title *'}
+              {isUr ? 'Job Title *' : 'Job Title *'}
             </label>
             <input
               type="text"
               value={issueTitle}
               onChange={(e) => setIssueTitle(e.target.value)}
               placeholder={
-                isUr
+                category.id === 'solar'
+                  ? isUr
+                    ? 'Maslan: 12 solar plates ki safai karwani hai'
+                    : 'e.g. Clean 12 solar panels on roof'
+                  : category.id === 'rentals'
+                  ? isUr
+                    ? 'Maslan: Bridal lehenga ya sherwani kiraye par chahiye'
+                    : 'e.g. Need bridal lehenga or groom sherwani rental'
+                  : category.id === 'carwash'
+                  ? isUr
+                    ? 'Maslan: Honda Civic ki ghar par foam wash aur polish'
+                    : 'e.g. Foam wash & interior clean for Honda Civic'
+                  : isUr
                   ? 'Maslan: 1.5 Ton AC cooling nahi kar raha'
                   : 'e.g. 1.5 Ton Inverter AC not cooling'
               }

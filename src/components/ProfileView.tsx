@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Briefcase,
+  Camera,
   Check,
   CheckCircle2,
   Clock,
@@ -18,6 +19,7 @@ import {
 import { auth, extractFirestoreErrorMessage } from '../firebase';
 import { BookingRecord, LanguageMode, UserProfile, WorkerProfile } from '../types';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
+import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ResilientImage } from './ResilientImage';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -89,6 +91,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       ? user.preferredContact
       : 'WhatsApp'
   );
+  const [avatarUrl, setAvatarUrl] = useState(user.avatarUrl);
+  const [isCompressingAvatar, setIsCompressingAvatar] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(user.notificationsEnabled);
   const [isSaving, setIsSaving] = useState(false);
   const [savedFeedback, setSavedFeedback] = useState(false);
@@ -104,6 +108,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setFullName(toTitleCaseName(user.fullName));
     setPhone(user.phone);
     setAddress(stripSampleAddress(user.address));
+    setAvatarUrl(user.avatarUrl);
     setPreferredContact(
       user.preferredContact === 'Email' || user.preferredContact === 'Phone Call'
         ? user.preferredContact
@@ -111,6 +116,33 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     );
     setNotificationsEnabled(user.notificationsEnabled);
   }, [user]);
+
+  const handleAvatarFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setErrorMsg('');
+    setIsCompressingAvatar(true);
+    try {
+      const compressed = await compressImageFileToBase64Jpeg(file, {
+        maxDimension: 800,
+        maxBytes: 100 * 1024,
+        initialQuality: 0.72,
+      });
+      setAvatarUrl(compressed.dataUrl);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error
+          ? err.message
+          : isUr
+          ? 'Profile tasveer process nahi ho saki.'
+          : 'Could not process profile photo.'
+      );
+      playErrorBeep();
+    } finally {
+      setIsCompressingAvatar(false);
+    }
+  };
 
   useEffect(() => {
     if (!focusAddressSignal) return;
@@ -161,6 +193,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         email: user.email,
         phone: normalizedPhone,
         address: address.trim(),
+        avatarUrl,
         preferredContact,
         notificationsEnabled,
       });
@@ -200,11 +233,26 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <aside className="lg:col-span-4 bg-[#0B0D13] text-white rounded-2xl p-7 sm:p-8 border border-[#D4AF37]/30 space-y-7 shadow-[0_12px_40px_rgba(0,0,0,0.45)]">
           {/* Identity Header */}
           <div className="flex items-center gap-4">
-            <ResilientImage
-              src={user.avatarUrl}
-              alt={user.fullName || (isUr ? 'LahoreTask Sarif' : 'LahoreTask User')}
-              className="w-16 h-16 rounded-full object-cover border-2 border-[#D4AF37] shrink-0 shadow-[0_0_20px_rgba(212,175,55,0.22)]"
-            />
+            <label className="relative shrink-0 cursor-pointer group" title={isUr ? 'Tasveer Badlein' : 'Change Photo'}>
+              <ResilientImage
+                src={avatarUrl}
+                alt={user.fullName || (isUr ? 'LahoreTask Sarif' : 'LahoreTask User')}
+                className="w-16 h-16 rounded-full object-cover border-2 border-[#D4AF37] shrink-0 shadow-[0_0_20px_rgba(212,175,55,0.22)]"
+              />
+              <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full bg-[#D4AF37] text-[#09090B] flex items-center justify-center border border-[#0B0D13] shadow">
+                {isCompressingAvatar ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Camera className="w-3 h-3" />
+                )}
+              </span>
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => void handleAvatarFileChange(e)}
+                className="hidden"
+              />
+            </label>
             <div className="min-w-0">
               <h2 className="font-display text-xl font-bold text-white truncate">
                 {user.fullName || (isUr ? 'Naya Sarif' : 'New Member')}

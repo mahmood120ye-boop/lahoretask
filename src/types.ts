@@ -82,6 +82,7 @@ export interface WorkerProfile {
 export interface ActiveWorkerOption {
   uid: string;
   name: string;
+  phone?: string;
   specialty?: string;
   area?: string;
   photoUrl?: string;
@@ -104,12 +105,20 @@ export interface BookingRecord {
   userId: string;
   customerName?: string;
   customerPhone?: string;
+  workerId?: string;
+  workerName?: string;
+  workerPhone?: string;
   assignedWorker?: string;
   assignedWorkerUid?: string;
+  assignedWorkerPhone?: string;
   assignedWorkerVerified?: boolean;
   workerAssignmentStatus?: WorkerAssignmentStatus;
   workerProgress?: WorkerProgress;
   workerUpdatedAt?: string;
+  packageWeightKg?: number;
+  distanceKm?: number;
+  pickupArea?: string;
+  dropArea?: string;
   customerRating?: number;
   customerReview?: string;
   feedbackSubmittedAt?: string;

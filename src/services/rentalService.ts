@@ -14,10 +14,10 @@ import {
   where,
   writeBatch,
 } from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { ADMIN_CONTACT_PHONE } from '../data/services';
-import { auth, db, handleFirestoreError, OperationType, storage } from '../firebase';
+import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { LanguageMode } from '../types';
+import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
 import {
   CustomerKyc,
   CustomerKycStatus,
@@ -116,7 +116,7 @@ export function validateRentalUploadFile(
 }
 
 export async function uploadRentalKycFile(
-  uid: string,
+  _uid: string,
   kind: 'cnicFront' | 'cnicBack' | 'liveSelfie',
   file: File,
   lang: LanguageMode
@@ -124,33 +124,25 @@ export async function uploadRentalKycFile(
   const err = validateRentalUploadFile(file, 'image', kind, lang);
   if (err) throw new Error(err);
 
-  const ext = (file.name.split('.').pop() || 'jpg').toLowerCase();
-  const path = `customer-kyc/${uid}/${kind}-${Date.now()}.${ext}`;
-  const storageRef = ref(storage, path);
-  const snapshot = await uploadBytes(storageRef, file, {
-    contentType: file.type || 'image/jpeg',
-    customMetadata: { uid, kind },
+  const compressed = await compressImageFileToBase64Jpeg(file, {
+    maxDimension: 800,
+    maxBytes: 140 * 1024,
+    initialQuality: 0.72,
   });
-  return getDownloadURL(snapshot.ref);
+  return compressed.dataUrl;
 }
 
 export async function uploadRentalHandoverVideo(
-  orderId: string,
-  kind: 'returnHandover',
-  file: File,
+  _orderId: string,
+  _kind: 'returnHandover',
+  _file: File,
   lang: LanguageMode
 ): Promise<string> {
-  const err = validateRentalUploadFile(file, 'video', 'Return Video', lang);
-  if (err) throw new Error(err);
-
-  const ext = (file.name.split('.').pop() || 'mp4').toLowerCase();
-  const path = `rental-handover/${orderId}/${kind}-${Date.now()}.${ext}`;
-  const storageRef = ref(storage, path);
-  const snapshot = await uploadBytes(storageRef, file, {
-    contentType: file.type || 'video/mp4',
-    customMetadata: { orderId, kind },
-  });
-  return getDownloadURL(snapshot.ref);
+  throw new Error(
+    lang === 'ur'
+      ? 'Firebase Spark plan par video upload dastiyab nahi hai (Firebase Storage band hai).'
+      : 'Video upload is disabled on the Firebase Spark plan because Firebase Storage is not enabled.'
+  );
 }
 
 export function subscribeRentalItemsCatalogue(

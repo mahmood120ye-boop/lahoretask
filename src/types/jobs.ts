@@ -4,6 +4,7 @@ export const SERVICE_JOB_STATUS = {
   OPEN_FOR_BIDS: 'open_for_bids',
   PENDING: 'Pending',
   RATE_SENT: 'Rate Sent',
+  PAYMENT_WAITING: 'Payment Waiting',
   CONFIRMED: 'Confirmed',
   BID_ACCEPTED_AWAITING_ESCROW: 'bid_accepted_awaiting_escrow',
   ESCROW_CONFIRMED: 'escrow_confirmed',
@@ -48,12 +49,15 @@ export const PARTNER_QUERY_STATUSES = [
 
 export const ACTIVE_ASSIGNED_STATUSES = [
   SERVICE_JOB_STATUS.CONFIRMED,
+  SERVICE_JOB_STATUS.PAYMENT_WAITING,
   SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
   SERVICE_JOB_STATUS.ESCROW_CONFIRMED,
   SERVICE_JOB_STATUS.IN_PROGRESS,
   SERVICE_JOB_STATUS.COMPLETED_AWAITING_RELEASE,
   SERVICE_JOB_STATUS.RELEASED,
   SERVICE_JOB_STATUS.DISPUTED,
+  'confirmed',
+  'Confirmed',
 ] as const;
 
 export const isOpenForBidsStatus = (status: string): boolean => {
@@ -107,7 +111,7 @@ export type RevisedQuoteStatus = 'pending_customer_approval' | 'approved' | 'rej
 export interface ServiceJobRequest {
   jobId: string;
   referenceCode: string;
-  categoryId: 'handyman' | 'solar' | 'carwash' | 'courier';
+  categoryId: 'handyman' | 'solar' | 'rentals' | 'carwash' | 'courier';
   subCategoryId: HandymanSubCategoryId | string;
   subCategoryTitle: string;
   issueTitle: string;
@@ -134,9 +138,13 @@ export interface ServiceJobRequest {
   partnerRate?: number;
   partnerId?: string;
   partnerName?: string;
+  workerId?: string;
+  workerName?: string;
+  workerPhone?: string;
   acceptedBidId?: string;
   acceptedPartnerUid?: string;
   acceptedPartnerName?: string;
+  acceptedPartnerPhone?: string;
   acceptedPartnerVerified?: boolean;
   agreedAmount?: number;
   baseBidAmount?: number;
@@ -249,13 +257,25 @@ export interface ServiceJobRevisedQuote {
   updatedAt: string;
 }
 
+export type ChatMessageType = 'text' | 'offer' | 'system';
+export type ChatOfferStatus = 'pending' | 'accepted' | 'rejected';
+
 export interface ServiceJobChatMessage {
   messageId: string;
   jobId: string;
   senderUid: string;
-  senderRole: 'customer' | 'partner' | 'admin';
+  senderRole: 'customer' | 'partner' | 'admin' | 'system';
   senderDisplayName: string;
   text: string;
+  type?: ChatMessageType;
+  partnerUid?: string; // Links message to worker's thread
+  offerAmount?: number;
+  offerStatus?: ChatOfferStatus;
+  workerName?: string;
+  workerSpecialty?: string;
+  workerArea?: string;
+  workerRating?: number | string;
+  workerPhone?: string;
   wasRedacted: boolean;
   blockedReasons?: string[];
   isQuickReply?: boolean;

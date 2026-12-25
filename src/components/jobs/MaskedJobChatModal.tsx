@@ -1,24 +1,51 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  BadgeCheck,
+  Check,
+  CheckCircle2,
+  DollarSign,
   Loader2,
+  Lock,
+  MapPin,
   MessageCircle,
+  Phone,
   Send,
+  ShieldAlert,
   ShieldCheck,
+  Star,
+  Users,
+  Wallet,
   X,
+  XCircle,
 } from 'lucide-react';
+import { ADMIN_CONTACT_PHONE, formatPKR } from '../../data/services';
 import {
+  customerAcceptJobChatOffer,
+  customerRejectJobChatOffer,
+  customerSubmitEscrowPayment,
+  getChatLastReadTime,
   sendJobChatMessage,
+  sendJobChatOffer,
+  setChatLastReadTime,
   subscribeJobChatMessages,
 } from '../../services/jobsService';
 import { buildOfficialWhatsappSupportUrl } from '../../services/rentalService';
-import { ServiceJobChatMessage, ServiceJobRequest } from '../../types/jobs';
-import { LanguageMode } from '../../types';
+import { LanguageMode, WorkerProfile } from '../../types';
+import {
+  ChatOfferStatus,
+  SERVICE_JOB_STATUS,
+  ServiceJobChatMessage,
+  ServiceJobRequest,
+} from '../../types/jobs';
 import {
   CHAT_ANTI_BYPASS_WARNING_EN,
   CHAT_ANTI_BYPASS_WARNING_UR,
+  checkDirectContactViolation,
   SERVICE_QUICK_CHAT_BUTTONS,
 } from '../../utils/chatFilter';
+import { computeServiceCommissionSplit } from '../../utils/commission';
+import { computeHandymanEscrowAdvance } from '../../utils/handymanAutoDetect';
 
 interface MaskedJobChatModalProps {
   isOpen: boolean;
@@ -27,7 +54,10 @@ interface MaskedJobChatModalProps {
   currentUserRole: 'customer' | 'partner' | 'admin';
   currentUserDisplayName: string;
   language?: LanguageMode;
+  workerProfile?: WorkerProfile | null;
   onClose: () => void;
+  onOpenPayment?: (job: ServiceJobRequest) => void;
+  onJobUpdated?: (updatedJob: ServiceJobRequest) => void;
 }
 
 export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
@@ -37,7 +67,10 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   currentUserRole,
   currentUserDisplayName,
   language = 'en',
+  workerProfile,
   onClose,
+  onOpenPayment,
+  onJobUpdated,
 }) => {
   const isUr = language === 'ur';
   const [messages, setMessages] = useState<ServiceJobChatMessage[]>([]);
@@ -45,41 +78,133 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   const [sending, setSending] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [successMsg, setSuccessMsg] = useState('');
   const bottomRef = useRef<HTMLDivElement | null>(null);
 
+  // Worker Send Offer modal state
+  const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
+  const [offerAmountInput, setOfferAmountInput] = useState('');
+  const [offerNoteInput, setOfferNoteInput] = useState('');
+  const [submittingOffer, setSubmittingOffer] = useState(false);
+
+  // Customer selected worker thread (when multiple workers have messaged/offered)
+  const [selectedPartnerThreadUid, setSelectedPartnerThreadUid] = useState<string | null>(null);
+
+  // Action busy state for accept/reject
+  const [actionBusyMessageId, setActionBusyMessageId] = useState<string | null>(null);
+
+  // Instant inline 20% Escrow payment state inside chat (NO Admin approval needed)
+  const [inlinePayMethod, setInlinePayMethod] = useState<'JazzCash' | 'EasyPaisa'>('JazzCash');
+  const [inlineTid, setInlineTid] = useState('');
+  const [payingInline, setPayingInline] = useState(false);
+  const [copiedWallet, setCopiedWallet] = useState(false);
+
+  const isEscrowConfirmed =
+    job.escrowStatus === 'held_in_escrow' ||
+    job.escrowStatus === 'released' ||
+    job.escrowStatus === 'disputed' ||
+    job.status === 'escrow_confirmed' ||
+    job.status === 'Confirmed';
+
+  const partnerFilter = currentUserRole === 'partner' ? currentUserUid : undefined;
+
+  // Subscribe to chat messages
   useEffect(() => {
-    if (!isOpen) return;
-    const unsub = subscribeJobChatMessages(job.jobId, (list) => {
-      setMessages(list);
-      window.setTimeout(() => {
-        bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
-      }, 60);
-    });
+    if (!isOpen || !job.jobId) return;
+    setChatLastReadTime(job.jobId, currentUserUid);
+    const unsub = subscribeJobChatMessages(
+      job.jobId,
+      (list) => {
+        setMessages(list);
+        setChatLastReadTime(job.jobId, currentUserUid);
+        window.setTimeout(() => {
+          bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+        }, 80);
+      },
+      partnerFilter
+    );
     return () => unsub();
-  }, [isOpen, job.jobId]);
+  }, [isOpen, job.jobId, currentUserUid, partnerFilter]);
+
+  // Extract unique worker participants for customer multi-worker chat view
+  const workerThreads = useMemo(() => {
+    if (currentUserRole !== 'customer') return [];
+    const map = new Map<string, { uid: string; name: string; latestOffer?: number; unread?: boolean }>();
+    messages.forEach((m) => {
+      const pUid = m.partnerUid || (m.senderRole === 'partner' ? m.senderUid : null);
+      if (pUid) {
+        const existing = map.get(pUid);
+        const name = m.workerName || m.senderDisplayName || 'Worker';
+        const offer = m.type === 'offer' && m.offerAmount ? m.offerAmount : existing?.latestOffer;
+        map.set(pUid, {
+          uid: pUid,
+          name: existing?.name || name,
+          latestOffer: offer,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [messages, currentUserRole]);
+
+  // Default selected thread for customer
+  useEffect(() => {
+    if (currentUserRole === 'customer') {
+      const assignedThreadUid = job.workerId || job.acceptedPartnerUid;
+      if (assignedThreadUid) {
+        setSelectedPartnerThreadUid(assignedThreadUid);
+      } else if (!selectedPartnerThreadUid && workerThreads.length > 0) {
+        setSelectedPartnerThreadUid(workerThreads[0].uid);
+      }
+    }
+  }, [currentUserRole, job.workerId, job.acceptedPartnerUid, workerThreads, selectedPartnerThreadUid]);
 
   if (!isOpen) return null;
 
-  const isEscrowActive =
-    job.escrowStatus === 'held_in_escrow' ||
-    job.escrowStatus === 'released' ||
-    job.escrowStatus === 'disputed';
+  // Filter messages based on thread if customer is viewing multiple workers
+  const visibleMessages =
+    currentUserRole === 'customer' && workerThreads.length > 1 && selectedPartnerThreadUid
+      ? messages.filter(
+          (m) =>
+            m.senderRole === 'system' ||
+            !m.partnerUid ||
+            m.partnerUid === selectedPartnerThreadUid ||
+            m.senderUid === selectedPartnerThreadUid
+        )
+      : messages;
 
   const handleSend = async (textOverride?: string, isQuickReply = false) => {
-    const textToSend = (textOverride ?? draft).trim();
-    if (!textToSend || sending || !isEscrowActive) return;
+    const rawToSend = (textOverride ?? draft).trim();
+    if (!rawToSend || sending) return;
     setErrorMsg('');
     setWarning(null);
+
+    // Pre-check anti-direct violation before payment is verified
+    if (!isEscrowConfirmed && currentUserRole !== 'admin') {
+      const violation = checkDirectContactViolation(rawToSend);
+      if (violation.isViolating) {
+        setWarning(violation.warningBanner);
+        return;
+      }
+    }
+
     setSending(true);
     try {
+      const targetPartnerUid =
+        currentUserRole === 'partner'
+          ? currentUserUid
+          : selectedPartnerThreadUid || job.acceptedPartnerUid || undefined;
+
       const result = await sendJobChatMessage({
         jobId: job.jobId,
         senderUid: currentUserUid,
         senderRole: currentUserRole,
         senderDisplayName: currentUserDisplayName,
-        rawText: textToSend,
+        rawText: rawToSend,
+        partnerUid: targetPartnerUid,
         isQuickReply,
+        isPaymentVerified: isEscrowConfirmed,
       });
+
       if (!textOverride) setDraft('');
       if (result.wasRedacted && result.warningMessage) {
         setWarning(result.warningMessage);
@@ -91,29 +216,187 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
     }
   };
 
+  const handleOpenSendOffer = () => {
+    setErrorMsg('');
+    setWarning(null);
+    setOfferAmountInput(job.agreedAmount || job.partnerRate ? String(job.agreedAmount || job.partnerRate) : '');
+    setOfferNoteInput('');
+    setIsOfferModalOpen(true);
+  };
+
+  const handleSubmitOffer = async () => {
+    const amountNum = Math.round(Number(offerAmountInput) || 0);
+    if (!amountNum || amountNum < 1) {
+      setErrorMsg('Please enter a valid final offer amount in Rs.');
+      return;
+    }
+    setSubmittingOffer(true);
+    setErrorMsg('');
+    try {
+      await sendJobChatOffer({
+        jobId: job.jobId,
+        partnerUid: currentUserUid,
+        partnerName: workerProfile?.name || currentUserDisplayName || 'Verified Partner',
+        partnerPhone: workerProfile?.phone,
+        partnerSpecialty: workerProfile?.specialty || job.subCategoryTitle,
+        partnerArea: workerProfile?.area || job.lahoreArea,
+        partnerRating: '5.0',
+        amount: amountNum,
+        note: offerNoteInput.trim() || undefined,
+      });
+      setIsOfferModalOpen(false);
+      setSuccessMsg(`Offer of ${formatPKR(amountNum)} sent to customer!`);
+      window.setTimeout(() => setSuccessMsg(''), 4000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to submit offer.');
+    } finally {
+      setSubmittingOffer(false);
+    }
+  };
+
+  const handleCustomerAcceptOffer = async (msg: ServiceJobChatMessage) => {
+    if (!msg.offerAmount || !msg.partnerUid) return;
+    setActionBusyMessageId(msg.messageId);
+    setErrorMsg('');
+    try {
+      await customerAcceptJobChatOffer({
+        job,
+        messageId: msg.messageId,
+        partnerUid: msg.partnerUid,
+        partnerName: msg.workerName || msg.senderDisplayName || 'Verified Partner',
+        partnerPhone: msg.workerPhone,
+        amount: msg.offerAmount,
+      });
+
+      const escrowSplit = computeHandymanEscrowAdvance(msg.offerAmount);
+      const split = computeServiceCommissionSplit(msg.offerAmount);
+
+      const updatedJob: ServiceJobRequest = {
+        ...job,
+        status: SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
+        escrowStatus: 'not_funded',
+        agreedAmount: msg.offerAmount,
+        baseBidAmount: msg.offerAmount,
+        partnerRate: msg.offerAmount,
+        workerId: msg.partnerUid,
+        workerName: msg.workerName || msg.senderDisplayName,
+        workerPhone: msg.workerPhone,
+        acceptedPartnerUid: msg.partnerUid,
+        acceptedPartnerName: msg.workerName || msg.senderDisplayName,
+        acceptedPartnerPhone: msg.workerPhone,
+        partnerId: msg.partnerUid,
+        partnerName: msg.workerName || msg.senderDisplayName,
+        escrowAdvancePercent: 20,
+        escrowAdvanceAmount: escrowSplit.advance20Online,
+        remainingAfterWorkAmount: escrowSplit.remaining80AfterWork,
+        platformFeeRate: 0.2,
+        platformFeeAmount: split.platformFee,
+        partnerPayoutAmount: split.partnerPayout,
+      };
+
+      onJobUpdated?.(updatedJob);
+      setSuccessMsg(
+        isUr
+          ? 'Offer qubool ho gayi! Neeche 20% Escrow TXN ID darj kar ke foran confirm karein.'
+          : 'Offer accepted! Enter your JazzCash/EasyPaisa TXN ID below to confirm instantly.'
+      );
+      window.setTimeout(() => setSuccessMsg(''), 6000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to accept offer.');
+    } finally {
+      setActionBusyMessageId(null);
+    }
+  };
+
+  const handleInlineInstantPay = async () => {
+    const cleanTid = inlineTid.trim();
+    if (cleanTid.length < 4) {
+      setErrorMsg(
+        isUr
+          ? 'Barah-e-karam valid Transaction ID (kam az kam 4 huroof) darj karein.'
+          : 'Please enter a valid JazzCash / EasyPaisa Transaction ID (at least 4 characters).'
+      );
+      return;
+    }
+    setPayingInline(true);
+    setErrorMsg('');
+    try {
+      const updatedJob = await customerSubmitEscrowPayment({
+        job,
+        paymentMethod: inlinePayMethod,
+        transactionId: cleanTid,
+      });
+      onJobUpdated?.(updatedJob);
+      setInlineTid('');
+      setSuccessMsg(
+        isUr
+          ? 'Booking Confirmed! Aapke partner ko notification bhej di gayi hai.'
+          : 'Booking Confirmed! Your partner has been notified immediately.'
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to confirm payment.');
+    } finally {
+      setPayingInline(false);
+    }
+  };
+
+  const handleCustomerRejectOffer = async (msg: ServiceJobChatMessage) => {
+    setActionBusyMessageId(msg.messageId);
+    setErrorMsg('');
+    try {
+      await customerRejectJobChatOffer(job.jobId, msg.messageId);
+      setSuccessMsg('Offer declined.');
+      window.setTimeout(() => setSuccessMsg(''), 3000);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to decline offer.');
+    } finally {
+      setActionBusyMessageId(null);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-5">
-      <div className="w-full max-w-lg max-h-[88vh] flex flex-col rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/45 shadow-2xl overflow-hidden">
-        {/* Header — NO real phone call button, Official LahoreTask WhatsApp Support ONLY */}
-        <div className="px-4 py-3.5 bg-[#131620] border-b border-[#D4AF37]/25 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <h3 className="font-display text-sm sm:text-base font-bold text-white truncate">
-              Masked Chat · {job.referenceCode}
-            </h3>
-            <p className="text-[11px] text-slate-400 truncate">
-              {currentUserRole === 'partner'
-                ? `Customer: ${job.customerFirstName} (Phone Hidden)`
-                : `Partner: ${job.acceptedPartnerName || 'Verified Partner'} (Phone Hidden)`}
-            </p>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-2 sm:p-4">
+      <div className="w-full max-w-xl max-h-[92vh] flex flex-col rounded-3xl bg-[#090B10] border border-[#D4AF37]/50 shadow-[0_20px_50px_rgba(0,0,0,0.85)] overflow-hidden">
+        {/* WhatsApp-Style Top Header */}
+        <header className="px-4 py-3 bg-[#121622] border-b border-[#D4AF37]/25 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-full bg-[#1A2030] border border-[#D4AF37]/45 flex items-center justify-center shrink-0 text-[#E5C76B] font-bold">
+              {currentUserRole === 'partner' ? '👤' : '👷'}
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <h3 className="font-display text-sm sm:text-base font-bold text-white truncate">
+                  {job.referenceCode} · {job.subCategoryTitle || 'Service'}
+                </h3>
+              </div>
+              <p className="text-[11px] text-slate-400 truncate flex items-center gap-1">
+                {isEscrowConfirmed ? (
+                  <span className="text-emerald-400 font-bold inline-flex items-center gap-1">
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    {currentUserRole === 'partner'
+                      ? `Customer: ${job.customerFirstName} (${job.phone || job.customerPhone || 'Unlocked'})`
+                      : `Worker: ${job.workerName || job.acceptedPartnerName || 'Assigned'} (${job.workerPhone || job.acceptedPartnerPhone || 'Unlocked'})`}
+                  </span>
+                ) : (
+                  <span className="text-amber-300 font-medium inline-flex items-center gap-1">
+                    <Lock className="w-3 h-3 text-amber-400" />
+                    {currentUserRole === 'partner'
+                      ? `Customer: ${job.customerFirstName} · Direct contact locked`
+                      : `Discuss & agree rate · Contact opens instantly after payment`}
+                  </span>
+                )}
+              </p>
+            </div>
           </div>
+
           <div className="flex items-center gap-2 shrink-0">
             <a
               href={buildOfficialWhatsappSupportUrl(
-                `Salam LahoreTask Support, help needed for Job ${job.referenceCode}.`
+                `Salam LahoreTask Support, job ${job.referenceCode} chat inquiry.`
               )}
               target="_blank"
               rel="noreferrer"
-              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-600/20 border border-emerald-500/45 text-[11px] font-bold text-emerald-300 inline-flex items-center gap-1"
+              className="min-h-[36px] px-2.5 py-1 rounded-xl bg-emerald-600/20 border border-emerald-500/45 text-[11px] font-bold text-emerald-300 inline-flex items-center gap-1 hover:bg-emerald-600/30 transition-colors"
             >
               <MessageCircle className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Support</span>
@@ -122,49 +405,333 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label="Close chat"
-              className="w-9 h-9 rounded-lg bg-[#0B0D13] border border-white/15 hover:border-[#D4AF37]/60 flex items-center justify-center text-slate-300 cursor-pointer"
+              className="w-9 h-9 rounded-xl bg-[#090B10] border border-white/20 hover:border-[#D4AF37] flex items-center justify-center text-slate-300 hover:text-white cursor-pointer transition-all"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
-        </div>
+        </header>
+
+        {/* Customer Worker Thread Tabs (if multiple workers participated) */}
+        {currentUserRole === 'customer' && workerThreads.length > 1 && (
+          <div className="px-3 py-2 bg-[#121622]/80 border-b border-white/10 flex items-center gap-2 overflow-x-auto">
+            <span className="text-[10px] uppercase tracking-wider text-slate-400 font-extrabold shrink-0 flex items-center gap-1">
+              <Users className="w-3 h-3 text-[#D4AF37]" />
+              Workers:
+            </span>
+            {workerThreads.map((w) => {
+              const isSelected = selectedPartnerThreadUid === w.uid;
+              return (
+                <button
+                  key={w.uid}
+                  type="button"
+                  onClick={() => setSelectedPartnerThreadUid(w.uid)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#D4AF37] text-black shadow-md'
+                      : 'bg-[#181D2B] text-slate-300 border border-white/10 hover:border-white/25'
+                  }`}
+                >
+                  <span>{w.name}</span>
+                  {w.latestOffer ? (
+                    <span className="ml-1.5 opacity-90 font-extrabold tabular-nums">
+                      (Rs. {formatPKR(w.latestOffer)})
+                    </span>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Mandatory Anti-Bypass Warning Banner */}
-        <div className="px-4 py-2.5 bg-amber-500/15 border-b border-amber-400/35 flex items-start gap-2 text-[11px] font-semibold text-amber-200 leading-snug">
-          <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-          <span>{isUr ? CHAT_ANTI_BYPASS_WARNING_UR : CHAT_ANTI_BYPASS_WARNING_EN}</span>
-        </div>
+        {!isEscrowConfirmed && (
+          <div
+            role="alert"
+            className="px-4 py-2.5 bg-amber-500/15 border-b border-amber-400/40 flex items-start gap-2.5 text-xs font-semibold text-amber-200 leading-snug shrink-0"
+          >
+            <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+            <span>{isUr ? CHAT_ANTI_BYPASS_WARNING_UR : CHAT_ANTI_BYPASS_WARNING_EN}</span>
+          </div>
+        )}
 
-        {/* Messages */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-3 min-h-[240px]">
-          {!isEscrowActive ? (
-            <div className="rounded-xl bg-[#131620] border border-white/10 p-5 text-center text-xs text-slate-300">
-              <ShieldCheck className="w-6 h-6 text-[#D4AF37] mx-auto mb-2" />
-              Masked chat unlocks ONLY after Escrow payment is confirmed in app.
+        {/* Notification alerts */}
+        {warning && (
+          <div className="px-4 py-2 bg-red-950/80 border-b border-red-500/40 text-xs font-bold text-red-200 flex items-center gap-2">
+            <ShieldAlert className="w-4 h-4 text-red-400 shrink-0" />
+            <span>{warning}</span>
+          </div>
+        )}
+        {errorMsg && (
+          <div className="px-4 py-2 bg-red-950/80 border-b border-red-500/40 text-xs font-semibold text-red-200">
+            {errorMsg}
+          </div>
+        )}
+        {successMsg && (
+          <div className="px-4 py-2 bg-emerald-950/80 border-b border-emerald-500/40 text-xs font-bold text-emerald-200 flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>{successMsg}</span>
+          </div>
+        )}
+
+        {/* WhatsApp-Style Messages Container */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-3.5 min-h-[280px] bg-[#0A0D14]">
+          {visibleMessages.length === 0 ? (
+            <div className="rounded-2xl bg-[#121622] border border-white/10 p-6 text-center text-xs text-slate-300 space-y-2">
+              <MessageCircle className="w-7 h-7 text-[#D4AF37] mx-auto opacity-70" />
+              <p className="font-bold text-white text-sm">
+                {isUr ? 'Baatcheet shuru karein' : 'Start Discussion'}
+              </p>
+              <p className="text-slate-400">
+                {currentUserRole === 'partner'
+                  ? isUr
+                    ? 'Gahak se kaam ki tafseelat poochein aur [Send Offer] se apna final rate bhejein.'
+                    : 'Ask details and tap [Send Offer] to propose your final rate.'
+                  : isUr
+                  ? 'Worker se kaam discuss karein. Offer aane par accept karein aur escrow se confirm karein.'
+                  : 'Discuss work with verified workers. Accept an offer to lock the rate and proceed to payment.'}
+              </p>
             </div>
-          ) : messages.length === 0 ? (
-            <p className="text-center text-xs text-slate-400 py-8">
-              Start with a Quick Button below or send a safe in-app message. Phone numbers, links, WhatsApp, and outside payments are auto-blocked.
-            </p>
           ) : (
-            messages.map((msg) => {
+            visibleMessages.map((msg) => {
               const isMine = msg.senderUid === currentUserUid;
+
+              // System message
+              if (msg.senderRole === 'system' || msg.type === 'system') {
+                return (
+                  <div key={msg.messageId} className="flex justify-center my-2">
+                    <div className="max-w-[90%] rounded-xl px-3 py-1.5 bg-[#171C2B] border border-white/10 text-center text-[11px] text-[#E5C76B] font-medium leading-relaxed">
+                      {msg.text}
+                    </div>
+                  </div>
+                );
+              }
+
+              // Offer Card in Chat
+              if (msg.type === 'offer') {
+                const isAccepted = msg.offerStatus === 'accepted';
+                const isRejected = msg.offerStatus === 'rejected';
+                const isPending = !isAccepted && !isRejected;
+
+                return (
+                  <div
+                    key={msg.messageId}
+                    className={`flex flex-col ${isMine ? 'items-end' : 'items-start'} my-2`}
+                  >
+                    <span className="text-[10px] text-slate-400 mb-1 px-1 font-semibold flex items-center gap-1">
+                      {msg.senderDisplayName} · Official Offer
+                    </span>
+
+                    <div className="w-full max-w-sm rounded-2xl bg-gradient-to-br from-[#141926] to-[#0E121D] border-2 border-[#D4AF37]/60 p-4 shadow-xl space-y-3">
+                      {/* Offer Header: Worker info */}
+                      <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-2.5">
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-white font-bold text-sm">
+                              {msg.workerName || msg.senderDisplayName}
+                            </span>
+                            <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                          </div>
+                          <p className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
+                            <span>{msg.workerSpecialty || job.subCategoryTitle}</span>
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-0.5 text-amber-300">
+                              <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+                              {msg.workerRating || '5.0'}
+                            </span>
+                            <span>·</span>
+                            <span className="inline-flex items-center gap-0.5">
+                              <MapPin className="w-3 h-3 text-[#D4AF37]" />
+                              {msg.workerArea || job.lahoreArea}
+                            </span>
+                          </p>
+                        </div>
+
+                        {/* Status Badge */}
+                        <span
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
+                            isAccepted
+                              ? 'bg-emerald-950 border border-emerald-500 text-emerald-300'
+                              : isRejected
+                              ? 'bg-red-950 border border-red-500/50 text-red-300'
+                              : 'bg-amber-950/80 border border-amber-500/50 text-amber-200'
+                          }`}
+                        >
+                          {isAccepted ? 'Accepted' : isRejected ? 'Declined' : 'Pending Offer'}
+                        </span>
+                      </div>
+
+                      {/* Offer Amount Big Display */}
+                      <div className="rounded-xl bg-[#0A0D14] p-3 text-center border border-white/10">
+                        <span className="text-[11px] uppercase tracking-wider text-slate-400 font-extrabold">
+                          Final Agreed Rate
+                        </span>
+                        <div className="text-2xl sm:text-3xl font-extrabold text-[#E5C76B] tabular-nums mt-0.5">
+                          Rs. {formatPKR(msg.offerAmount || 0)}
+                        </div>
+                        <p className="text-[10px] text-slate-400 mt-1">
+                          App provides 20% platform protection & guarantee
+                        </p>
+                      </div>
+
+                      {/* Customer Action Buttons on Offer */}
+                      {currentUserRole === 'customer' && isPending && (
+                        <div className="space-y-2 pt-1">
+                          <button
+                            type="button"
+                            disabled={actionBusyMessageId === msg.messageId}
+                            onClick={() => void handleCustomerAcceptOffer(msg)}
+                            className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg shadow-emerald-950/50 active:scale-[0.99] transition-all"
+                          >
+                            {actionBusyMessageId === msg.messageId ? (
+                              <Loader2 className="w-5 h-5 animate-spin" />
+                            ) : (
+                              <CheckCircle2 className="w-5 h-5 text-white" />
+                            )}
+                            <span>{isUr ? '✅ Offer Qubool Karein' : '✅ Accept Offer'}</span>
+                          </button>
+
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              disabled={actionBusyMessageId === msg.messageId}
+                              onClick={() => void handleCustomerRejectOffer(msg)}
+                              className="min-h-[48px] px-3 rounded-xl bg-[#121622] border border-red-500/40 hover:bg-red-950/40 text-red-300 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <X className="w-4 h-4" />
+                              <span>{isUr ? 'Reject' : 'Reject'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setDraft(`@${msg.workerName || 'Worker'}: `);
+                              }}
+                              className="min-h-[48px] px-3 rounded-xl bg-[#121622] border border-[#D4AF37]/40 hover:bg-[#1A2030] text-[#F4E4B0] font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                            >
+                              <MessageCircle className="w-4 h-4 text-[#D4AF37]" />
+                              <span>{isUr ? 'Jawab Dein' : 'Reply'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      {/* If customer accepted this offer and not yet paid, prompt instant inline payment */}
+                      {currentUserRole === 'customer' && isAccepted && !isEscrowConfirmed && (
+                        <div className="pt-1 space-y-2">
+                          <div className="rounded-xl bg-[#0A0D14] border border-[#D4AF37]/40 p-3 space-y-2.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-bold text-[#F4E4B0]">
+                                Pay 20% Escrow: Rs.{' '}
+                                {formatPKR(
+                                  computeHandymanEscrowAdvance(msg.offerAmount || 0).advance20Online
+                                )}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(ADMIN_CONTACT_PHONE).catch(() => {});
+                                  setCopiedWallet(true);
+                                  window.setTimeout(() => setCopiedWallet(false), 2500);
+                                }}
+                                className="px-2 py-1 rounded-lg bg-[#181D2B] border border-[#D4AF37]/40 text-[#E5C76B] font-bold cursor-pointer"
+                              >
+                                {copiedWallet ? 'Copied!' : `Copy ${ADMIN_CONTACT_PHONE}`}
+                              </button>
+                            </div>
+                            <div className="grid grid-cols-2 gap-2">
+                              {(['JazzCash', 'EasyPaisa'] as const).map((method) => (
+                                <button
+                                  key={method}
+                                  type="button"
+                                  onClick={() => setInlinePayMethod(method)}
+                                  className={`min-h-[38px] rounded-lg font-extrabold cursor-pointer border ${
+                                    inlinePayMethod === method
+                                      ? method === 'JazzCash'
+                                        ? 'bg-[#D91E18] text-white border-white/30'
+                                        : 'bg-[#00A859] text-white border-white/30'
+                                      : 'bg-[#121622] text-slate-300 border-white/15'
+                                  }`}
+                                >
+                                  {method}
+                                </button>
+                              ))}
+                            </div>
+                            <input
+                              type="text"
+                              maxLength={60}
+                              value={inlineTid}
+                              onChange={(e) => setInlineTid(e.target.value)}
+                              placeholder={
+                                isUr
+                                  ? 'JazzCash/EasyPaisa TXN ID likhein'
+                                  : 'Enter JazzCash/EasyPaisa TXN ID'
+                              }
+                              className="w-full min-h-[42px] px-3 rounded-lg bg-[#121622] border border-white/20 text-white placeholder:text-slate-500 text-xs focus:outline-none focus:border-[#D4AF37]"
+                            />
+                            <button
+                              type="button"
+                              disabled={payingInline}
+                              onClick={() => void handleInlineInstantPay()}
+                              className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.99] transition-all"
+                            >
+                              {payingInline ? (
+                                <Loader2 className="w-5 h-5 animate-spin" />
+                              ) : (
+                                <CheckCircle2 className="w-5 h-5" />
+                              )}
+                              <span>
+                                {payingInline
+                                  ? isUr
+                                    ? 'Confirm ho raha hai...'
+                                    : 'Confirming...'
+                                  : isUr
+                                  ? '✅ Pay & Confirm Instantly'
+                                  : '✅ Pay & Confirm Instantly'}
+                              </span>
+                            </button>
+                            {onOpenPayment && (
+                              <button
+                                type="button"
+                                onClick={() => onOpenPayment(job)}
+                                className="w-full py-1.5 text-[11px] font-bold text-[#E5C76B] hover:underline cursor-pointer inline-flex items-center justify-center gap-1"
+                              >
+                                <Wallet className="w-3.5 h-3.5" />
+                                <span>{isUr ? 'Booking Card Par Pay Karein' : 'Or pay from Booking Card'}</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* For worker viewing their offer */}
+                      {currentUserRole === 'partner' && isPending && (
+                        <div className="text-center text-xs text-amber-300/90 py-1 font-medium">
+                          Offer sent to customer. Awaiting customer acceptance.
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              // Standard Chat Bubble
               return (
                 <div
                   key={msg.messageId}
                   className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                 >
-                  <span className="text-[10px] text-slate-400 mb-0.5 px-1">
+                  <span className="text-[10px] text-slate-400 mb-0.5 px-1 font-medium">
                     {msg.senderDisplayName}
                     {msg.senderRole === 'admin' ? ' · Admin' : ''}
                   </span>
                   <div
-                    className={`max-w-[85%] rounded-2xl px-3.5 py-2 text-xs sm:text-sm leading-relaxed ${
+                    className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed shadow-sm ${
                       isMine
                         ? 'bg-[#D4AF37] text-[#09090B] font-medium'
                         : msg.senderRole === 'admin'
-                        ? 'bg-emerald-950/70 border border-emerald-500/45 text-emerald-100'
-                        : 'bg-[#131620] border border-white/10 text-slate-100'
+                        ? 'bg-emerald-950/80 border border-emerald-500/50 text-emerald-100'
+                        : 'bg-[#151A27] border border-white/10 text-slate-100'
                     }`}
                   >
                     {msg.text}
@@ -185,17 +752,17 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
           <div ref={bottomRef} />
         </div>
 
-        {/* Quick Buttons */}
-        <div className="px-4 py-2 bg-[#131620]/70 border-t border-white/10 flex flex-wrap gap-1.5">
+        {/* Quick Question Buttons */}
+        <div className="px-3 py-1.5 bg-[#101420] border-t border-white/10 flex items-center gap-1.5 overflow-x-auto shrink-0">
           {SERVICE_QUICK_CHAT_BUTTONS.map((q) => {
             const btnText = isUr ? q.labelUr : q.labelEn;
             return (
               <button
                 key={q.id}
                 type="button"
-                disabled={!isEscrowActive || sending}
+                disabled={sending}
                 onClick={() => void handleSend(btnText, true)}
-                className="px-3 py-1.5 rounded-lg bg-[#0B0D13] border border-[#D4AF37]/35 hover:border-[#D4AF37] text-[11px] font-bold text-[#F4E4B0] cursor-pointer disabled:opacity-40"
+                className="px-3 py-1.5 rounded-lg bg-[#0A0D14] border border-[#D4AF37]/35 hover:border-[#D4AF37] text-[11px] font-bold text-[#F4E4B0] cursor-pointer whitespace-nowrap disabled:opacity-40"
               >
                 {btnText}
               </button>
@@ -203,46 +770,146 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
           })}
         </div>
 
-        {warning && (
-          <div className="px-4 py-2 bg-red-950/70 border-t border-red-500/40 text-[11px] font-semibold text-red-200">
-            {isUr ? CHAT_ANTI_BYPASS_WARNING_UR : CHAT_ANTI_BYPASS_WARNING_EN}
-          </div>
-        )}
-        {errorMsg && (
-          <div className="px-4 py-2 bg-red-950/70 border-t border-red-500/40 text-[11px] font-semibold text-red-200">
-            {errorMsg}
+        {/* Worker Action Bar: [💰 Send Offer] Button */}
+        {currentUserRole === 'partner' &&
+          !isEscrowConfirmed &&
+          job.status !== SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW &&
+          job.status !== 'cancelled' &&
+          job.status !== 'released' &&
+          job.status !== 'completed_awaiting_release' && (
+          <div className="px-3 py-2 bg-[#121622] border-t border-[#D4AF37]/25 flex items-center justify-between gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleOpenSendOffer}
+              className="w-full min-h-[52px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-[0.99] transition-all"
+            >
+              <DollarSign className="w-5 h-5 text-black" />
+              <span>{isUr ? '💰 Send Offer (Rate Bhejein)' : '💰 Send Offer'}</span>
+            </button>
           </div>
         )}
 
-        {/* Composer */}
+        {/* Typing Box & Send Button */}
         <form
           onSubmit={(e) => {
             e.preventDefault();
             void handleSend();
           }}
-          className="p-3 bg-[#131620] border-t border-[#D4AF37]/25 flex items-center gap-2"
+          className="p-3 bg-[#121622] border-t border-white/10 flex items-center gap-2 shrink-0"
         >
           <input
             type="text"
             value={draft}
-            disabled={!isEscrowActive || sending}
-            onChange={(e) => setDraft(e.target.value)}
+            disabled={sending}
+            onChange={(e) => {
+              setDraft(e.target.value);
+              if (warning) setWarning(null);
+            }}
             placeholder={
-              isUr
-                ? 'Safe message likhein (number ya link mana hai)...'
-                : 'Write a safe message (no numbers or links)...'
+              !isEscrowConfirmed
+                ? isUr
+                  ? 'Message likhein (Phone number ya link mana hai)...'
+                  : 'Type message (No phone numbers, links, or WhatsApp)...'
+                : isUr
+                ? 'Message likhein...'
+                : 'Type a message...'
             }
-            className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-[#0B0D13] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-xs sm:text-sm text-white placeholder:text-slate-500"
+            className="flex-1 min-h-[52px] px-4 rounded-2xl bg-[#090B10] border border-white/15 focus:border-[#D4AF37] focus:outline-none text-xs sm:text-sm text-white placeholder:text-slate-500 font-medium"
           />
           <button
             type="submit"
-            disabled={!isEscrowActive || sending || !draft.trim()}
-            className="min-h-[42px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] disabled:opacity-40 text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+            disabled={sending || !draft.trim()}
+            className="min-h-[52px] px-5 rounded-2xl bg-[#D4AF37] hover:bg-[#E5C76B] disabled:opacity-40 text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-md shrink-0 active:scale-[0.99] transition-all"
           >
-            {sending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+            {sending ? <Loader2 className="w-5 h-5 animate-spin" /> : <Send className="w-5 h-5" />}
+            <span className="hidden sm:inline">Send</span>
           </button>
         </form>
       </div>
+
+      {/* Worker Send Offer Popup Modal */}
+      {isOfferModalOpen && (
+        <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-3xl bg-[#0C0F17] border-2 border-[#D4AF37] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-3">
+              <div>
+                <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
+                  <DollarSign className="w-5 h-5 text-[#D4AF37]" />
+                  <span>{isUr ? 'Customer Ko Offer Bhejein' : 'Send Offer to Customer'}</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Job {job.referenceCode} · {job.subCategoryTitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsOfferModalOpen(false)}
+                className="w-8 h-8 rounded-lg bg-[#141926] text-slate-300 hover:text-white flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                  {isUr ? 'Final Kaam Ka Rate (Rs.)' : 'Final Agreed Amount (Rs.)'} *
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-[#E5C76B]">
+                    Rs.
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    value={offerAmountInput}
+                    onChange={(e) => setOfferAmountInput(e.target.value)}
+                    placeholder="e.g. 2500"
+                    className="w-full min-h-[52px] pl-12 pr-4 rounded-xl bg-[#141926] border border-[#D4AF37]/50 text-lg font-extrabold text-white focus:outline-none focus:border-[#D4AF37]"
+                  />
+                </div>
+                <p className="text-[11px] text-slate-400 mt-1">
+                  App commission (20%) is deducted automatically on completion. You receive 80%.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                  {isUr ? 'Koyi Khaas Wazaahat (Optional)' : 'Note for Customer (Optional)'}
+                </label>
+                <input
+                  type="text"
+                  maxLength={160}
+                  value={offerNoteInput}
+                  onChange={(e) => setOfferNoteInput(e.target.value)}
+                  placeholder="e.g. Material included, visit tomorrow 2 PM"
+                  className="w-full min-h-[48px] px-3.5 rounded-xl bg-[#141926] border border-white/15 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                />
+              </div>
+
+              {errorMsg && (
+                <div className="p-3 rounded-xl bg-red-950/70 border border-red-500/40 text-xs font-semibold text-red-200">
+                  {errorMsg}
+                </div>
+              )}
+
+              <button
+                type="button"
+                disabled={submittingOffer}
+                onClick={() => void handleSubmitOffer()}
+                className="w-full min-h-[52px] px-5 rounded-2xl bg-[#D4AF37] hover:bg-[#E5C76B] disabled:opacity-50 text-[#09090B] font-extrabold text-base inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-[0.99] transition-all"
+              >
+                {submittingOffer ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <Check className="w-5 h-5" />
+                )}
+                <span>{isUr ? '✅ Offer Card Send Karein' : '✅ Send Offer Card'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

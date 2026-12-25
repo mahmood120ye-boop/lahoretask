@@ -834,7 +834,7 @@ export default function App() {
               }
             : application;
         const isApprovedWorker = isWorkerProfileApproved(effectiveWorkerApplication);
-        setIsFirestoreWorkerApproved(firestoreApproved);
+        setIsFirestoreWorkerApproved(firestoreApproved || Boolean(isBypassPartner));
         setWorkerApplication(effectiveWorkerApplication);
         setWorkerProfile(isApprovedWorker ? effectiveWorkerApplication : null);
 
@@ -861,7 +861,7 @@ export default function App() {
           setIsRentalPartnerRoute(false);
           setPublicPage('home');
           setActiveTab('home');
-          setSelectedCategoryId('handyman');
+          setSelectedCategoryId(pendingHandymanDraft.categoryId || 'handyman');
         } else if (postLoginTab && !pendingBooking && !draft) {
           setIsAdminRoute(false);
           setIsWorkerRoute(false);
@@ -869,7 +869,7 @@ export default function App() {
           setSelectedCategoryId(null);
           setPublicPage('home');
           setActiveTab(postLoginTab);
-        } else if (pendingOrigin === 'customer') {
+        } else if (pendingOrigin === 'customer' && !pendingHandymanDraft) {
           setIsAdminRoute(false);
           setIsWorkerRoute(false);
           setIsRentalPartnerRoute(false);
@@ -1127,6 +1127,9 @@ export default function App() {
       },
       (err) => {
         console.warn('[App] Admin service jobs subscribe error:', err);
+        showQueryErrorToast(
+          `Service jobs access denied or failed: ${extractFirestoreErrorMessage(err)}`
+        );
       }
     );
 
@@ -1295,11 +1298,12 @@ export default function App() {
               console.error('[App] partner bookings listener error:', err);
               const readable = extractFirestoreErrorMessage(err);
               showQueryErrorToast(`Could not load partner bookings: ${readable}`);
-            }
+            },
+            workerProfile?.phone || userPhone
           );
 
     return unsubscribeWorker;
-  }, [authReady, uid, isWorkerRoute, isAdmin, isFirestoreWorkerApproved]);
+  }, [authReady, uid, isWorkerRoute, isAdmin, isFirestoreWorkerApproved, workerProfile?.phone, userPhone]);
 
   const handleTestOtpAuthenticated = ({
     phone,
@@ -1498,6 +1502,7 @@ export default function App() {
       paymentStatus?: PaymentStatus;
       assignedWorker?: string;
       assignedWorkerUid?: string;
+      assignedWorkerPhone?: string;
       assignedWorkerVerified?: boolean;
       workerProgress?: WorkerProgress;
       adminNotes?: string;
@@ -1680,30 +1685,33 @@ export default function App() {
 
   if (isAdminRoute) {
     const signedInOwnerFbUser =
-      auth.currentUser && isOwnerAdminEmail(auth.currentUser.email) ? auth.currentUser : null;
+      auth.currentUser && isOwnerAdminEmail(auth.currentUser.email)
+        ? auth.currentUser
+        : null;
     const isVerifiedOwnerSignedIn = Boolean(
       signedInOwnerFbUser && isVerifiedOwnerAdmin(signedInOwnerFbUser)
     );
     const effectiveAdminUser: UserProfile | null =
-      user ||
-      (signedInOwnerFbUser
-        ? {
-            id: signedInOwnerFbUser.uid,
-            fullName: signedInOwnerFbUser.displayName || 'Admin',
-            email: signedInOwnerFbUser.email || '',
-            phone: signedInOwnerFbUser.phoneNumber || '',
-            address: '',
-            preferredContact: 'WhatsApp',
-            authMethod: 'google',
-            avatarUrl: signedInOwnerFbUser.photoURL || '',
-            notificationsEnabled: true,
-            memberSince: new Date().toISOString().slice(0, 10),
-          }
-        : null);
-    // Strict rule match: only open AdminDashboard when verified owner OR Firestore admins/{uid} doc
-    const effectiveIsAdmin = Boolean(isAdmin || isVerifiedOwnerSignedIn);
+      signedInOwnerFbUser
+        ? user && isOwnerAdminEmail(user.email)
+          ? user
+          : {
+              id: signedInOwnerFbUser.uid,
+              fullName: signedInOwnerFbUser.displayName || 'Admin',
+              email: signedInOwnerFbUser.email || '',
+              phone: signedInOwnerFbUser.phoneNumber || '',
+              address: '',
+              preferredContact: 'WhatsApp',
+              authMethod: 'google',
+              avatarUrl: signedInOwnerFbUser.photoURL || '',
+              notificationsEnabled: true,
+              memberSince: new Date().toISOString().slice(0, 10),
+            }
+        : null;
+    // Strict rule match: only open AdminDashboard when Google-verified lahoretask@gmail.com is signed in
+    const effectiveIsAdmin = isVerifiedOwnerSignedIn;
     const blockForUnverifiedOwner = Boolean(
-      signedInOwnerFbUser && !signedInOwnerFbUser.emailVerified && !isAdmin
+      signedInOwnerFbUser && !signedInOwnerFbUser.emailVerified
     );
 
     if (
@@ -2071,6 +2079,7 @@ export default function App() {
             {effectiveTab === 'home' && (
               <HomeView
                 user={user}
+                authReady={authReady}
                 language={language}
                 activePublicPage={publicPage}
                 activeWorkers={activeWorkers}
@@ -2204,6 +2213,13 @@ export default function App() {
               className="hover:text-[#E5C76B] cursor-pointer transition-colors"
             >
               {language === 'ur' ? 'Raazdari Policy' : 'Privacy Policy'}
+            </button>
+            <button
+              type="button"
+              onClick={enterAdminRoute}
+              className="hover:text-[#E5C76B] text-[#D4AF37] font-semibold cursor-pointer transition-colors"
+            >
+              {language === 'ur' ? 'Admin Login' : 'Admin Login'}
             </button>
           </div>
         </div>

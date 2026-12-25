@@ -6,7 +6,6 @@ import {
   initializeFirestore,
   setLogLevel as setFirestoreLogLevel,
 } from 'firebase/firestore';
-import { getStorage } from 'firebase/storage';
 
 setFirebaseAppLogLevel('silent');
 setFirestoreLogLevel('silent');
@@ -100,7 +99,6 @@ try {
 export const firebaseApp = app;
 export const db = dbInstance;
 export const auth = getAuth(app);
-export const storage = getStorage(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const firebaseProjectId = envFirebaseConfig.projectId;

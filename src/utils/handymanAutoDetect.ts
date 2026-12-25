@@ -1,4 +1,6 @@
 import { HANDYMAN_SUB_CATEGORIES, HandymanSubCategoryId } from '../data/handyman';
+import { SERVICE_CATEGORIES } from '../data/services';
+import { ServiceCategory } from '../types';
 import { isOpenForBidsStatus } from '../types/jobs';
 
 export type DetectedHandymanCategoryId = HandymanSubCategoryId | 'general_handyman';
@@ -308,8 +310,54 @@ export function detectHandymanCategory(rawText: string): AutoDetectedCategory {
 }
 
 /**
- * Returns true if the partner's specialty matches the job's sub-category.
- * General Handyman jobs are open to any Handyman / Home Services worker.
+ * Detects a matching sub-service within Solar, Rentals, or Car Wash (or Handyman).
+ */
+export function detectServiceSubCategoryForCategory(
+  rawText: string,
+  category: ServiceCategory
+): { id: string; titleEn: string; titleUr: string; wasAutoDetected: boolean } {
+  if (category.id === 'handyman') {
+    return detectHandymanCategory(rawText);
+  }
+  const lower = (rawText || '').toLowerCase().trim();
+  const subs = category.subServices || [];
+  if (subs.length === 0) {
+    return {
+      id: category.id,
+      titleEn: category.name,
+      titleUr: category.romanTitle,
+      wasAutoDetected: false,
+    };
+  }
+  if (lower) {
+    const matched = subs.find((s) => {
+      const nameWords = `${s.name} ${s.romanName} ${s.id}`
+        .toLowerCase()
+        .split(/[\s-_]+/)
+        .filter((w) => w.length >= 3);
+      return nameWords.some((w) => lower.includes(w));
+    });
+    if (matched) {
+      return {
+        id: matched.id,
+        titleEn: matched.name,
+        titleUr: matched.romanName,
+        wasAutoDetected: true,
+      };
+    }
+  }
+  const fallback = subs[0];
+  return {
+    id: fallback.id,
+    titleEn: fallback.name,
+    titleUr: fallback.romanName,
+    wasAutoDetected: false,
+  };
+}
+
+/**
+ * Returns true if the partner's specialty matches the job's category or sub-category.
+ * General / All-Services partners match across home-service categories; specialized workers match their trade.
  */
 export function doesWorkerSkillMatchJob(
   workerSpecialty: string | undefined,
@@ -319,13 +367,61 @@ export function doesWorkerSkillMatchJob(
   const spec = (workerSpecialty || '').toLowerCase().trim();
   if (!spec) return false;
 
-  // All-rounder / general handyman matches all handyman tasks
-  const isGeneralHandymanWorker =
-    spec.includes('handyman') ||
-    spec.includes('home service') ||
-    spec.includes('ghar ke kaam') ||
+  const isAllServiceWorker =
     spec.includes('all service') ||
     spec.includes('general');
+
+  // Category-level matching for Solar, Rentals, Car Wash, and Courier
+  if (jobCategoryId === 'solar') {
+    return (
+      isAllServiceWorker ||
+      spec.includes('solar') ||
+      spec.includes('panel') ||
+      spec.includes('safai')
+    );
+  }
+  if (jobCategoryId === 'rentals') {
+    return (
+      isAllServiceWorker ||
+      spec.includes('rental') ||
+      spec.includes('wedding') ||
+      spec.includes('bridal') ||
+      spec.includes('jora') ||
+      spec.includes('sherwani') ||
+      spec.includes('jewellery') ||
+      spec.includes('jewelry') ||
+      spec.includes('dress') ||
+      spec.includes('marquee') ||
+      spec.includes('event')
+    );
+  }
+  if (jobCategoryId === 'carwash') {
+    return (
+      isAllServiceWorker ||
+      spec.includes('car') ||
+      spec.includes('wash') ||
+      spec.includes('dhulai') ||
+      spec.includes('ceramic') ||
+      spec.includes('detail')
+    );
+  }
+  if (jobCategoryId === 'courier') {
+    return (
+      isAllServiceWorker ||
+      spec.includes('courier') ||
+      spec.includes('delivery') ||
+      spec.includes('parcel') ||
+      spec.includes('rider') ||
+      spec.includes('van')
+    );
+  }
+
+  // All-rounder / general handyman matches all handyman tasks
+  const isGeneralHandymanWorker =
+    isAllServiceWorker ||
+    spec.includes('handyman') ||
+    spec.includes('home service') ||
+    spec.includes('ghar ke kaam');
 
   if (jobSubCategoryId === 'general_handyman') {
     return isGeneralHandymanWorker || (jobCategoryId === 'handyman' && spec.length > 0);
@@ -349,6 +445,60 @@ export function doesWorkerSkillMatchJob(
 
   const targets = subKeywords[jobSubCategoryId] || [];
   return targets.some((t) => spec.includes(t));
+}
+
+const LAHORE_AREA_ZONE_COORDS: Record<string, [number, number]> = {
+  'all lahore': [31.52, 74.35],
+  dha: [31.47, 74.40],
+  gulberg: [31.51, 74.35],
+  'model town': [31.48, 74.32],
+  'johar town': [31.47, 74.28],
+  cantt: [31.53, 74.38],
+  bahria: [31.37, 74.18],
+  'iqbal town': [31.51, 74.29],
+  shahdara: [31.62, 74.29],
+  township: [31.45, 74.30],
+  'faisal town': [31.48, 74.31],
+  'garden town': [31.50, 74.32],
+  samanabad: [31.53, 74.30],
+  'wapda town': [31.43, 74.27],
+  askari: [31.50, 74.40],
+  'gulshan-e-ravi': [31.54, 74.28],
+  shadbagh: [31.59, 74.34],
+  'nishtar colony': [31.41, 74.36],
+  'green town': [31.44, 74.31],
+  'kot lakhpat': [31.46, 74.34],
+};
+
+/**
+ * Estimates road distance in km between two Lahore areas.
+ */
+export function estimateLahoreAreaDistanceKm(pickupArea: string, dropArea: string): number {
+  const pKey = (pickupArea || '').toLowerCase().trim();
+  const dKey = (dropArea || '').toLowerCase().trim();
+  if (!pKey || !dKey || pKey === dKey) return 5;
+  const pCoord = LAHORE_AREA_ZONE_COORDS[pKey];
+  const dCoord = LAHORE_AREA_ZONE_COORDS[dKey];
+  if (!pCoord || !dCoord) return 10;
+  const dLat = (dCoord[0] - pCoord[0]) * 111;
+  const dLon = (dCoord[1] - pCoord[1]) * 95;
+  const straight = Math.sqrt(dLat * dLat + dLon * dLon);
+  return Math.max(3, Math.min(45, Math.round(straight * 1.3)));
+}
+
+/**
+ * Computes fixed Courier rate dynamically from parcel weight (kg) and distance (km).
+ */
+export function calculateCourierRate(
+  weightKg: number,
+  distanceKm: number,
+  minPackagePrice = 350
+): number {
+  const w = Math.max(0.5, Math.min(100, Number(weightKg) || 1));
+  const d = Math.max(1, Math.min(60, Number(distanceKm) || 5));
+  const raw = 200 + w * 60 + d * 30;
+  const rounded = Math.round(raw / 10) * 10;
+  return Math.max(minPackagePrice, rounded);
 }
 
 const NEARBY_LAHORE_CLUSTERS: Record<string, string[]> = {
@@ -438,6 +588,10 @@ export function getJobCategoryDisplayName(
   }
   const found = HANDYMAN_SUB_CATEGORIES.find((s) => s.id === subCategoryId);
   if (found) return isUr ? found.romanName : found.name;
+  for (const cat of SERVICE_CATEGORIES) {
+    const sub = cat.subServices.find((s) => s.id === subCategoryId);
+    if (sub) return isUr ? sub.romanName : sub.name;
+  }
   return fallbackTitle;
 }
 

@@ -5,7 +5,7 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
 if ('serviceWorker' in navigator) {
-  const APP_VERSION = '2.2';
+  const APP_VERSION = '2.3';
   const VERSION_STORAGE_KEY = 'lahoretask_app_version';
   const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshing = false;

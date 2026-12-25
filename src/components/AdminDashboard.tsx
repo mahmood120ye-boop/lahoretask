@@ -78,6 +78,24 @@ import { BrandLogo } from './BrandLogo';
 import { AdminJobsMonitorPanel } from './jobs/AdminJobsMonitorPanel';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AdminRentalModulePanel } from './rental/AdminRentalModulePanel';
+import {
+  adminAssignWorkerToServiceJob,
+  adminDeleteServiceJob,
+  adminRejectJobEscrowPayment,
+  adminVerifyJobEscrowPayment,
+} from '../services/jobsService';
+import {
+  AdminBookingsMobileView,
+  AdminEarningsMobileView,
+  AdminHomeView,
+  AdminPaymentsMobileView,
+  AdminStickyBackBar,
+  AdminWorkersMobileView,
+  buildUnifiedAdminItems,
+  isBiddingJobPaymentWaiting,
+  isFixedBookingPaymentWaiting,
+  isSameLocalDay,
+} from './admin/AdminMobileViews';
 import { ServiceJobRequest } from '../types/jobs';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -106,6 +124,7 @@ interface AdminDashboardProps {
       paymentStatus?: PaymentStatus;
       assignedWorker?: string;
       assignedWorkerUid?: string;
+      assignedWorkerPhone?: string;
       assignedWorkerVerified?: boolean;
       workerProgress?: WorkerProgress;
       adminNotes?: string;
@@ -135,12 +154,19 @@ interface AdminDashboardProps {
 
 type StatusFilter = 'All' | BookingStatus;
 type BookingTypeFilter = 'All' | 'fixed' | 'bidding';
-type AdminSection = 'bookings' | 'workers' | 'earnings' | 'rental' | 'bidding';
+type AdminSection = 'home' | 'bookings' | 'payments' | 'workers' | 'earnings' | 'rental' | 'bidding';
 
 function getBiddingStatusBucket(job: ServiceJobRequest): BookingStatus {
   const norm = (job.status || '').trim().toLowerCase();
   if (norm === 'cancelled') return 'Cancelled';
-  if (norm === 'completed' || job.escrowStatus === 'released') return 'Completed';
+  if (
+    norm === 'completed' ||
+    norm === 'completed_awaiting_release' ||
+    norm === 'released' ||
+    job.escrowStatus === 'released'
+  ) {
+    return 'Completed';
+  }
   return 'Upcoming';
 }
 
@@ -438,7 +464,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const isUr = language === 'ur';
   const rejectReasonPresets = isUr ? REJECT_REASON_PRESETS_UR : REJECT_REASON_PRESETS_EN;
-  const [activeSection, setActiveSection] = useState<AdminSection>('bookings');
+  const [activeSection, setActiveSection] = useState<AdminSection>('home');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('All');
   const [typeFilter, setTypeFilter] = useState<BookingTypeFilter>('All');
@@ -503,6 +529,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [pushStatusMessage, setPushStatusMessage] = useState<string>('');
   const [isEnablingPush, setIsEnablingPush] = useState<boolean>(false);
   const [soundTestFeedback, setSoundTestFeedback] = useState<string>('');
+  const [photoLightbox, setPhotoLightbox] = useState<{ url: string; caption: string } | null>(null);
 
   const selectedBooking = useMemo(
     () => bookings.find((b) => b.id === selectedBookingId) || null,
@@ -657,13 +684,16 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       !isClearConfirmOpen &&
       !bookingPendingDelete &&
       !workerStatusConfirm &&
-      !isSettingsOpen
+      !isSettingsOpen &&
+      !photoLightbox
     ) {
       return;
     }
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (isSettingsOpen) {
+        if (photoLightbox) {
+          setPhotoLightbox(null);
+        } else if (isSettingsOpen) {
           setIsSettingsOpen(false);
         } else if (workerStatusConfirm && !togglingWorkerUid) {
           setWorkerStatusConfirm(null);
@@ -693,6 +723,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     workerStatusConfirm,
     togglingWorkerUid,
     isSettingsOpen,
+    photoLightbox,
   ]);
 
   const metrics = useMemo(() => {
@@ -850,6 +881,59 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     });
   }, [bookings, biddingJobs]);
 
+  const unifiedAdminItems = useMemo(
+    () => buildUnifiedAdminItems(bookings, biddingJobs, isUr),
+    [bookings, biddingJobs, isUr]
+  );
+
+  const paymentsToVerifyCount = useMemo(() => {
+    const fixedWaiting = bookings.filter(isFixedBookingPaymentWaiting).length;
+    const biddingWaiting = biddingJobs.filter(isBiddingJobPaymentWaiting).length;
+    return fixedWaiting + biddingWaiting;
+  }, [bookings, biddingJobs]);
+
+  const todayEarningsRs = useMemo(() => {
+    const fixedToday = bookings
+      .filter(
+        (b) =>
+          b.status !== 'Cancelled' &&
+          (b.status === 'Completed' || b.paymentStatus === 'Paid') &&
+          (isSameLocalDay(b.workerUpdatedAt) || isSameLocalDay(b.createdAt))
+      )
+      .reduce((sum, b) => sum + (Number(b.price) || 0), 0);
+    const biddingToday = biddingJobs
+      .filter((j) => {
+        const norm = (j.status || '').trim().toLowerCase();
+        return (
+          norm !== 'cancelled' &&
+          (j.escrowStatus === 'released' ||
+            j.escrowStatus === 'held_in_escrow' ||
+            norm === 'completed' ||
+            norm === 'completed_awaiting_release' ||
+            norm === 'released') &&
+          (isSameLocalDay(j.releasedAt) ||
+            isSameLocalDay(j.completeOtpVerifiedAt) ||
+            isSameLocalDay(j.escrowPaidAt) ||
+            isSameLocalDay(j.updatedAt) ||
+            isSameLocalDay(j.createdAt))
+        );
+      })
+      .reduce((sum, j) => {
+        const norm = (j.status || '').trim().toLowerCase();
+        const agreed = Number(j.agreedAmount || j.partnerRate || j.baseBidAmount || 0) || 0;
+        if (
+          j.escrowStatus === 'released' ||
+          norm === 'completed' ||
+          norm === 'completed_awaiting_release' ||
+          norm === 'released'
+        ) {
+          return sum + agreed;
+        }
+        return sum + (Number(j.escrowAdvanceAmount || Math.round(agreed * 0.2)) || 0);
+      }, 0);
+    return fixedToday + biddingToday;
+  }, [bookings, biddingJobs]);
+
   const filteredBookings = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
     return unifiedBookings.filter((row) => {
@@ -897,6 +981,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       paymentStatus?: PaymentStatus;
       assignedWorker?: string;
       assignedWorkerUid?: string;
+      assignedWorkerPhone?: string;
       assignedWorkerVerified?: boolean;
       workerProgress?: WorkerProgress;
       adminNotes?: string;
@@ -1373,6 +1458,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               void handleFieldUpdate(b.id, {
                 assignedWorker: val,
                 assignedWorkerUid: matched?.uid,
+                assignedWorkerPhone: matched?.phone,
                 assignedWorkerVerified: matched ? Boolean(matched.verified ?? matched.active) : false,
               });
             }}
@@ -1483,8 +1569,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-2.5 sm:gap-4">
           <button
             type="button"
-            onClick={onExitToCustomerApp}
-            aria-label="Back to home"
+            onClick={() => setActiveSection('home')}
+            aria-label="Admin Home"
             className="shrink-0 flex items-center rounded-full cursor-pointer focus:outline-none"
           >
             <BrandLogo size="sm" />
@@ -1541,2159 +1627,130 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       </header>
 
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 space-y-6">
-        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-              {activeSection === 'bookings'
-                ? isUr
-                  ? 'Tamam Gahak Bookings'
-                  : 'All Customer Bookings'
-                : activeSection === 'workers'
-                ? isUr
-                  ? 'Partner aur CNIC Tasdeeq'
-                  : 'Partners & CNIC Verification'
-                : isUr
-                ? 'Platform Kamai (20% aur 80%)'
-                : 'Platform Earnings (20% & 80%)'}
-            </h1>
-            <p className="mt-1 text-sm text-slate-400">
-              {activeSection === 'bookings'
-                ? isUr
-                  ? 'Partner ki raftaar aur gahak ki raaye dekhne ke liye kisi bhi booking par click karein.'
-                  : 'Click any booking row to inspect live Partner Progress and read Customer Feedback.'
-                : activeSection === 'workers'
-                ? isUr
-                  ? 'CNIC tasveerein check karein, tasdeeq shuda partner manzoor karein, aur Lahore ki team sambhalein.'
-                  : 'Check CNIC photos, approve verified partners, and manage your Lahore team.'
-                : isUr
-                ? 'Kul 20% Platform Fee, 80% Partner Payout, aur har mukammal kaam ki tafseel.'
-                : 'Total 20% Platform Fee, 80% Partner Payouts, and breakdown per completed job.'}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3 self-start md:self-auto">
-            {(bookings.length > 0 || uniqueWorkers.length > 0) && (
-              <button
-                type="button"
-                onClick={() => setIsClearConfirmOpen(true)}
-                className="min-h-[44px] px-4 py-2 rounded-xl border border-red-500/40 bg-red-950/40 hover:bg-red-950/70 text-red-200 text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-              >
-                <Trash2 className="w-4 h-4 text-red-400" />
-                <span>{isUr ? 'Tamam Misali Data Saaf Karein' : 'Clear All Demo Data'}</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={() => {
-                resetWorkerForm();
-                setIsAddWorkerOpen(true);
-              }}
-              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-xs font-bold inline-flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap shrink-0"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>{isUr ? 'Naya Partner Shamil Karein' : 'Add New Partner'}</span>
-            </button>
-
-            <div
-              className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/20 rounded-xl"
-              role="tablist"
-              aria-label={isUr ? 'Admin hissay chunein' : 'Owner console sections'}
-            >
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeSection === 'bookings'}
-                onClick={() => setActiveSection('bookings')}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold cursor-pointer transition-colors tabular-nums ${
-                  activeSection === 'bookings'
-                    ? 'bg-[#D4AF37] text-[#06070A]'
-                    : 'text-slate-300 hover:text-[#E5C76B]'
-                }`}
-              >
-                {isUr
-                  ? `Bookings (${bookings.length + biddingJobs.length})`
-                  : `Bookings (${bookings.length + biddingJobs.length})`}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeSection === 'workers'}
-                onClick={() => setActiveSection('workers')}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums ${
-                  activeSection === 'workers'
-                    ? 'bg-[#D4AF37] text-[#06070A]'
-                    : 'text-slate-300 hover:text-[#E5C76B]'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5" />
-                <span>
-                  {isUr ? `Partner (${uniqueWorkers.length})` : `Partners (${uniqueWorkers.length})`}
-                  {pendingWorkersCount > 0
-                    ? isUr
-                      ? ` · ${pendingWorkersCount} Baqi`
-                      : ` · ${pendingWorkersCount} Pending`
-                    : ''}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeSection === 'earnings'}
-                onClick={() => setActiveSection('earnings')}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums ${
-                  activeSection === 'earnings'
-                    ? 'bg-[#D4AF37] text-[#06070A]'
-                    : 'text-slate-300 hover:text-[#E5C76B]'
-                }`}
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                <span>
-                  {isUr
-                    ? `Kamai (${completedBookings.length})`
-                    : `Platform Earnings (${completedBookings.length})`}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeSection === 'rental'}
-                onClick={() => setActiveSection('rental')}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums ${
-                  activeSection === 'rental'
-                    ? 'bg-[#D4AF37] text-[#06070A]'
-                    : 'text-slate-300 hover:text-[#E5C76B]'
-                }`}
-              >
-                <Crown className="w-3.5 h-3.5" />
-                <span>
-                  {isUr
-                    ? 'Shadi Rental & Escrow'
-                    : 'Wedding Rental & Escrow'}
-                </span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeSection === 'bidding'}
-                onClick={() => setActiveSection('bidding')}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors tabular-nums ${
-                  activeSection === 'bidding'
-                    ? 'bg-[#D4AF37] text-[#06070A]'
-                    : 'text-slate-300 hover:text-[#E5C76B]'
-                }`}
-              >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>
-                  {isUr
-                    ? `Bidding & OTP (${biddingJobs.length})`
-                    : `Bidding & OTP (${biddingJobs.length})`}
-                </span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {pushPermission === 'default' && (
-          <div className="p-3.5 sm:p-4 rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/40 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center shrink-0">
-                <BellRing className="w-4 h-4 text-[#D4AF37]" />
-              </div>
-              <div>
-                <p className="text-xs sm:text-sm font-bold text-white">
-                  {isUr
-                    ? 'Browser Itilaat aur Tez Order Alarm Chalu Karein'
-                    : 'Enable Browser Push & Loud Order Alarm'}
-                </p>
-                <p className="text-[11px] sm:text-xs text-slate-300 mt-0.5">
-                  {isUr
-                    ? 'Itilaat ki ijazat dein taake naye order aur Ting-Ting awaz browser chhota honay ya Mobile Chrome par bhi kaam kare.'
-                    : 'Allow notifications so new order alerts & Ting-Ting sound work even when browser is minimized or on Mobile Chrome.'}
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => void handleTestOrderSound()}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/35 bg-[#131620] hover:bg-[#1A1F2E] text-[#E5C76B] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-              >
-                <Volume2 className="w-3.5 h-3.5" />
-                <span>{isUr ? 'Awaz Check Karein' : 'Test Sound'}</span>
-              </button>
-              <button
-                type="button"
-                disabled={isEnablingPush}
-                onClick={() => void handleEnablePushNotifications()}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                {isEnablingPush ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <Bell className="w-3.5 h-3.5" />
-                )}
-                <span>{isUr ? 'Itilaat Chalu Karein' : 'Enable Push Alerts'}</span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        {newWorkerAlert && (
-          <div className="p-4 rounded-2xl bg-emerald-950/60 border-2 border-emerald-400/60 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
-            <div className="flex items-start gap-3">
-              <div className="w-10 h-10 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
-                <UserPlus className="w-5 h-5 text-emerald-300" />
-              </div>
-              <div>
-                <p className="text-xs font-extrabold uppercase tracking-wider text-emerald-300">
-                  {isUr ? 'Naya Partner Shamil Hua Hai' : 'New Partner Joined'}
-                </p>
-                <p className="text-sm font-bold text-white mt-0.5">
-                  {newWorkerAlert.name}{' '}
-                  <span className="text-xs font-normal text-emerald-200">
-                    ({newWorkerAlert.specialty || (isUr ? 'Mahir' : 'Specialist')} ·{' '}
-                    {formatAreaOptionLabel(newWorkerAlert.area || 'Lahore', language)})
-                  </span>
-                </p>
-                {newWorkerAlert.phone && (
-                  <p className="text-xs text-slate-300 mt-0.5">{newWorkerAlert.phone}</p>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveSection('workers');
-                  onDismissNewWorkerAlert?.();
-                }}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-xs font-bold cursor-pointer"
-              >
-                {isUr ? 'Partner Tasdeeq Karein' : 'Verify Partner'}
-              </button>
-              <button
-                type="button"
-                onClick={() => onDismissNewWorkerAlert?.()}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl border border-emerald-400/40 text-emerald-100 hover:bg-emerald-900/50 text-xs font-semibold cursor-pointer"
-              >
-                {isUr ? 'Band Karein' : 'Dismiss'}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {workerSuccessNotice && (
-          <div className="p-3.5 rounded-xl bg-emerald-950/60 border border-emerald-500/40 text-xs font-semibold text-emerald-200 flex items-center justify-between gap-3">
-            <span className="inline-flex items-center gap-2">
-              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-              <span>{workerSuccessNotice}</span>
-            </span>
-            <button
-              type="button"
-              onClick={() => setWorkerSuccessNotice('')}
-              className="text-emerald-300 hover:text-white cursor-pointer"
-              aria-label="Dismiss notice"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        )}
-
-        {/* 6-Column KPI & Commission Summary */}
-        <section
-          aria-label={isUr ? 'Karobar ka Khulasa' : 'Business Summary'}
-          className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 divide-y md:divide-y-0 md:divide-x divide-[#D4AF37]/15 overflow-hidden"
-        >
-          <div className="p-4 sm:p-5">
-            <span className="text-xs font-medium text-slate-400">
-              {isUr ? 'Kul Bookings' : 'Total Bookings'}
-            </span>
-            <p className="mt-1 text-2xl font-bold text-white tabular-nums">
-              {metrics.total}
-            </p>
-          </div>
-          <div className="p-4 sm:p-5">
-            <span className="text-xs font-medium text-slate-400">
-              {isUr ? 'Aanay Wali' : 'Upcoming'}
-            </span>
-            <p className="mt-1 text-2xl font-bold text-[#E5C76B] tabular-nums">
-              {metrics.upcoming}
-            </p>
-          </div>
-          <div className="p-4 sm:p-5">
-            <span className="text-xs font-medium text-slate-400">
-              {isUr ? 'Mukammal · Raaye' : 'Completed · Rating'}
-            </span>
-            <div className="mt-1 flex items-baseline gap-2">
-              <p className="text-2xl font-bold text-emerald-400 tabular-nums">
-                {metrics.completed}
-              </p>
-              {metrics.avgRating && (
-                <span className="text-xs font-semibold text-[#E5C76B] inline-flex items-center gap-1 tabular-nums">
-                  <Star className="w-3.5 h-3.5 fill-[#D4AF37] text-[#D4AF37]" />
-                  {metrics.avgRating} ({metrics.ratedCount})
-                </span>
-              )}
-            </div>
-          </div>
-          <div className="p-4 sm:p-5">
-            <span className="text-xs font-medium text-slate-400">
-              {isUr ? 'Kul Karobar' : 'Gross Volume'}
-            </span>
-            <p className="mt-1 text-2xl font-bold text-white tabular-nums">
-              {formatPKR(metrics.revenue)}
-            </p>
-          </div>
-          <div className="p-4 sm:p-5 bg-[#D4AF37]/10">
-            <span className="text-xs font-medium text-[#E5C76B]">Admin (20%)</span>
-            <p className="mt-1 text-2xl font-bold text-[#D4AF37] tabular-nums">
-              {formatPKR(metrics.adminCommissionTotal)}
-            </p>
-          </div>
-          <div className="p-4 sm:p-5 bg-emerald-950/35">
-            <span className="text-xs font-medium text-emerald-300">
-              {isUr ? 'Partner Payout (80%)' : 'Partner Payout (80%)'}
-            </span>
-            <p className="mt-1 text-2xl font-bold text-emerald-400 tabular-nums">
-              {formatPKR(metrics.workerPayoutTotal)}
-            </p>
-          </div>
-        </section>
-
-        {activeSection === 'workers' ? (
-          <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            <form
-              onSubmit={(e) => void handleCreateWorker(e, false)}
-              className="lg:col-span-5 bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-6 space-y-4"
-            >
-              <h2 className="font-display text-lg font-bold text-white">
-                {isUr ? 'Naya Partner Shamil Karein' : 'Add New Partner'}
-              </h2>
-              <p className="text-xs text-slate-400 leading-relaxed">
-                {isUr
-                  ? 'Partner ko seedha chalu fehrist mein save karein taake woh foran bookings mein nazar aayein.'
-                  : 'Save a partner directly to your active list so they appear on bookings right away.'}
-              </p>
-
-              <div>
-                <label
-                  htmlFor="inline-worker-name"
-                  className="block text-xs font-semibold text-slate-200 mb-1.5"
-                >
-                  {isUr ? 'Partner Ka Naam' : "Partner's Name"}
-                </label>
-                <input
-                  id="inline-worker-name"
-                  type="text"
-                  value={newWorkerName}
-                  onChange={(e) => setNewWorkerName(e.target.value)}
-                  placeholder={isUr ? 'Misal: Bilal Ahmed' : 'e.g., Bilal Ahmed'}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 bg-[#131620] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
-                  required
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="inline-worker-specialty"
-                  className="block text-xs font-semibold text-slate-200 mb-1.5"
-                >
-                  {isUr ? 'Maharat' : 'Specialty'}
-                </label>
-                <input
-                  id="inline-worker-specialty"
-                  type="text"
-                  value={newWorkerSpecialty}
-                  onChange={(e) => setNewWorkerSpecialty(e.target.value)}
-                  placeholder={isUr ? 'Misal: Solar Safai' : 'e.g., Solar'}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 bg-[#131620] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
-                  required
-                />
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {SPECIALTY_PRESETS.map((preset) => (
-                    <button
-                      key={preset.value}
-                      type="button"
-                      onClick={() => setNewWorkerSpecialty(preset.value)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
-                        newWorkerSpecialty === preset.value
-                          ? 'bg-[#D4AF37] border-[#D4AF37] text-[#06070A]'
-                          : 'bg-[#131620] border-[#D4AF37]/25 text-slate-300 hover:border-[#D4AF37]'
-                      }`}
-                    >
-                      {isUr ? preset.labelUr : preset.labelEn}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="inline-worker-area"
-                  className="block text-xs font-semibold text-slate-200 mb-1.5"
-                >
-                  {isUr ? 'Kaam Ka Ilaqa (Lahore)' : 'Service Area (Lahore)'}
-                </label>
-                <select
-                  id="inline-worker-area"
-                  value={newWorkerArea}
-                  onChange={(e) => setNewWorkerArea(e.target.value)}
-                  className="w-full min-h-[44px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 bg-[#131620] text-sm text-white focus:outline-none focus:border-[#D4AF37]"
-                >
-                  {LAHORE_AREA_OPTIONS.map((areaOpt) => (
-                    <option key={areaOpt} value={areaOpt}>
-                      {formatAreaOptionLabel(areaOpt, language)}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="inline-worker-phone"
-                  className="block text-xs font-semibold text-slate-300 mb-1.5"
-                >
-                  {isUr ? 'Phone Number (Ikhtiyari)' : 'Phone Number (Optional)'}
-                </label>
-                <input
-                  id="inline-worker-phone"
-                  type="tel"
-                  value={newWorkerPhone}
-                  onChange={(e) => setNewWorkerPhone(e.target.value)}
-                  placeholder="03XX-XXXXXXX"
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 bg-[#131620] text-sm text-white placeholder:text-slate-500 tabular-nums focus:outline-none focus:border-[#D4AF37]"
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="inline-worker-uid"
-                  className="block text-xs font-semibold text-slate-300 mb-1.5"
-                >
-                  {isUr ? 'Firebase UID (Ikhtiyari)' : 'Firebase UID (Optional)'}
-                </label>
-                <input
-                  id="inline-worker-uid"
-                  type="text"
-                  value={newWorkerUid}
-                  onChange={(e) => setNewWorkerUid(e.target.value)}
-                  placeholder={
-                    isUr
-                      ? 'Sirf tab zaroori jab partner Partner App mein login kare'
-                      : 'Only needed if partner signs into Partner Console'
-                  }
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 bg-[#131620] text-xs font-mono text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
-                />
-              </div>
-
-              {workerError && (
-                <p className="text-xs font-medium text-red-200 bg-red-950/60 border border-red-500/40 rounded-lg px-3 py-2">
-                  {workerError}
-                </p>
-              )}
-
-              <button
-                type="submit"
-                disabled={savingWorker}
-                className="w-full min-h-[44px] px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-              >
-                {savingWorker ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <Plus className="w-4 h-4" />
-                )}
-                <span>
-                  {savingWorker
-                    ? isUr
-                      ? 'Save Ho Raha Hai...'
-                      : 'Saving Partner...'
-                    : isUr
-                    ? 'Partner Save Karein'
-                    : 'Save Partner'}
-                </span>
-              </button>
-            </form>
-
-            <div className="lg:col-span-7 bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="font-display text-lg font-bold text-white">
-                  {isUr
-                    ? `Partner Darkhwastein aur Fehrist (${uniqueWorkers.length})`
-                    : `Partner Applications & Roster (${uniqueWorkers.length})`}
-                </h2>
-                <span className="text-xs text-slate-400 tabular-nums">
-                  <span className="text-emerald-400 font-semibold">
-                    {activeWorkers.length} {isUr ? 'Tasdeeq Shuda' : 'Verified'}
-                  </span>
-                  {' · '}
-                  <span className="text-amber-300 font-semibold">
-                    {pendingWorkersCount} {isUr ? 'Baqi' : 'Pending'}
-                  </span>
-                  {rejectedWorkersCount > 0 && (
-                    <>
-                      {' · '}
-                      <span className="text-red-300 font-semibold">
-                        {rejectedWorkersCount} {isUr ? 'Radd' : 'Rejected'}
-                      </span>
-                    </>
-                  )}
-                </span>
-              </div>
-
-              {uniqueWorkers.length === 0 ? (
-                <p className="text-sm text-slate-400 py-4">
-                  {isUr
-                    ? 'Abhi koi partner save nahi hua. Bayein taraf se partner shamil karein ya darkhwast ka intizar karein.'
-                    : 'No partners saved yet. Add a partner on the left or wait for applications.'}
-                </p>
-              ) : (
-                <div className="divide-y divide-[#D4AF37]/15">
-                  {uniqueWorkers.map((w) => {
-                    const hasDocs = Boolean(w.cnicFrontUrl || w.cnicBackUrl || w.selfieUrl);
-                    const workerStatus = resolveWorkerStatus(w);
-                    const waUrl = formatWhatsAppUrl(w.phone, buildWorkerWhatsAppMessage(w.name));
-                    const telUrl = formatTelUrl(w.phone);
-                    const noteValue =
-                      workerNoteDrafts[w.uid] !== undefined
-                        ? workerNoteDrafts[w.uid]
-                        : w.adminNotes || '';
-                    const isNoteDirty = noteValue.trim() !== (w.adminNotes || '').trim();
-
-                    return (
-                      <div key={w.uid} className="py-5 space-y-3.5">
-                        <div className="flex flex-col gap-3">
-                          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                            <div className="min-w-0 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="text-sm font-bold text-white">{w.name}</p>
-                                <span
-                                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md text-[11px] font-bold border ${
-                                    workerStatus === 'Verified & Active'
-                                      ? 'bg-emerald-950/75 border-emerald-500/50 text-emerald-300'
-                                      : workerStatus === 'Rejected / Blocked'
-                                      ? 'bg-red-950/75 border-red-500/50 text-red-300'
-                                      : 'bg-amber-950/65 border-amber-500/50 text-amber-300'
-                                  }`}
-                                >
-                                  {workerStatus === 'Verified & Active' ? (
-                                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                                  ) : workerStatus === 'Rejected / Blocked' ? (
-                                    <XCircle className="w-3.5 h-3.5 text-red-400 shrink-0" />
-                                  ) : (
-                                    <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                                  )}
-                                  <span>{formatWorkerStatusLabel(workerStatus, isUr)}</span>
-                                </span>
-                              </div>
-
-                              <p className="text-xs text-slate-300 tabular-nums">
-                                {w.specialty || (isUr ? 'Partner' : 'Partner')}
-                                {w.area ? ` · ${formatAreaOptionLabel(w.area, language)}` : ''}
-                              </p>
-
-                              {/* Dynamic Worker Phone + One-Click WhatsApp & Call */}
-                              <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                                <span className="text-xs font-semibold text-[#F4E4B0] inline-flex items-center gap-1 tabular-nums">
-                                  <Phone className="w-3.5 h-3.5 text-[#D4AF37]" />
-                                  <span>{w.phone || (isUr ? 'Phone number nahi hai' : 'No phone number')}</span>
-                                </span>
-                                {waUrl && (
-                                  <a
-                                    href={waUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    aria-label={`WhatsApp ${w.name}`}
-                                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
-                                  >
-                                    <MessageCircle className="w-3.5 h-3.5" />
-                                    <span>WhatsApp</span>
-                                  </a>
-                                )}
-                                {telUrl && (
-                                  <a
-                                    href={telUrl}
-                                    aria-label={`${isUr ? 'Call karein' : 'Call'} ${w.name}`}
-                                    className="min-h-[32px] px-2.5 py-1 rounded-lg border border-[#D4AF37]/40 bg-[#131620] hover:bg-[#1A1F2E] text-[#F4E4B0] text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
-                                  >
-                                    <Phone className="w-3.5 h-3.5 text-[#D4AF37]" />
-                                    <span>{isUr ? 'Call' : 'Call'}</span>
-                                  </a>
-                                )}
-                              </div>
-
-                              {(w.cnicNumber || w.payoutWallet) && (
-                                <p className="text-[11px] text-[#E5C76B] truncate tabular-nums">
-                                  {w.cnicNumber ? `CNIC: ${w.cnicNumber}` : ''}
-                                  {w.cnicNumber && w.payoutWallet ? ' · ' : ''}
-                                  {w.payoutWallet ? `Wallet: ${w.payoutWallet}` : ''}
-                                </p>
-                              )}
-                              <p className="font-mono text-[10px] text-slate-500 truncate">
-                                {w.uid}
-                              </p>
-                            </div>
-
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              {hasDocs && (
-                                <button
-                                  type="button"
-                                  onClick={() => openCnicViewer(w, 'front')}
-                                  className="min-h-[38px] px-3 py-1.5 rounded-lg border border-[#D4AF37]/40 bg-[#D4AF37]/15 hover:bg-[#D4AF37]/25 text-xs font-semibold text-[#F4E4B0] inline-flex items-center gap-1.5 cursor-pointer"
-                                >
-                                  <Eye className="w-3.5 h-3.5 text-[#D4AF37]" />
-                                  <span>{isUr ? 'Bari CNIC aur Tasveer' : 'Full-Screen CNIC & Selfie'}</span>
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                disabled={removingWorkerUid === w.uid}
-                                onClick={() => void handleDeleteWorker(w)}
-                                aria-label={`${isUr ? 'Hatayein' : 'Remove'} ${w.name}`}
-                                className="min-h-[38px] px-3 py-1.5 rounded-lg border border-[#D4AF37]/25 hover:border-red-400/60 hover:text-red-300 text-xs font-semibold text-slate-300 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                              >
-                                {removingWorkerUid === w.uid ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : (
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                )}
-                                <span>{isUr ? 'Hatayein' : 'Remove'}</span>
-                              </button>
-                            </div>
-                          </div>
-
-                          {/* 3-State Verification Action Buttons */}
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <span className="text-[11px] font-semibold text-slate-400 mr-1">
-                              {isUr ? 'Halat Tabdeel Karein:' : 'Status Change:'}
-                            </span>
-                            <button
-                              type="button"
-                              disabled={
-                                togglingWorkerUid === w.uid ||
-                                workerStatus === 'Pending Verification'
-                              }
-                              onClick={() =>
-                                openWorkerStatusConfirm(w, 'Pending Verification')
-                              }
-                              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${
-                                workerStatus === 'Pending Verification'
-                                  ? 'bg-amber-500/20 border-amber-400 text-amber-200 cursor-default'
-                                  : 'bg-[#131620] border-amber-500/35 hover:bg-amber-950/50 text-amber-300 cursor-pointer'
-                              } disabled:opacity-75`}
-                            >
-                              <Clock className="w-3.5 h-3.5" />
-                              <span>{isUr ? 'Tasdeeq Baqi' : 'Pending Verification'}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={
-                                togglingWorkerUid === w.uid ||
-                                workerStatus === 'Verified & Active'
-                              }
-                              onClick={() =>
-                                openWorkerStatusConfirm(w, 'Verified & Active')
-                              }
-                              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${
-                                workerStatus === 'Verified & Active'
-                                  ? 'bg-emerald-600 border-emerald-400 text-white cursor-default'
-                                  : 'bg-emerald-950/50 border-emerald-500/45 hover:bg-emerald-700 text-emerald-200 hover:text-white cursor-pointer'
-                              } disabled:opacity-75`}
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              <span>{isUr ? 'Tasdeeq Aur Manzoor' : 'Verified & Active'}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={
-                                togglingWorkerUid === w.uid ||
-                                workerStatus === 'Rejected / Blocked'
-                              }
-                              onClick={() =>
-                                openWorkerStatusConfirm(w, 'Rejected / Blocked')
-                              }
-                              className={`min-h-[36px] px-3 py-1.5 rounded-lg text-xs font-bold border inline-flex items-center gap-1.5 transition-colors ${
-                                workerStatus === 'Rejected / Blocked'
-                                  ? 'bg-red-700 border-red-400 text-white cursor-default'
-                                  : 'bg-red-950/40 border-red-500/45 hover:bg-red-700 text-red-200 hover:text-white cursor-pointer'
-                              } disabled:opacity-75`}
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              <span>{isUr ? 'Radd ya Dobara Mangwayein' : 'Reject & Re-upload'}</span>
-                            </button>
-                          </div>
-
-                          {workerStatus !== 'Verified & Active' && w.rejectReason && (
-                            <div className="rounded-xl bg-red-950/45 border border-red-500/40 px-3.5 py-2 text-xs text-red-200 flex items-start gap-2">
-                              <AlertTriangle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                              <span>
-                                <strong className="text-red-100">
-                                  {isUr ? 'Dobara Upload ki Wajah:' : 'Re-upload Needed Reason:'}
-                                </strong>{' '}
-                                {w.rejectReason}
-                              </span>
-                            </div>
-                          )}
-                        </div>
-
-                        {hasDocs ? (
-                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 max-w-xl pt-1">
-                            {w.cnicFrontUrl && (
-                              <button
-                                type="button"
-                                onClick={() => openCnicViewer(w, 'front')}
-                                className="group text-left rounded-xl border border-[#D4AF37]/25 hover:border-[#D4AF37] bg-[#131620] p-2 transition-colors cursor-pointer"
-                              >
-                                <span className="block text-[11px] font-semibold text-slate-300 mb-1">
-                                  {isUr ? 'CNIC Samna (Bara)' : 'CNIC Front (Zoom)'}
-                                </span>
-                                <img
-                                  src={w.cnicFrontUrl}
-                                  alt={`${w.name} CNIC Front`}
-                                  className="w-full h-20 object-cover rounded-lg border border-[#D4AF37]/20"
-                                />
-                              </button>
-                            )}
-                            {w.cnicBackUrl && (
-                              <button
-                                type="button"
-                                onClick={() => openCnicViewer(w, 'back')}
-                                className="group text-left rounded-xl border border-[#D4AF37]/25 hover:border-[#D4AF37] bg-[#131620] p-2 transition-colors cursor-pointer"
-                              >
-                                <span className="block text-[11px] font-semibold text-slate-300 mb-1">
-                                  {isUr ? 'CNIC Peechha (Bara)' : 'CNIC Back (Zoom)'}
-                                </span>
-                                <img
-                                  src={w.cnicBackUrl}
-                                  alt={`${w.name} CNIC Back`}
-                                  className="w-full h-20 object-cover rounded-lg border border-[#D4AF37]/20"
-                                />
-                              </button>
-                            )}
-                            {w.selfieUrl && (
-                              <button
-                                type="button"
-                                onClick={() => openCnicViewer(w, 'selfie')}
-                                className="group text-left rounded-xl border border-[#D4AF37]/25 hover:border-[#D4AF37] bg-[#131620] p-2 transition-colors cursor-pointer"
-                              >
-                                <span className="block text-[11px] font-semibold text-slate-300 mb-1">
-                                  {isUr ? 'Live Tasveer (Bara)' : 'Selfie Photo (Zoom)'}
-                                </span>
-                                <img
-                                  src={w.selfieUrl}
-                                  alt={`${w.name} Selfie`}
-                                  className="w-full h-20 object-cover rounded-lg border border-[#D4AF37]/20"
-                                />
-                              </button>
-                            )}
-                          </div>
-                        ) : (
-                          <p className="text-[11px] text-slate-500">
-                            {isUr
-                              ? 'Koi CNIC tasveer upload nahi hui (Admin ne khud shamil kiya).'
-                              : 'No CNIC document uploaded (added directly by Admin).'}
-                          </p>
-                        )}
-
-                        {/* Admin Notes / Issue Log under Worker Profile */}
-                        <div className="rounded-xl bg-[#131620]/90 border border-[#D4AF37]/20 p-3 space-y-2">
-                          <div className="flex items-center justify-between gap-2">
-                            <label
-                              htmlFor={`worker-notes-${w.uid}`}
-                              className="text-[11px] font-bold text-[#E5C76B]"
-                            >
-                              {isUr ? 'Admin Notes aur Maslay' : 'Admin Notes & Issue Log'}
-                            </label>
-                            {savedWorkerNoteUid === w.uid && (
-                              <span className="text-[11px] font-semibold text-emerald-400 inline-flex items-center gap-1">
-                                <Check className="w-3 h-3" />
-                                {isUr ? 'Save Ho Gaya' : 'Saved'}
-                              </span>
-                            )}
-                          </div>
-                          <textarea
-                            id={`worker-notes-${w.uid}`}
-                            rows={2}
-                            maxLength={500}
-                            value={noteValue}
-                            onChange={(e) =>
-                              setWorkerNoteDrafts((prev) => ({
-                                ...prev,
-                                [w.uid]: e.target.value,
-                              }))
-                            }
-                            placeholder={
-                              isUr
-                                ? 'Misal: CNIC dhundla hai — dobara mangwaya gaya...'
-                                : 'e.g., CNIC blurry — re-upload requested...'
-                            }
-                            className="w-full px-3 py-2 rounded-lg border border-[#D4AF37]/25 bg-[#06070A] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
-                          />
-                          <div className="flex justify-end">
-                            <button
-                              type="button"
-                              disabled={savingWorkerNoteUid === w.uid || !isNoteDirty}
-                              onClick={() => void handleSaveWorkerNote(w)}
-                              className="min-h-[34px] px-3 py-1 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] disabled:bg-slate-800 disabled:text-slate-500 text-[#06070A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              {savingWorkerNoteUid === w.uid ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Save className="w-3.5 h-3.5" />
-                              )}
-                              <span>{isUr ? 'Note Save Karein' : 'Save Note'}</span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          </section>
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-4 sm:py-6">
+        {activeSection === 'home' ? (
+          <AdminHomeView
+            totalBookingsCount={bookings.length + biddingJobs.length}
+            paymentsToVerifyCount={paymentsToVerifyCount}
+            pendingWorkersCount={pendingWorkersCount}
+            todayEarningsRs={todayEarningsRs}
+            isUr={isUr}
+            onOpenSection={(section) => setActiveSection(section)}
+          />
+        ) : activeSection === 'bookings' ? (
+          <AdminBookingsMobileView
+            items={unifiedAdminItems}
+            rawBookings={bookings}
+            rawBiddingJobs={biddingJobs}
+            workers={uniqueWorkers}
+            isUr={isUr}
+            updatingId={updatingId}
+            actionError={actionError}
+            onBack={() => setActiveSection('home')}
+            onGoToWorkers={() => setActiveSection('workers')}
+            onOpenLightbox={(url, caption) => setPhotoLightbox({ url, caption })}
+            onAssignWorker={async (booking, worker, alsoMarkPaid) => {
+              await handleFieldUpdate(booking.id, {
+                ...(alsoMarkPaid ? { paymentStatus: 'Paid' as PaymentStatus, status: 'Upcoming' as BookingStatus } : {}),
+                assignedWorker: worker.name,
+                assignedWorkerUid: worker.uid,
+                assignedWorkerPhone: worker.phone,
+                assignedWorkerVerified: true,
+              });
+            }}
+            onAssignBiddingWorker={async (job, worker) => {
+              await adminAssignWorkerToServiceJob(job, {
+                uid: worker.uid,
+                name: worker.name,
+                phone: worker.phone,
+              });
+            }}
+            onMarkCompleted={async (booking) => {
+              await handleFieldUpdate(booking.id, { status: 'Completed' });
+            }}
+            onRequestDeleteFixed={(booking) => setBookingPendingDelete(booking)}
+            onDeleteBiddingJob={async (jobId) => {
+              await adminDeleteServiceJob(jobId);
+            }}
+            onJumpToPayments={() => setActiveSection('payments')}
+          />
+        ) : activeSection === 'payments' ? (
+          <AdminPaymentsMobileView
+            bookings={bookings}
+            biddingJobs={biddingJobs}
+            isUr={isUr}
+            onBack={() => setActiveSection('home')}
+            onVerifyFixedPayment={async (booking) => {
+              await handleFieldUpdate(booking.id, {
+                paymentStatus: 'Paid',
+                status: 'Upcoming',
+                flaggedIssue: false,
+              });
+            }}
+            onRejectFixedPayment={async (booking) => {
+              await handleFieldUpdate(booking.id, {
+                paymentStatus: 'Pending',
+                flaggedIssue: true,
+                adminNotes: `Payment Rejected (TXN: ${(booking.transactionId || '').trim() || 'N/A'})`,
+              });
+            }}
+            onVerifyBiddingPayment={async (job) => {
+              await adminVerifyJobEscrowPayment(job);
+            }}
+            onRejectBiddingPayment={async (job) => {
+              await adminRejectJobEscrowPayment(job);
+            }}
+          />
+        ) : activeSection === 'workers' ? (
+          <AdminWorkersMobileView
+            workers={uniqueWorkers}
+            isUr={isUr}
+            togglingWorkerUid={togglingWorkerUid}
+            removingWorkerUid={removingWorkerUid}
+            workerNoteDrafts={workerNoteDrafts}
+            savingWorkerNoteUid={savingWorkerNoteUid}
+            savedWorkerNoteUid={savedWorkerNoteUid}
+            workerError={workerError}
+            workerSuccessNotice={workerSuccessNotice}
+            onBack={() => setActiveSection('home')}
+            onOpenAddWorker={() => {
+              resetWorkerForm();
+              setIsAddWorkerOpen(true);
+            }}
+            onOpenCnicViewer={(worker, doc) => openCnicViewer(worker, doc)}
+            onRequestWorkerStatus={(worker, status) => openWorkerStatusConfirm(worker, status)}
+            onChangeWorkerNote={(uid, text) =>
+              setWorkerNoteDrafts((prev) => ({ ...prev, [uid]: text }))
+            }
+            onSaveWorkerNote={handleSaveWorkerNote}
+            onRemoveWorker={handleDeleteWorker}
+          />
         ) : activeSection === 'earnings' ? (
-          <section
-            className="space-y-6"
-            aria-label={isUr ? 'Platform Kamai ki Tafseel' : 'Platform Earnings Breakdown'}
-          >
-            {/* Completed Bookings Revenue & 30/70 Split Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-              <div className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-5">
-                <span className="text-xs font-semibold text-slate-400">
-                  {isUr ? 'Mukammal Bookings' : 'Completed Bookings'}
-                </span>
-                <p className="mt-1.5 text-3xl font-bold text-white tabular-nums">
-                  {earningsMetrics.count}
-                </p>
-                <p className="mt-1 text-xs text-slate-400 tabular-nums">
-                  {isUr
-                    ? `${earningsMetrics.paidCount} ada shuda · ${earningsMetrics.count - earningsMetrics.paidCount} hisab baqi`
-                    : `${earningsMetrics.paidCount} marked Paid · ${earningsMetrics.count - earningsMetrics.paidCount} pending settlement`}
-                </p>
-              </div>
-
-              <div className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-5">
-                <span className="text-xs font-semibold text-slate-400">
-                  {isUr ? 'Mukammal Kaam ki Kul Raqam' : 'Gross Completed Volume'}
-                </span>
-                <p className="mt-1.5 text-3xl font-bold text-white tabular-nums">
-                  {formatPKR(earningsMetrics.grossTotal)}
-                </p>
-                <p className="mt-1 text-xs text-slate-400">
-                  {isUr
-                    ? 'Lahore ke mukammal kaamon ka 100% kul'
-                    : '100% total across completed Lahore jobs'}
-                </p>
-              </div>
-
-              <div className="bg-[#131620] text-white rounded-2xl border border-[#D4AF37]/60 p-5">
-                <span className="text-xs font-semibold text-[#F4E4B0]">
-                  {isUr ? '20% Platform Fee (Admin)' : '20% Platform Fee (Admin)'}
-                </span>
-                <p className="mt-1.5 text-3xl font-bold text-[#D4AF37] tabular-nums">
-                  {formatPKR(earningsMetrics.commissionTotal)}
-                </p>
-                <p className="mt-1 text-xs text-slate-400">
-                  {isUr
-                    ? 'Mukammal kaamon se platform kamai'
-                    : 'Platform revenue from completed jobs'}
-                </p>
-              </div>
-
-              <div className="bg-emerald-950/40 rounded-2xl border border-emerald-500/35 p-5">
-                <span className="text-xs font-semibold text-emerald-300">
-                  {isUr ? '80% Partner Payout' : '80% Partner Payouts'}
-                </span>
-                <p className="mt-1.5 text-3xl font-bold text-emerald-400 tabular-nums">
-                  {formatPKR(earningsMetrics.workerPayoutTotal)}
-                </p>
-                <p className="mt-1 text-xs text-emerald-300/80">
-                  {isUr
-                    ? 'Mukammal kaamon par partners ki kul kamai'
-                    : 'Total partner earnings across completed jobs'}
-                </p>
-              </div>
-            </div>
-
-            {completedBookings.length === 0 ? (
-              <div className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-10 text-center">
-                <Wallet className="w-8 h-8 text-[#D4AF37] mx-auto mb-3" />
-                <h2 className="font-display text-xl font-bold text-white">
-                  {isUr ? 'Abhi koi mukammal booking nahi hai' : 'No completed bookings yet'}
-                </h2>
-                <p className="mt-1.5 text-sm text-slate-400 max-w-md mx-auto">
-                  {isUr
-                    ? 'Jaisay hi kaam Mukammal honge, unka 20% Admin aur 80% Partner Payout hisab khud yahan nazar aayega.'
-                    : 'As soon as jobs reach Completed status, their 20% Platform Fee and 80% Partner Payout breakdown will appear here automatically.'}
-                </p>
-              </div>
-            ) : (
-              <>
-                {/* Desktop Completed Breakdown Table */}
-                <div className="hidden lg:block bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 overflow-hidden">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-[#D4AF37]/20 bg-[#131620] text-xs font-semibold text-slate-300">
-                          <th className="py-3.5 px-4">{isUr ? 'Hawala aur Tareekh' : 'Reference & Date'}</th>
-                          <th className="py-3.5 px-4">{isUr ? 'Khidmat aur Gahak' : 'Service & Customer'}</th>
-                          <th className="py-3.5 px-4">{isUr ? 'Muqarrar Partner' : 'Assigned Partner'}</th>
-                          <th className="py-3.5 px-4">{isUr ? 'Adayegi' : 'Payment'}</th>
-                          <th className="py-3.5 px-4 text-right">{isUr ? 'Kul Raqam' : 'Booking Total'}</th>
-                          <th className="py-3.5 px-4 text-right">Admin (20%)</th>
-                          <th className="py-3.5 px-4 text-right">{isUr ? 'Partner (80%)' : 'Partner (80%)'}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#D4AF37]/15 text-sm">
-                        {completedBookings.map((b) => {
-                          const { commission, payout } = calcCommission(b.price);
-                          const workerVerified = isWorkerNameVerified(
-                            b.assignedWorker,
-                            b.assignedWorkerVerified
-                          );
-                          const localized = getLocalizedBookingLabels(b, isUr);
-                          return (
-                            <tr
-                              key={b.id}
-                              onClick={() => setSelectedBookingId(b.id)}
-                              className="hover:bg-[#131620] transition-colors cursor-pointer"
-                            >
-                              <td className="py-4 px-4 tabular-nums">
-                                <p className="font-semibold text-[#E5C76B]">
-                                  {b.referenceCode}
-                                </p>
-                                <p className="text-xs text-slate-400 mt-0.5">
-                                  {b.date} · {b.timeSlot}
-                                </p>
-                              </td>
-                              <td className="py-4 px-4">
-                                <p className="font-semibold text-white">{localized.serviceName}</p>
-                                <p className="text-xs text-slate-400 mt-0.5">
-                                  {b.customerName || (isUr ? 'LahoreTask Gahak' : 'LahoreTask Client')}
-                                </p>
-                              </td>
-                              <td className="py-4 px-4">
-                                {b.assignedWorker ? (
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="font-medium text-white">
-                                      {b.assignedWorker}
-                                    </span>
-                                    {workerVerified && <VerifiedBadge language={language} />}
-                                  </div>
-                                ) : (
-                                  <span className="text-xs text-slate-500">
-                                    {isUr ? 'Muqarrar Nahi' : 'Unassigned'}
-                                  </span>
-                                )}
-                              </td>
-                              <td className="py-4 px-4 text-xs space-y-1">
-                                <p className="font-semibold text-white">
-                                  {formatPaymentMethodLabel(b.paymentMethod, isUr)}
-                                </p>
-                                <p className="font-mono text-[11px] font-bold text-[#F4E4B0] tabular-nums">
-                                  TXN ID: {b.transactionId || (isUr ? 'Diya nahi gaya' : 'Not provided')}
-                                </p>
-                                <p
-                                  className={`font-medium ${
-                                    b.paymentStatus === 'Paid'
-                                      ? 'text-emerald-400'
-                                      : 'text-[#E5C76B]'
-                                  }`}
-                                >
-                                  {formatPaymentStatusLabel(b.paymentStatus, isUr)}
-                                </p>
-                              </td>
-                              <td className="py-4 px-4 text-right font-bold text-white tabular-nums">
-                                {formatPKR(b.price, localized.priceUnit)}
-                              </td>
-                              <td className="py-4 px-4 text-right font-bold text-[#D4AF37] tabular-nums">
-                                {formatPKR(commission)}
-                              </td>
-                              <td className="py-4 px-4 text-right font-bold text-emerald-400 tabular-nums">
-                                {formatPKR(payout)}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Mobile Completed Breakdown Cards */}
-                <div className="lg:hidden space-y-3">
-                  {completedBookings.map((b) => {
-                    const { commission, payout } = calcCommission(b.price);
-                    const workerVerified = isWorkerNameVerified(
-                      b.assignedWorker,
-                      b.assignedWorkerVerified
-                    );
-                    const localized = getLocalizedBookingLabels(b, isUr);
-                    return (
-                      <article
-                        key={b.id}
-                        onClick={() => setSelectedBookingId(b.id)}
-                        className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-4 space-y-3 cursor-pointer"
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <p className="text-xs font-semibold text-[#E5C76B] tabular-nums">
-                              {b.referenceCode} · {b.date}
-                            </p>
-                            <h3 className="text-base font-bold text-white mt-0.5">
-                              {localized.serviceName}
-                            </h3>
-                            <p className="text-xs text-slate-400">
-                              {b.customerName || (isUr ? 'LahoreTask Gahak' : 'LahoreTask Client')}
-                            </p>
-                          </div>
-                          <span className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-emerald-950/60 border border-emerald-500/30 text-emerald-300">
-                            {formatPaymentStatusLabel(b.paymentStatus, isUr)}
-                          </span>
-                        </div>
-
-                        <div className="rounded-xl border border-[#D4AF37]/35 bg-[#06070A] px-3 py-2 text-xs">
-                          <span className="text-[10px] font-bold uppercase tracking-wider text-[#D4AF37] block">
-                            {isUr ? 'Raqam ID (TXN)' : 'Transaction ID'}
-                          </span>
-                          <span className="font-mono font-bold text-[#F4E4B0] tabular-nums break-all">
-                            {b.transactionId || (isUr ? 'Diya nahi gaya' : 'Not provided')}
-                          </span>
-                        </div>
-
-                        {b.assignedWorker && (
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium text-white">
-                            <UserCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
-                            <span>{b.assignedWorker}</span>
-                            {workerVerified && <VerifiedBadge language={language} />}
-                          </div>
-                        )}
-
-                        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-[#D4AF37]/15 text-xs tabular-nums">
-                          <div>
-                            <span className="block text-slate-400">{isUr ? 'Kul' : 'Gross'}</span>
-                            <span className="font-bold text-white">
-                              {formatPKR(b.price)}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="block text-[#E5C76B]">Admin (20%)</span>
-                            <span className="font-bold text-[#D4AF37]">
-                              {formatPKR(commission)}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="block text-emerald-300">
-                              {isUr ? 'Partner (80%)' : 'Partner (80%)'}
-                            </span>
-                            <span className="font-bold text-emerald-400">
-                              {formatPKR(payout)}
-                            </span>
-                          </div>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </section>
+          <AdminEarningsMobileView
+            bookings={bookings}
+            biddingJobs={biddingJobs}
+            todayEarningsRs={todayEarningsRs}
+            isUr={isUr}
+            onBack={() => setActiveSection('home')}
+          />
         ) : activeSection === 'rental' ? (
-          <AdminRentalModulePanel adminUser={adminUser} language={language} />
-        ) : activeSection === 'bidding' ? (
-          <AdminJobsMonitorPanel workers={workers} />
+          <div className="space-y-4 pb-8">
+            <AdminStickyBackBar
+              title={isUr ? 'Wedding Rental & Escrow' : 'Wedding Rental & Escrow'}
+              onBack={() => setActiveSection('home')}
+              isUr={isUr}
+            />
+            <AdminRentalModulePanel adminUser={adminUser} language={language} />
+          </div>
         ) : (
-          <>
-            {/* Search & Filters */}
-            <section className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <div className="relative flex-1 max-w-md">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="search"
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  placeholder={
-                    isUr
-                      ? 'Naam, partner, ref code, TXN ID, khidmat, ya pata talash karein...'
-                      : 'Search name, partner, ref code, TXN ID, service, or address...'
-                  }
-                  aria-label={isUr ? 'Bookings talash karein' : 'Search bookings'}
-                  className="w-full min-h-[44px] pl-10 pr-4 py-2 rounded-xl border border-[#D4AF37]/30 bg-[#0B0D13] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
-                />
-              </div>
-
-              <div className="flex flex-wrap items-center gap-3">
-                <div
-                  className="inline-flex items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/20 rounded-xl"
-                  role="tablist"
-                  aria-label={isUr ? 'Booking qism ke mutabiq filter' : 'Filter by booking type'}
-                >
-                  {(
-                    [
-                      { key: 'All', labelEn: 'All Types', labelUr: 'Tamam' },
-                      { key: 'fixed', labelEn: 'Fixed', labelUr: 'Fixed' },
-                      { key: 'bidding', labelEn: 'Bidding', labelUr: 'Bidding' },
-                    ] as { key: BookingTypeFilter; labelEn: string; labelUr: string }[]
-                  ).map((item) => {
-                    const active = typeFilter === item.key;
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => setTypeFilter(item.key)}
-                        className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                          active
-                            ? 'bg-[#D4AF37] text-[#06070A]'
-                            : 'text-slate-300 hover:text-[#E5C76B]'
-                        }`}
-                      >
-                        {isUr ? item.labelUr : item.labelEn}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div
-                  className="inline-flex items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/20 rounded-xl"
-                  role="tablist"
-                  aria-label={isUr ? 'Booking halat ke mutabiq filter' : 'Filter by booking status'}
-                >
-                  {(['All', 'Upcoming', 'Completed', 'Cancelled'] as StatusFilter[]).map(
-                    (tab) => {
-                      const active = statusFilter === tab;
-                      return (
-                        <button
-                          key={tab}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setStatusFilter(tab)}
-                          className={`min-h-[36px] px-3 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors whitespace-nowrap shrink-0 ${
-                            active
-                              ? 'bg-[#D4AF37] text-[#06070A]'
-                              : 'text-slate-300 hover:text-[#E5C76B]'
-                          }`}
-                        >
-                          {tab === 'All'
-                            ? isUr
-                              ? 'Sab'
-                              : 'All'
-                            : formatBookingStatusLabel(tab, isUr)}
-                        </button>
-                      );
-                    }
-                  )}
-                </div>
-
-                <select
-                  aria-label={isUr ? 'Adayegi ki halat ke mutabiq filter' : 'Filter by payment status'}
-                  value={paymentFilter}
-                  onChange={(e) =>
-                    setPaymentFilter(e.target.value as 'All' | PaymentStatus)
-                  }
-                  className="min-h-[44px] px-3.5 py-2 rounded-xl border border-[#D4AF37]/30 bg-[#0B0D13] text-xs font-semibold text-white focus:outline-none focus:border-[#D4AF37]"
-                >
-                  <option value="All">
-                    {isUr ? 'Tamam Adayegi Halat' : 'All Payment Statuses'}
-                  </option>
-                  <option value="Paid">{formatPaymentStatusLabel('Paid', isUr)}</option>
-                  <option value="Awaiting Wallet PIN">
-                    {formatPaymentStatusLabel('Awaiting Wallet PIN', isUr)}
-                  </option>
-                  <option value="Pending">{formatPaymentStatusLabel('Pending', isUr)}</option>
-                </select>
-              </div>
-            </section>
-
-            {queuedBookingsCount > 0 && (
-              <div className="p-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/70 text-xs text-[#F4E4B0] flex flex-wrap items-center justify-between gap-3">
-                <span className="inline-flex items-center gap-2 font-semibold">
-                  <Clock className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                  <span>
-                    {isUr ? (
-                      <>
-                        <span className="font-bold text-white">{queuedBookingsCount}</span>{' '}
-                        booking(s) par{' '}
-                        <span className="font-bold text-white">
-                          Partner Darkar (Tasdeeq Baqi)
-                        </span>{' '}
-                        likha hai — 15 minute ke andar tasdeeq shuda partner muqarrar karein.
-                      </>
-                    ) : (
-                      <>
-                        <span className="font-bold text-white">{queuedBookingsCount}</span>{' '}
-                        booking(s) marked{' '}
-                        <span className="font-bold text-white">
-                          Needs Partner / Pending Confirmation
-                        </span>{' '}
-                        — assign a verified partner manually within 15 minutes.
-                      </>
-                    )}
-                  </span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNeedsWorkerOnly((prev) => !prev);
-                    if (!needsWorkerOnly) {
-                      setStatusFilter('Upcoming');
-                    }
-                  }}
-                  className={`min-h-[34px] px-3 py-1 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
-                    needsWorkerOnly
-                      ? 'border border-[#D4AF37] bg-[#0B0D13] text-[#F4E4B0] hover:bg-[#1A1F2E]'
-                      : 'bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A]'
-                  }`}
-                >
-                  {needsWorkerOnly
-                    ? isUr
-                      ? 'Tamam Bookings Dikhayein'
-                      : 'Show All Bookings'
-                    : isUr
-                    ? `Partner Darkar Dikhayein (${queuedBookingsCount})`
-                    : `Show Needs Partner (${queuedBookingsCount})`}
-                </button>
-              </div>
-            )}
-
-            {actionError && (
-              <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/40 text-xs font-medium text-red-200">
-                {actionError}
-              </div>
-            )}
-
-            {/* Bookings Ledger */}
-            {isLoading ? (
-              <div className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/20 p-6 space-y-4 animate-pulse">
-                {[1, 2, 3].map((row) => (
-                  <div key={row} className="h-12 bg-[#131620] rounded-xl" />
-                ))}
-              </div>
-            ) : filteredBookings.length === 0 ? (
-              <div className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-10 text-center">
-                <Calendar className="w-8 h-8 text-[#D4AF37] mx-auto mb-3" />
-                <h2 className="font-display text-xl font-bold text-white">
-                  {isUr ? 'Koi milti julti booking nahi mili' : 'No matching bookings found'}
-                </h2>
-                <p className="mt-1.5 text-sm text-slate-400">
-                  {unifiedBookings.length === 0
-                    ? isUr
-                      ? 'Gahak ki bookings yahan foran nazar aayengi.'
-                      : 'Customer bookings will appear here in real time.'
-                    : isUr
-                    ? 'Talash ya filter tabdeel kar ke dekhein.'
-                    : 'Try adjusting your search or filter.'}
-                </p>
-              </div>
-            ) : (
-              <>
-                {/* Desktop Data Table */}
-                <div className="hidden lg:block bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 overflow-hidden">
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left border-collapse">
-                      <thead>
-                        <tr className="border-b border-[#D4AF37]/20 bg-[#131620] text-xs font-semibold text-slate-300">
-                          <th className="py-3.5 px-4">{isUr ? 'Gahak aur Qism' : 'Customer & Type'}</th>
-                          <th className="py-3.5 px-4">{isUr ? 'Khidmat' : 'Service'}</th>
-                          <th className="py-3.5 px-4">{isUr ? 'Tareekh aur Waqt' : 'Date & Time'}</th>
-                          <th className="py-3.5 px-4">{isUr ? 'Muqarrar Partner aur Raftaar' : 'Partner & Progress'}</th>
-                          <th className="py-3.5 px-4">{isUr ? 'Adayegi' : 'Payment'}</th>
-                          <th className="py-3.5 px-4">{isUr ? 'Darja' : 'Rating'}</th>
-                          <th className="py-3.5 px-4 text-right">{isUr ? 'Tay / Ada / Baqi' : 'Agreed / Paid / Remaining'}</th>
-                          <th className="py-3.5 px-4">{isUr ? 'Halat' : 'Status'}</th>
-                          <th className="py-3.5 px-4 text-right">{isUr ? 'Tafseel' : 'Details'}</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#D4AF37]/15 text-sm">
-                        {filteredBookings.map((row) => {
-                          if (row.kind === 'bidding') {
-                            const job = row.job;
-                            const customerLabel =
-                              job.customerName ||
-                              job.customerFirstName ||
-                              (isUr ? 'LahoreTask Gahak' : 'LahoreTask Client');
-                            const partnerLabel =
-                              job.acceptedPartnerName ||
-                              job.partnerName ||
-                              (isUr ? 'Abhi Muqarrar Nahi' : 'Unassigned / Open Pool');
-                            const createdDisplay = formatDateTime(
-                              job.createdAt || job.updatedAt,
-                              isUr
-                            );
-
-                            return (
-                              <tr
-                                key={row.id}
-                                onClick={() => setActiveSection('bidding')}
-                                className="hover:bg-[#131620] transition-colors align-top cursor-pointer"
-                              >
-                                <td className="py-4 px-4">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/40 text-[10px] font-bold text-[#E5C76B]">
-                                      {isUr ? 'Bidding Job' : 'Bidding Job'}
-                                    </span>
-                                    <p className="font-semibold text-white">
-                                      {customerLabel}
-                                    </p>
-                                  </div>
-                                  <p className="text-xs text-slate-400 tabular-nums mt-0.5">
-                                    {job.referenceCode}
-                                    {job.customerPhone ? ` · ${job.customerPhone}` : ''}
-                                  </p>
-                                  <p className="text-xs text-slate-400 mt-1 truncate max-w-[180px]">
-                                    {[job.lahoreArea, job.fullAddress || job.address]
-                                      .filter(Boolean)
-                                      .join(' · ') || 'Lahore'}
-                                  </p>
-                                </td>
-
-                                <td className="py-4 px-4">
-                                  <p className="font-medium text-white">
-                                    {job.issueTitle || job.subCategoryTitle}
-                                  </p>
-                                  <p className="text-xs text-slate-400 mt-0.5">
-                                    {job.categoryId} · {job.subCategoryTitle}
-                                  </p>
-                                </td>
-
-                                <td className="py-4 px-4 whitespace-nowrap tabular-nums">
-                                  <p className="font-medium text-white">
-                                    {job.preferredDate || createdDisplay}
-                                  </p>
-                                  <p className="text-xs text-slate-400 mt-0.5">
-                                    {job.preferredTime || (isUr ? 'Custom Waqt' : 'Custom Request')}
-                                  </p>
-                                </td>
-
-                                <td className="py-4 px-4 min-w-[210px]">
-                                  <p className="font-semibold text-white">{partnerLabel}</p>
-                                  <p className="text-xs text-[#E5C76B] mt-1">
-                                    {isUr ? 'Bids' : 'Rates'}: {job.bidsCount || 0}
-                                  </p>
-                                </td>
-
-                                <td className="py-4 px-4 min-w-[200px] space-y-1.5">
-                                  <span
-                                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-xs font-bold ${
-                                      job.escrowStatus === 'held_in_escrow' ||
-                                      job.escrowStatus === 'released'
-                                        ? 'bg-emerald-950/70 border-emerald-500/40 text-emerald-300'
-                                        : job.escrowStatus === 'awaiting_verification'
-                                        ? 'bg-amber-950/60 border-amber-500/40 text-amber-300'
-                                        : 'bg-[#131620] border-[#D4AF37]/30 text-slate-300'
-                                    }`}
-                                  >
-                                    {formatEscrowStatusLabel(job.escrowStatus, isUr)}
-                                  </span>
-                                  {job.escrowTransactionId && (
-                                    <p className="text-[11px] font-mono text-[#F4E4B0] break-all">
-                                      TXN: {job.escrowTransactionId}
-                                    </p>
-                                  )}
-                                </td>
-
-                                <td className="py-4 px-4 whitespace-nowrap tabular-nums">
-                                  <span className="text-xs text-slate-500">—</span>
-                                </td>
-
-                                <td className="py-4 px-4 text-right whitespace-nowrap tabular-nums">
-                                  {row.agreedAmount > 0 ? (
-                                    <>
-                                      <p className="font-bold text-white">
-                                        {isUr ? 'Tay' : 'Agreed'}: {formatPKR(row.agreedAmount)}
-                                      </p>
-                                      <div className="mt-1 space-y-0.5 text-[11px] font-medium">
-                                        <p className="text-emerald-400">
-                                          {isUr ? 'Ada' : 'Paid'}: {formatPKR(row.paidAmount)}
-                                        </p>
-                                        <p className="text-[#E5C76B]">
-                                          {isUr ? 'Baqi' : 'Remaining'}: {formatPKR(row.remainingAmount)}
-                                        </p>
-                                      </div>
-                                    </>
-                                  ) : (
-                                    <span className="text-xs font-medium text-slate-400">
-                                      {isUr ? 'Rate Baqi' : 'Awaiting Rate'}
-                                    </span>
-                                  )}
-                                </td>
-
-                                <td className="py-4 px-4 whitespace-nowrap">
-                                  <span
-                                    className={`inline-flex items-center px-2.5 py-1 rounded-lg border text-xs font-semibold ${
-                                      row.filterStatus === 'Completed'
-                                        ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-                                        : row.filterStatus === 'Cancelled'
-                                        ? 'bg-slate-900 border-slate-700 text-slate-400'
-                                        : 'bg-[#131620] border-[#D4AF37]/40 text-[#E5C76B]'
-                                    }`}
-                                  >
-                                    {formatBiddingStatusLabel(job, isUr)}
-                                  </span>
-                                </td>
-
-                                <td
-                                  className="py-4 px-4 text-right whitespace-nowrap"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => setActiveSection('bidding')}
-                                    className="min-h-[36px] px-3 py-1 rounded-lg border border-[#D4AF37]/30 hover:border-[#D4AF37] text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
-                                    <span>{isUr ? 'Bidding & OTP' : 'Bidding & OTP'}</span>
-                                  </button>
-                                </td>
-                              </tr>
-                            );
-                          }
-
-                          const b = row.booking;
-                          const progress = b.workerProgress || 'Pending';
-                          const localized = getLocalizedBookingLabels(b, isUr);
-
-                          return (
-                            <tr
-                              key={row.id}
-                              onClick={() => setSelectedBookingId(b.id)}
-                              className="hover:bg-[#131620] transition-colors align-top cursor-pointer"
-                            >
-                                <td className="py-4 px-4">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800 border border-slate-600/50 text-[10px] font-bold text-slate-200">
-                                      {isUr ? 'Fixed Booking' : 'Fixed Booking'}
-                                    </span>
-                                    <p className="font-semibold text-white">
-                                      {b.customerName || (isUr ? 'LahoreTask Gahak' : 'LahoreTask Client')}
-                                    </p>
-                                    {b.flaggedIssue && (
-                                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-950/70 border border-red-500/45 text-[10px] font-bold text-red-300">
-                                        <Flag className="w-2.5 h-2.5" />
-                                        {isUr ? 'Masla' : 'Issue'}
-                                      </span>
-                                    )}
-                                  </div>
-                                <p className="text-xs text-slate-400 tabular-nums mt-0.5">
-                                  {b.referenceCode}
-                                  {b.customerPhone ? ` · ${b.customerPhone}` : ''}
-                                </p>
-                                <p className="text-xs text-slate-400 mt-1 truncate max-w-[180px]">
-                                  {b.address}
-                                </p>
-                                <div
-                                  className="mt-2 flex flex-wrap items-center gap-1.5"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {(() => {
-                                    const waCustomer = formatWhatsAppUrl(
-                                      b.customerPhone,
-                                      buildCustomerWhatsAppMessage(b)
-                                    );
-                                    const telCustomer = formatTelUrl(b.customerPhone);
-                                    return (
-                                      <>
-                                        {waCustomer && (
-                                          <a
-                                            href={waCustomer}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="px-2 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold inline-flex items-center gap-1"
-                                          >
-                                            <MessageCircle className="w-3 h-3" />
-                                            <span>WhatsApp</span>
-                                          </a>
-                                        )}
-                                        {telCustomer && (
-                                          <a
-                                            href={telCustomer}
-                                            className="px-2 py-1 rounded-md border border-[#D4AF37]/35 bg-[#131620] hover:bg-[#1A1F2E] text-[#F4E4B0] text-[10px] font-bold inline-flex items-center gap-1"
-                                          >
-                                            <Phone className="w-3 h-3 text-[#D4AF37]" />
-                                            <span>{isUr ? 'Call Karein' : 'Call'}</span>
-                                          </a>
-                                        )}
-                                      </>
-                                    );
-                                  })()}
-                                  <button
-                                    type="button"
-                                    disabled={updatingId === b.id}
-                                    onClick={() =>
-                                      void handleFieldUpdate(b.id, {
-                                        flaggedIssue: !b.flaggedIssue,
-                                      })
-                                    }
-                                    className={`px-2 py-1 rounded-md text-[10px] font-bold inline-flex items-center gap-1 border cursor-pointer ${
-                                      b.flaggedIssue
-                                        ? 'bg-red-700 border-red-400 text-white'
-                                        : 'border-amber-500/40 bg-amber-950/35 hover:bg-amber-950/60 text-amber-300'
-                                    }`}
-                                  >
-                                    <Flag className="w-3 h-3" />
-                                    <span>
-                                      {b.flaggedIssue
-                                        ? isUr
-                                          ? 'Nishan Shuda'
-                                          : 'Flagged'
-                                        : isUr
-                                        ? 'Masla Report'
-                                        : 'Flag Issue'}
-                                    </span>
-                                  </button>
-                                </div>
-                                {b.adminNotes && (
-                                  <p className="mt-1.5 text-[11px] text-[#E5C76B] truncate max-w-[200px]">
-                                    {isUr ? 'Note' : 'Note'}: {b.adminNotes}
-                                  </p>
-                                )}
-                              </td>
-
-                              <td className="py-4 px-4">
-                                <p className="font-medium text-white">{localized.serviceName}</p>
-                                <p className="text-xs text-slate-400 mt-0.5">{localized.categoryName}</p>
-                              </td>
-
-                              <td className="py-4 px-4 whitespace-nowrap tabular-nums">
-                                <p className="font-medium text-white">{b.date}</p>
-                                <p className="text-xs text-slate-400 mt-0.5">{b.timeSlot}</p>
-                              </td>
-
-                              <td
-                                className="py-4 px-4 min-w-[225px]"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                {renderWorkerAssignControl(b, true)}
-                                <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                                  {b.assignedWorker &&
-                                    isWorkerNameVerified(
-                                      b.assignedWorker,
-                                      b.assignedWorkerVerified
-                                    ) && <VerifiedBadge language={language} />}
-                                  <p
-                                    className={`text-xs font-medium ${
-                                      progress === 'Job Completed'
-                                        ? 'text-emerald-400'
-                                        : progress === 'Pending'
-                                        ? 'text-slate-400'
-                                        : 'text-[#E5C76B]'
-                                    }`}
-                                  >
-                                    {isUr ? 'Raftaar' : 'Progress'}: {formatProgressLabel(progress, isUr)}
-                                  </p>
-                                </div>
-                              </td>
-
-                              <td
-                                className="py-4 px-4 min-w-[235px] space-y-2"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <p className="text-xs font-medium text-slate-300">
-                                  {formatPaymentMethodLabel(b.paymentMethod, isUr)}
-                                </p>
-                                {renderPaymentVerificationBox(b, true)}
-                                <select
-                                  aria-label={
-                                    isUr
-                                      ? `${b.referenceCode} ke liye adayegi halat`
-                                      : `Payment status for ${b.referenceCode}`
-                                  }
-                                  value={b.paymentStatus}
-                                  disabled={updatingId === b.id}
-                                  onChange={(e) =>
-                                    void handleFieldUpdate(b.id, {
-                                      paymentStatus: e.target.value as PaymentStatus,
-                                    })
-                                  }
-                                  className="w-full min-h-[34px] px-2.5 py-1 rounded-lg border border-[#D4AF37]/30 bg-[#131620] text-xs font-semibold text-white focus:outline-none focus:border-[#D4AF37]"
-                                >
-                                  <option value="Awaiting Wallet PIN">
-                                    {formatPaymentStatusLabel('Awaiting Wallet PIN', isUr)}
-                                  </option>
-                                  {b.paymentStatus === 'Cash on Arrival' && (
-                                    <option value="Cash on Arrival">
-                                      {formatPaymentStatusLabel('Cash on Arrival', isUr)}
-                                    </option>
-                                  )}
-                                  <option value="Pending">
-                                    {formatPaymentStatusLabel('Pending', isUr)}
-                                  </option>
-                                  <option value="Paid">
-                                    {formatPaymentStatusLabel('Paid', isUr)}
-                                  </option>
-                                </select>
-                              </td>
-
-                              <td className="py-4 px-4 whitespace-nowrap tabular-nums">
-                                {typeof b.customerRating === 'number' ? (
-                                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-white">
-                                    <Star className="w-3.5 h-3.5 fill-[#D4AF37] text-[#D4AF37]" />
-                                    {b.customerRating} / 5
-                                  </span>
-                                ) : (
-                                  <span className="text-xs text-slate-500">—</span>
-                                )}
-                              </td>
-
-                              <td className="py-4 px-4 text-right whitespace-nowrap tabular-nums">
-                                <p className="font-bold text-white">
-                                  {isUr ? 'Tay' : 'Agreed'}: {formatPKR(row.agreedAmount, localized.priceUnit)}
-                                </p>
-                                <div className="mt-1 space-y-0.5 text-[11px] font-medium">
-                                  <p className="text-emerald-400">
-                                    {isUr ? 'Ada' : 'Paid'}: {formatPKR(row.paidAmount)}
-                                  </p>
-                                  <p className="text-[#E5C76B]">
-                                    {isUr ? 'Baqi' : 'Remaining'}: {formatPKR(row.remainingAmount)}
-                                  </p>
-                                </div>
-                              </td>
-
-                              <td
-                                className="py-4 px-4"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <select
-                                  aria-label={
-                                    isUr
-                                      ? `${b.referenceCode} ke liye booking halat`
-                                      : `Booking status for ${b.referenceCode}`
-                                  }
-                                  value={b.status}
-                                  disabled={updatingId === b.id}
-                                  onChange={(e) =>
-                                    void handleFieldUpdate(b.id, {
-                                      status: e.target.value as BookingStatus,
-                                    })
-                                  }
-                                  className={`min-h-[36px] px-2.5 py-1 rounded-lg border text-xs font-semibold focus:outline-none ${
-                                    b.status === 'Completed'
-                                      ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300'
-                                      : b.status === 'Cancelled'
-                                      ? 'bg-slate-900 border-slate-700 text-slate-400'
-                                      : 'bg-[#131620] border-[#D4AF37]/40 text-[#E5C76B]'
-                                  }`}
-                                >
-                                  <option value="Upcoming">
-                                    {formatBookingStatusLabel('Upcoming', isUr)}
-                                  </option>
-                                  <option value="Completed">
-                                    {formatBookingStatusLabel('Completed', isUr)}
-                                  </option>
-                                  <option value="Cancelled">
-                                    {formatBookingStatusLabel('Cancelled', isUr)}
-                                  </option>
-                                </select>
-                              </td>
-
-                              <td
-                                className="py-4 px-4 text-right whitespace-nowrap"
-                                onClick={(e) => e.stopPropagation()}
-                              >
-                                <div className="inline-flex items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => setSelectedBookingId(b.id)}
-                                    className="min-h-[36px] px-3 py-1 rounded-lg border border-[#D4AF37]/30 hover:border-[#D4AF37] text-xs font-semibold text-white inline-flex items-center gap-1 cursor-pointer"
-                                  >
-                                    <Eye className="w-3.5 h-3.5 text-[#D4AF37]" />
-                                    <span>{isUr ? 'Jaiza Lein' : 'Inspect'}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={deletingBookingId === b.id}
-                                    onClick={() => setBookingPendingDelete(b)}
-                                    aria-label={
-                                      isUr
-                                        ? `Booking ${b.referenceCode} delete karein`
-                                        : `Delete booking ${b.referenceCode}`
-                                    }
-                                    title={isUr ? 'Booking delete karein' : 'Delete booking'}
-                                    className="min-h-[36px] min-w-[36px] px-2.5 py-1 rounded-lg border border-red-500/35 hover:bg-red-950/60 text-red-300 inline-flex items-center justify-center cursor-pointer disabled:opacity-60"
-                                  >
-                                    {deletingBookingId === b.id ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    ) : (
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    )}
-                                  </button>
-                                </div>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* Mobile Card List */}
-                <div className="lg:hidden space-y-4">
-                  {filteredBookings.map((row) => {
-                    if (row.kind === 'bidding') {
-                      const job = row.job;
-                      const customerLabel =
-                        job.customerName ||
-                        job.customerFirstName ||
-                        (isUr ? 'LahoreTask Gahak' : 'LahoreTask Client');
-                      const partnerLabel =
-                        job.acceptedPartnerName ||
-                        job.partnerName ||
-                        (isUr ? 'Abhi Muqarrar Nahi' : 'Unassigned / Open Pool');
-                      return (
-                        <article
-                          key={row.id}
-                          onClick={() => setActiveSection('bidding')}
-                          className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-5 space-y-4 cursor-pointer"
-                        >
-                          <div className="flex items-start justify-between gap-3">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-400/40 text-[10px] font-bold text-[#E5C76B]">
-                                  {isUr ? 'Bidding Job' : 'Bidding Job'}
-                                </span>
-                                <span className="font-semibold text-[#E5C76B] tabular-nums">
-                                  {job.referenceCode}
-                                </span>
-                                <span aria-hidden="true">·</span>
-                                <span className="font-semibold text-white">
-                                  {formatBiddingStatusLabel(job, isUr)}
-                                </span>
-                              </div>
-                              <h2 className="mt-1 text-base font-bold text-white">
-                                {customerLabel}
-                              </h2>
-                              <p className="text-xs text-slate-400 mt-0.5">
-                                {job.issueTitle || job.subCategoryTitle} · {job.categoryId}
-                              </p>
-                            </div>
-
-                            <div className="text-right shrink-0 tabular-nums">
-                              {row.agreedAmount > 0 ? (
-                                <>
-                                  <span className="text-base font-bold text-white block">
-                                    {isUr ? 'Tay' : 'Agreed'}: {formatPKR(row.agreedAmount)}
-                                  </span>
-                                  <div className="mt-0.5 text-[11px] font-medium space-y-0.5">
-                                    <p className="text-emerald-400">
-                                      {isUr ? 'Ada' : 'Paid'}: {formatPKR(row.paidAmount)}
-                                    </p>
-                                    <p className="text-[#E5C76B]">
-                                      {isUr ? 'Baqi' : 'Remaining'}: {formatPKR(row.remainingAmount)}
-                                    </p>
-                                  </div>
-                                </>
-                              ) : (
-                                <span className="text-xs font-medium text-slate-400">
-                                  {isUr ? 'Rate Baqi' : 'Awaiting Rate'}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="space-y-1.5 text-xs text-slate-300 border-t border-[#D4AF37]/15 pt-3">
-                            <p className="flex items-center gap-1.5 tabular-nums">
-                              <Calendar className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              <span>
-                                {job.preferredDate || formatDateTime(job.createdAt, isUr)}
-                                {job.preferredTime ? ` · ${job.preferredTime}` : ''}
-                              </span>
-                            </p>
-                            <p className="flex items-start gap-1.5">
-                              <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0 mt-0.5" />
-                              <span>
-                                {[job.lahoreArea, job.fullAddress || job.address]
-                                  .filter(Boolean)
-                                  .join(' · ') || 'Lahore'}
-                              </span>
-                            </p>
-                            <p className="flex items-center gap-1.5">
-                              <UserCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              <span>
-                                {isUr ? 'Partner' : 'Partner'}: {partnerLabel}
-                              </span>
-                            </p>
-                            <p className="flex items-center gap-1.5">
-                              <CreditCard className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              <span>
-                                {formatEscrowStatusLabel(job.escrowStatus, isUr)}
-                              </span>
-                            </p>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveSection('bidding');
-                            }}
-                            className="w-full min-h-[40px] px-4 py-2 rounded-xl border border-[#D4AF37]/30 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
-                            <span>{isUr ? 'Bidding & OTP mein Kholain' : 'Manage in Bidding & OTP'}</span>
-                          </button>
-                        </article>
-                      );
-                    }
-
-                    const b = row.booking;
-                    const progress = b.workerProgress || 'Pending';
-                    const localized = getLocalizedBookingLabels(b, isUr);
-                    const waCustomer = formatWhatsAppUrl(
-                      b.customerPhone,
-                      buildCustomerWhatsAppMessage(b)
-                    );
-                    const telCustomer = formatTelUrl(b.customerPhone);
-                    const bookingNoteValue =
-                      bookingNoteDrafts[b.id] !== undefined
-                        ? bookingNoteDrafts[b.id]
-                        : b.adminNotes || '';
-                    const isBookingNoteDirty =
-                      bookingNoteValue.trim() !== (b.adminNotes || '').trim();
-
-                    return (
-                      <article
-                        key={row.id}
-                        onClick={() => setSelectedBookingId(b.id)}
-                        className={`bg-[#0B0D13] rounded-2xl border p-5 space-y-4 cursor-pointer ${
-                          b.flaggedIssue
-                            ? 'border-red-500/60 ring-1 ring-red-500/30'
-                            : 'border-[#D4AF37]/25'
-                        }`}
-                      >
-                        <div className="flex items-start justify-between gap-3">
-                          <div>
-                            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                              <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-800 border border-slate-600/50 text-[10px] font-bold text-slate-200">
-                                {isUr ? 'Fixed Booking' : 'Fixed Booking'}
-                              </span>
-                              <span className="font-semibold text-[#E5C76B] tabular-nums">
-                                {b.referenceCode}
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="inline-flex items-center gap-1 font-semibold text-white">
-                                {b.status === 'Upcoming' && (
-                                  <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
-                                )}
-                                {b.status === 'Completed' && (
-                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                                )}
-                                {b.status === 'Cancelled' && (
-                                  <XCircle className="w-3.5 h-3.5 text-slate-400" />
-                                )}
-                                <span>{formatBookingStatusLabel(b.status, isUr)}</span>
-                              </span>
-                              <span aria-hidden="true">·</span>
-                              <span className="font-medium text-[#E5C76B]">
-                                {formatProgressLabel(progress, isUr)}
-                              </span>
-                              {b.flaggedIssue && (
-                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-950/70 border border-red-500/45 text-[10px] font-bold text-red-300">
-                                  <Flag className="w-2.5 h-2.5" />
-                                  {isUr ? 'Masla Nishan Shuda' : 'Issue Flagged'}
-                                </span>
-                              )}
-                            </div>
-                            <h2 className="mt-1 text-base font-bold text-white">
-                              {b.customerName || (isUr ? 'LahoreTask Gahak' : 'LahoreTask Client')}
-                            </h2>
-                            <p className="text-xs text-slate-400 mt-0.5">
-                              {localized.serviceName} · {localized.categoryName}
-                            </p>
-                          </div>
-
-                          <div className="text-right shrink-0 tabular-nums">
-                            <span className="text-base font-bold text-white block">
-                              {isUr ? 'Tay' : 'Agreed'}: {formatPKR(row.agreedAmount, localized.priceUnit)}
-                            </span>
-                            <div className="mt-0.5 text-[11px] font-medium space-y-0.5">
-                              <p className="text-emerald-400">
-                                {isUr ? 'Ada' : 'Paid'}: {formatPKR(row.paidAmount)}
-                              </p>
-                              <p className="text-[#E5C76B]">
-                                {isUr ? 'Baqi' : 'Remaining'}: {formatPKR(row.remainingAmount)}
-                              </p>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="space-y-1.5 text-xs text-slate-300 border-t border-[#D4AF37]/15 pt-3">
-                          <p className="flex items-center gap-1.5 tabular-nums">
-                            <Calendar className="w-3.5 h-3.5 text-[#D4AF37]" />
-                            <span>
-                              {b.date} · {b.timeSlot}
-                            </span>
-                          </p>
-                          {b.customerPhone && (
-                            <p className="flex items-center gap-1.5 tabular-nums">
-                              <Phone className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              <span>{b.customerPhone}</span>
-                            </p>
-                          )}
-                          <p className="flex items-start gap-1.5">
-                            <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0 mt-0.5" />
-                            <span>{b.address}</span>
-                          </p>
-                          <p className="flex items-center gap-1.5">
-                            <CreditCard className="w-3.5 h-3.5 text-[#D4AF37]" />
-                            <span>
-                              {formatPaymentMethodLabel(b.paymentMethod, isUr)} ({formatPaymentStatusLabel(b.paymentStatus, isUr)})
-                            </span>
-                          </p>
-                          {b.assignedWorker && (
-                            <p className="flex flex-wrap items-center gap-1.5 font-medium text-white">
-                              <UserCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              <span>
-                                {isUr ? 'Muqarrar Partner' : 'Assigned Partner'}: {b.assignedWorker}
-                              </span>
-                              {isWorkerNameVerified(
-                                b.assignedWorker,
-                                b.assignedWorkerVerified
-                              ) && <VerifiedBadge language={language} />}
-                            </p>
-                          )}
-                          {typeof b.customerRating === 'number' && (
-                            <p className="flex items-center gap-1.5 font-semibold text-white tabular-nums">
-                              <Star className="w-3.5 h-3.5 fill-[#D4AF37] text-[#D4AF37]" />
-                              <span>
-                                {isUr ? 'Gahak Rating' : 'Customer Rating'}: {b.customerRating} / 5
-                              </span>
-                            </p>
-                          )}
-                        </div>
-
-                        {/* One-Click WhatsApp Customer, Call Customer & Flag Issue */}
-                        <div
-                          className="flex flex-wrap items-center gap-2 pt-2 border-t border-[#D4AF37]/15"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {waCustomer && (
-                            <a
-                              href={waCustomer}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5" />
-                              <span>{isUr ? 'Gahak WhatsApp' : 'WhatsApp Customer'}</span>
-                            </a>
-                          )}
-                          {telCustomer && (
-                            <a
-                              href={telCustomer}
-                              className="min-h-[38px] px-3 py-1.5 rounded-xl border border-[#D4AF37]/35 bg-[#131620] hover:bg-[#1A1F2E] text-[#F4E4B0] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-                            >
-                              <Phone className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              <span>{isUr ? 'Gahak Call' : 'Call Customer'}</span>
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            disabled={updatingId === b.id}
-                            onClick={() =>
-                              void handleFieldUpdate(b.id, {
-                                flaggedIssue: !b.flaggedIssue,
-                              })
-                            }
-                            className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors disabled:opacity-60 ${
-                              b.flaggedIssue
-                                ? 'bg-red-700 border-red-400 text-white'
-                                : 'border-amber-500/40 bg-amber-950/35 hover:bg-amber-950/60 text-amber-200'
-                            }`}
-                          >
-                            <Flag className="w-3.5 h-3.5" />
-                            <span>
-                              {b.flaggedIssue
-                                ? isUr
-                                  ? 'Masla Nishan Shuda (Hatayein)'
-                                  : 'Issue Flagged (Clear)'
-                                : isUr
-                                ? 'Masla Report Karein'
-                                : 'Flag Issue'}
-                            </span>
-                          </button>
-                        </div>
-
-                        {/* Prominent Transaction ID & Verify Payment Control */}
-                        <div
-                          className="pt-2 border-t border-[#D4AF37]/15"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {renderPaymentVerificationBox(b, false)}
-                        </div>
-
-                        {/* Assign Worker Control */}
-                        <div
-                          className="pt-2 border-t border-[#D4AF37]/15"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <label className="block text-[11px] font-semibold text-slate-400 mb-1.5">
-                            {isUr ? 'Partner Muqarrar Karein' : 'Assign Partner'}
-                          </label>
-                          {renderWorkerAssignControl(b, false)}
-                        </div>
-
-                        <div
-                          className="grid grid-cols-2 gap-3 pt-2 border-t border-[#D4AF37]/15"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                              {isUr ? 'Adayegi Ki Halat' : 'Payment Status'}
-                            </label>
-                            <select
-                              value={b.paymentStatus}
-                              disabled={updatingId === b.id}
-                              onChange={(e) =>
-                                void handleFieldUpdate(b.id, {
-                                  paymentStatus: e.target.value as PaymentStatus,
-                                })
-                              }
-                              className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-[#D4AF37]/30 bg-[#131620] text-xs font-semibold text-white"
-                            >
-                              <option value="Awaiting Wallet PIN">
-                                {formatPaymentStatusLabel('Awaiting Wallet PIN', isUr)}
-                              </option>
-                              {b.paymentStatus === 'Cash on Arrival' && (
-                                <option value="Cash on Arrival">
-                                  {formatPaymentStatusLabel('Cash on Arrival', isUr)}
-                                </option>
-                              )}
-                              <option value="Pending">
-                                {formatPaymentStatusLabel('Pending', isUr)}
-                              </option>
-                              <option value="Paid">
-                                {formatPaymentStatusLabel('Paid', isUr)}
-                              </option>
-                            </select>
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold text-slate-400 mb-1">
-                              {isUr ? 'Booking Halat' : 'Booking Status'}
-                            </label>
-                            <select
-                              value={b.status}
-                              disabled={updatingId === b.id}
-                              onChange={(e) =>
-                                void handleFieldUpdate(b.id, {
-                                  status: e.target.value as BookingStatus,
-                                })
-                              }
-                              className="w-full min-h-[40px] px-2.5 py-1.5 rounded-xl border border-[#D4AF37]/30 bg-[#131620] text-xs font-semibold text-white"
-                            >
-                              <option value="Upcoming">
-                                {formatBookingStatusLabel('Upcoming', isUr)}
-                              </option>
-                              <option value="Completed">
-                                {formatBookingStatusLabel('Completed', isUr)}
-                              </option>
-                              <option value="Cancelled">
-                                {formatBookingStatusLabel('Cancelled', isUr)}
-                              </option>
-                            </select>
-                          </div>
-                        </div>
-
-                        {/* Admin Notes under Customer Booking Card */}
-                        <div
-                          className="rounded-xl bg-[#131620]/90 border border-[#D4AF37]/20 p-3 space-y-2"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <label
-                              htmlFor={`booking-notes-mobile-${b.id}`}
-                              className="text-[11px] font-bold text-[#E5C76B]"
-                            >
-                              {isUr ? 'Admin Notes aur Masla Record' : 'Admin Notes & Issue Log'}
-                            </label>
-                            {savedBookingNoteId === b.id && (
-                              <span className="text-[11px] font-semibold text-emerald-400 inline-flex items-center gap-1">
-                                <Check className="w-3 h-3" />
-                                {isUr ? 'Note Save Ho Gaya' : 'Saved'}
-                              </span>
-                            )}
-                          </div>
-                          <textarea
-                            id={`booking-notes-mobile-${b.id}`}
-                            rows={2}
-                            maxLength={500}
-                            value={bookingNoteValue}
-                            onChange={(e) =>
-                              setBookingNoteDrafts((prev) => ({
-                                ...prev,
-                                [b.id]: e.target.value,
-                              }))
-                            }
-                            placeholder={
-                              isUr
-                                ? 'Gahak ki shikayat, adayegi tasdeeq, ya koi masla likhein...'
-                                : 'Enter customer complaint, payment verification note, or issue...'
-                            }
-                            className="w-full px-3 py-2 rounded-lg border border-[#D4AF37]/25 bg-[#06070A] text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
-                          />
-                          <div className="flex justify-end">
-                            <button
-                              type="button"
-                              disabled={savingBookingNoteId === b.id || !isBookingNoteDirty}
-                              onClick={() => void handleSaveBookingNote(b)}
-                              className="min-h-[34px] px-3 py-1 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] disabled:bg-slate-800 disabled:text-slate-500 text-[#06070A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
-                            >
-                              {savingBookingNoteId === b.id ? (
-                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                              ) : (
-                                <Save className="w-3.5 h-3.5" />
-                              )}
-                              <span>{isUr ? 'Note Save Karein' : 'Save Note'}</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        <div
-                          className="flex items-center gap-2"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setSelectedBookingId(b.id)}
-                            className="flex-1 min-h-[42px] px-4 py-2 rounded-xl border border-[#D4AF37]/30 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                          >
-                            <Eye className="w-3.5 h-3.5 text-[#D4AF37]" />
-                            <span>
-                              {isUr ? 'Raftaar aur Raaye Dekhein' : 'Inspect Progress & Feedback'}
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            disabled={deletingBookingId === b.id}
-                            onClick={() => setBookingPendingDelete(b)}
-                            aria-label={
-                              isUr
-                                ? `Booking ${b.referenceCode} delete karein`
-                                : `Delete booking ${b.referenceCode}`
-                            }
-                            className="min-h-[42px] px-3.5 py-2 rounded-xl border border-red-500/35 bg-red-950/30 hover:bg-red-950/60 text-xs font-semibold text-red-200 inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
-                          >
-                            {deletingBookingId === b.id ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <Trash2 className="w-3.5 h-3.5" />
-                            )}
-                            <span>{isUr ? 'Delete Karein' : 'Delete'}</span>
-                          </button>
-                        </div>
-                      </article>
-                    );
-                  })}
-                </div>
-              </>
-            )}
-          </>
+          <div className="space-y-4 pb-8">
+            <AdminStickyBackBar
+              title={isUr ? 'Bidding & OTP Monitor' : 'Bidding & OTP Monitor'}
+              onBack={() => setActiveSection('home')}
+              isUr={isUr}
+            />
+            <AdminJobsMonitorPanel workers={workers} />
+          </div>
         )}
       </main>
 
@@ -5249,7 +3306,109 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   )}
                 </div>
               </div>
+
+              {/* Other Tools & Navigation (kept out of the 4 Home cards) */}
+              <div className="p-4 rounded-xl bg-[#131620] border border-[#D4AF37]/25 space-y-2.5">
+                <p className="text-sm font-bold text-white">
+                  {isUr ? 'Mazeed Admin Tools' : 'More Admin Tools'}
+                </p>
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      setActiveSection('rental');
+                    }}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-[#0B0D13] hover:bg-[#1A1F2E] border border-[#D4AF37]/35 text-[#F4E4B0] text-sm font-bold inline-flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Crown className="w-4 h-4 text-[#D4AF37]" />
+                    <span>{isUr ? 'Wedding Rental & Escrow' : 'Wedding Rental & Escrow'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      setActiveSection('bidding');
+                    }}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-[#0B0D13] hover:bg-[#1A1F2E] border border-[#D4AF37]/35 text-[#F4E4B0] text-sm font-bold inline-flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <ShieldCheck className="w-4 h-4 text-[#D4AF37]" />
+                    <span>
+                      {isUr
+                        ? `Bidding & OTP Monitor (${biddingJobs.length})`
+                        : `Bidding & OTP Monitor (${biddingJobs.length})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      onOpenWorkerConsole();
+                    }}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-[#0B0D13] hover:bg-[#1A1F2E] border border-slate-700 text-white text-sm font-semibold inline-flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Wrench className="w-4 h-4 text-[#D4AF37]" />
+                    <span>{isUr ? 'Partner Console Kholein' : 'Open Partner Console'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsSettingsOpen(false);
+                      onExitToCustomerApp();
+                    }}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-[#0B0D13] hover:bg-[#1A1F2E] border border-slate-700 text-white text-sm font-semibold inline-flex items-center gap-2.5 cursor-pointer"
+                  >
+                    <Users className="w-4 h-4 text-[#D4AF37]" />
+                    <span>{isUr ? 'Customer App par Wapas Jayein' : 'Go to Customer App'}</span>
+                  </button>
+                  {(bookings.length > 0 || uniqueWorkers.length > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsSettingsOpen(false);
+                        setIsClearConfirmOpen(true);
+                      }}
+                      className="w-full min-h-[46px] px-4 rounded-xl bg-red-950/50 hover:bg-red-950/80 border border-red-500/45 text-red-200 text-sm font-bold inline-flex items-center gap-2.5 cursor-pointer"
+                    >
+                      <Trash2 className="w-4 h-4 text-red-400" />
+                      <span>{isUr ? 'Tamam Misali Data Saaf Karein' : 'Clear All Demo Data'}</span>
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Full-screen Booking Photo Lightbox */}
+      {photoLightbox && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/95 flex flex-col p-4"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setPhotoLightbox(null)}
+        >
+          <div className="flex items-center justify-between gap-3 pb-3">
+            <p className="text-sm font-bold text-[#F4E4B0] truncate">{photoLightbox.caption}</p>
+            <button
+              type="button"
+              onClick={() => setPhotoLightbox(null)}
+              className="min-h-[44px] px-4 rounded-2xl bg-[#1C2233] border border-[#D4AF37]/45 text-white text-sm font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <X className="w-4 h-4" />
+              <span>{isUr ? 'Band' : 'Close'}</span>
+            </button>
+          </div>
+          <div
+            className="flex-1 min-h-0 flex items-center justify-center"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <img
+              src={photoLightbox.url}
+              alt={photoLightbox.caption}
+              className="max-w-full max-h-full rounded-2xl object-contain"
+            />
           </div>
         </div>
       )}

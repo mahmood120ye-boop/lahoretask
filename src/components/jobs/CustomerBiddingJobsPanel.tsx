@@ -8,6 +8,7 @@ import {
   Lock,
   MessageCircle,
   Mic,
+  Phone,
   Plus,
   ShieldCheck,
   Star,
@@ -31,11 +32,14 @@ import {
   customerSubmitEscrowPayment,
   fetchEscrowDetails,
   fetchJobOtpSecrets,
+  JobChatUnreadSummary,
   raiseJobDispute,
   subscribeBidsForJob,
   subscribeCustomerServiceJobs,
+  subscribeJobChatUnreadSummary,
   subscribeRevisedQuotes,
 } from '../../services/jobsService';
+import { computeServiceCommissionSplit } from '../../utils/commission';
 import { buildOfficialWhatsappSupportUrl } from '../../services/rentalService';
 import { LanguageMode, UserProfile } from '../../types';
 import {
@@ -88,6 +92,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
   >({});
   const [isPostOpen, setIsPostOpen] = useState(false);
   const [chatJob, setChatJob] = useState<ServiceJobRequest | null>(null);
+  const [chatUnreadByJob, setChatUnreadByJob] = useState<Record<string, JobChatUnreadSummary>>({});
   const [lightbox, setLightbox] = useState<{ url: string; caption?: string } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
@@ -159,9 +164,16 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
           }
         });
       }
+      if (currentUser?.id) {
+        unsubs.push(
+          subscribeJobChatUnreadSummary(job.jobId, currentUser.id, (summary) => {
+            setChatUnreadByJob((prev) => ({ ...prev, [job.jobId]: summary }));
+          })
+        );
+      }
     });
     return () => unsubs.forEach((u) => u());
-  }, [jobs, otpsByJob, escrowDetailsByJob]);
+  }, [jobs, otpsByJob, escrowDetailsByJob, currentUser?.id]);
 
   const displayedJobs = useMemo(() => {
     const byKey = new Map<string, ServiceJobRequest>();
@@ -258,9 +270,24 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
             const isExpired = isJobTimeExpired(job);
             const canCancelOrDelete =
               job.status === 'open_for_bids' && bids.length === 0 && (job.bidsCount ?? 0) === 0;
+            const chatSummary = chatUnreadByJob[job.jobId] || {
+              unreadCount: 0,
+              pendingOffersCount: 0,
+              totalMessagesCount: 0,
+            };
+            const partnerNameDisplay =
+              (job.workerName || job.acceptedPartnerName || job.partnerName || '').trim();
+            const partnerPhoneClean = (job.workerPhone || job.acceptedPartnerPhone || '').trim();
+            const partnerWaDigits = partnerPhoneClean.replace(/\D/g, '').replace(/^0/, '92');
+            const fullSplit = computeServiceCommissionSplit(
+              job.agreedAmount || job.partnerRate || job.baseBidAmount || 0
+            );
+            const isCompletedStage =
+              job.status === 'completed_awaiting_release' || job.status === 'released';
 
             return (
               <article
+                id={`panel-job-card-${job.jobId}`}
                 key={job.jobId}
                 className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/30 p-5 space-y-4"
               >
@@ -302,10 +329,11 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                       {isExpired
                         ? 'Expired / Time Passed'
                         : job.status === 'open_for_bids'
-                        ? 'Open for Bids / Bids Aa Rahe Hain'
-                        : job.status === 'bid_accepted_awaiting_escrow' &&
-                          job.escrowStatus === 'awaiting_verification'
-                        ? 'Payment Submitted — Pending Verification'
+                        ? 'Pending · Open for Chat & Offers'
+                        : job.status === 'bid_accepted_awaiting_escrow'
+                        ? 'Payment Waiting (Instant Confirm)'
+                        : job.status === 'escrow_confirmed' || job.status === 'Confirmed'
+                        ? 'Confirmed'
                         : job.status.replace(/_/g, ' ')}
                     </span>
                     {canCancelOrDelete && (
@@ -407,6 +435,34 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                   </div>
                 )}
 
+                {/* Pre-Payment Chat & Offers CTA */}
+                {!isEscrowActive &&
+                  job.status !== 'cancelled' &&
+                  job.status !== 'released' &&
+                  !isExpired && (
+                    <div className="pt-2 border-t border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setChatJob(job)}
+                        className="w-full min-h-[52px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                      >
+                        <MessageCircle className="w-5 h-5" />
+                        <span>{isUr ? '💬 Chat & Offers Kholein' : '💬 Chat & Offers'}</span>
+                        {chatSummary.pendingOffersCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold tabular-nums">
+                            {chatSummary.pendingOffersCount}{' '}
+                            {chatSummary.pendingOffersCount === 1 ? 'Offer' : 'Offers'}
+                          </span>
+                        )}
+                        {chatSummary.unreadCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-extrabold tabular-nums">
+                            {chatSummary.unreadCount} New
+                          </span>
+                        )}
+                      </button>
+                    </div>
+                  )}
+
                 {/* Stage 1: Open Bids */}
                 {job.status === 'open_for_bids' && (
                   <div className="space-y-2.5 pt-3 border-t border-white/10">
@@ -479,18 +535,20 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                     {job.escrowStatus === 'awaiting_verification' && job.escrowTransactionId ? (
                       <div
                         role="status"
-                        className="rounded-2xl bg-[#131620] border border-[#D4AF37]/60 p-4 space-y-2.5"
+                        className="rounded-2xl bg-[#131620] border border-[#D4AF37]/60 p-4 space-y-3"
                       >
                         <div className="flex items-start gap-2.5">
                           <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
                           <div className="space-y-1">
                             <p className="text-sm font-extrabold text-[#F4E4B0]">
-                              Payment submitted. Your booking will be confirmed after verification.
+                              {isUr
+                                ? 'TXN ID Darj Hai — Foran Confirm Karein'
+                                : 'Transaction Recorded — Complete Instant Confirmation'}
                             </p>
                             <p className="text-xs text-slate-300">
                               {isUr
-                                ? 'Admin aapki 20% Escrow payment verify karega, us ke baad booking confirm aur partner ko address share hoga.'
-                                : 'Once Admin verifies your 20% Escrow payment, your booking will be confirmed and your address will be shared with your assigned partner.'}
+                                ? 'Admin approval ki zaroorat nahi. Neeche button dabayein aur booking foran confirm karein.'
+                                : 'No Admin waiting needed. Tap below to activate instant confirmation and notify your partner.'}
                             </p>
                           </div>
                         </div>
@@ -516,6 +574,35 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                             </span>
                           </div>
                         </div>
+                        <button
+                          type="button"
+                          disabled={busyId === job.jobId}
+                          onClick={() =>
+                            void runAction(
+                              job.jobId,
+                              async () => {
+                                const updated = await customerSubmitEscrowPayment({
+                                  job,
+                                  paymentMethod:
+                                    job.paymentMethod === 'EasyPaisa' ? 'EasyPaisa' : 'JazzCash',
+                                  transactionId: job.escrowTransactionId || '',
+                                });
+                                setJobs((prev) =>
+                                  prev.map((item) =>
+                                    item.jobId === updated.jobId ? updated : item
+                                  )
+                                );
+                              },
+                              isUr
+                                ? 'Booking Confirmed! Aapke partner ko notification bhej di gayi hai.'
+                                : 'Booking Confirmed! Your partner has been notified immediately.'
+                            )
+                          }
+                          className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                        >
+                          {busyId === job.jobId && <Loader2 className="w-4 h-4 animate-spin" />}
+                          <span>✅ Confirm Booking Now</span>
+                        </button>
                       </div>
                     ) : (
                       <div className="space-y-3">
@@ -584,10 +671,12 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                                   )
                                 );
                               },
-                              'Payment submitted. Your booking will be confirmed after verification.'
+                              isUr
+                                ? 'Booking Confirmed! Aapke partner ko notification bhej di gayi hai.'
+                                : 'Booking Confirmed! Your partner has been notified and added to Confirmed Jobs.'
                             );
                           }}
-                          className="w-full sm:w-auto min-h-[44px] px-6 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs sm:text-sm font-extrabold cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2"
+                          className="w-full sm:w-auto min-h-[52px] px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold cursor-pointer disabled:opacity-60 inline-flex items-center justify-center gap-2"
                         >
                           {busyId === job.jobId && (
                             <Loader2 className="w-4 h-4 animate-spin" />
@@ -595,11 +684,11 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           <span>
                             {busyId === job.jobId
                               ? isUr
-                                ? 'Payment jama ho rahi hai...'
-                                : 'Submitting Payment...'
+                                ? 'Confirm ho raha hai...'
+                                : 'Confirming Booking...'
                               : isUr
-                              ? `Payment Submit Karein (${formatPKR(escrowSplit.advance20Online)})`
-                              : `Submit Payment (${formatPKR(escrowSplit.advance20Online)})`}
+                              ? `✅ Pay & Confirm (${formatPKR(escrowSplit.advance20Online)})`
+                              : `✅ Pay & Confirm (${formatPKR(escrowSplit.advance20Online)})`}
                           </span>
                         </button>
                       </div>
@@ -607,17 +696,45 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                   </div>
                 )}
 
-                {/* Escrow Active: OTPs + Masked Chat + Revised Quotes */}
+                {/* Escrow Active: Call/WhatsApp Worker + Masked Chat + OTPs + Revised Quotes + Breakup */}
                 {isEscrowActive && (
                   <div className="space-y-3 pt-3 border-t border-white/10">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    {partnerPhoneClean && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <a
+                          href={`tel:${partnerPhoneClean}`}
+                          className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                        >
+                          <Phone className="w-5 h-5" />
+                          <span>📞 Call {partnerNameDisplay || 'Worker'}</span>
+                        </a>
+                        <a
+                          href={`https://wa.me/${partnerWaDigits}?text=${encodeURIComponent(
+                            `Salam ${partnerNameDisplay || 'Partner'}, regarding LahoreTask job ${job.referenceCode}.`
+                          )}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="w-full min-h-[52px] px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                        >
+                          <MessageCircle className="w-5 h-5" />
+                          <span>💬 WhatsApp {partnerNameDisplay || 'Worker'}</span>
+                        </a>
+                      </div>
+                    )}
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <button
                         type="button"
                         onClick={() => setChatJob(job)}
-                        className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                        className="w-full min-h-[52px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
                       >
-                        <MessageCircle className="w-4 h-4" />
-                        <span>{isUr ? 'Safe Chat Kholein (Escrow Safe)' : 'Open Masked Chat (Escrow Safe)'}</span>
+                        <MessageCircle className="w-5 h-5" />
+                        <span>{isUr ? '💬 Partner Chat' : '💬 Chat with Worker'}</span>
+                        {chatSummary.unreadCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-extrabold tabular-nums">
+                            {chatSummary.unreadCount}
+                          </span>
+                        )}
                       </button>
                       <a
                         href={buildOfficialWhatsappSupportUrl(
@@ -625,12 +742,34 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         )}
                         target="_blank"
                         rel="noreferrer"
-                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5"
+                        className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-sm font-bold text-emerald-300 inline-flex items-center justify-center gap-2"
                       >
-                        <ShieldCheck className="w-4 h-4" />
+                        <ShieldCheck className="w-5 h-5" />
                         <span>{isUr ? 'Official Madad' : 'Official Support'}</span>
                       </a>
                     </div>
+
+                    {isCompletedStage && fullSplit.grossAmount > 0 && (
+                      <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/40 p-3.5 space-y-1.5 text-xs">
+                        <p className="font-extrabold text-emerald-300">
+                          {isUr ? 'Kaam Mukammal — Payment Hisaab' : 'Job Completed — Payment Breakup'}
+                        </p>
+                        <div className="grid grid-cols-3 gap-2 tabular-nums">
+                          <div>
+                            <span className="text-slate-400 block">Total</span>
+                            <span className="text-white font-bold">{formatPKR(fullSplit.grossAmount)}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">Partner 80%</span>
+                            <span className="text-emerald-300 font-bold">{formatPKR(fullSplit.partnerPayout)}</span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 block">App 20%</span>
+                            <span className="text-[#F4E4B0] font-bold">{formatPKR(fullSplit.platformFee)}</span>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Customer 4-Digit In-App OTPs */}
                     {otps && job.status !== 'released' && job.status !== 'cancelled' && (
@@ -985,6 +1124,23 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
           currentUserDisplayName={currentUser.fullName}
           language={language}
           onClose={() => setChatJob(null)}
+          onJobUpdated={(updatedJob) => {
+            setChatJob(updatedJob);
+            setJobs((prev) =>
+              prev.map((item) => (item.jobId === updatedJob.jobId ? updatedJob : item))
+            );
+          }}
+          onOpenPayment={(updatedJob) => {
+            setJobs((prev) =>
+              prev.map((item) => (item.jobId === updatedJob.jobId ? updatedJob : item))
+            );
+            setChatJob(null);
+            window.setTimeout(() => {
+              document
+                .getElementById(`panel-job-card-${updatedJob.jobId}`)
+                ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 120);
+          }}
         />
       )}
 

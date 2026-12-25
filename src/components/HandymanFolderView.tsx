@@ -37,19 +37,26 @@ import { formatAreaOptionLabel, formatPKR } from '../data/services';
 import { auth, extractFirestoreErrorMessage } from '../firebase';
 import {
   ACCEPTED_JOB_IMAGE_TYPES,
+  compressPhotoForFirestore,
   createServiceJobRequest,
   isSupportedJobImageFile,
   prepareJobPhotoForUpload,
 } from '../services/jobsService';
 import { buildOfficialWhatsappSupportUrl } from '../services/rentalService';
-import { LanguageMode, ServiceCategory, SubService, UserProfile } from '../types';
+import {
+  CategoryId,
+  LanguageMode,
+  ServiceCategory,
+  SubService,
+  UserProfile,
+} from '../types';
 import {
   HANDYMAN_ADDRESS_AREA_OPTIONS,
   MAX_JOB_REQUEST_PHOTOS,
   ServiceJobRequest,
 } from '../types/jobs';
 import {
-  detectHandymanCategory,
+  detectServiceSubCategoryForCategory,
   formatKarachiTime12h,
   getFirstValidHandymanSlot,
   getKarachiDateOffset,
@@ -62,6 +69,7 @@ import { ResilientImage } from './ResilientImage';
 import { VerifiedBadge } from './VerifiedBadge';
 
 export interface PendingHandymanJobDraft {
+  categoryId?: CategoryId;
   customerName?: string;
   problemText: string;
   area: string;
@@ -69,17 +77,24 @@ export interface PendingHandymanJobDraft {
   dateChoice: 'today' | 'tomorrow' | 'custom';
   customDate: string;
   timeSlot: string;
+  photos?: Array<{
+    id: string;
+    compressedDataUrl?: string;
+    sizeKB?: number;
+    file?: File;
+  }>;
 }
 
 interface HandymanFolderViewProps {
   category: ServiceCategory;
   language: LanguageMode;
   currentUser?: UserProfile | null;
+  authReady?: boolean;
   onRequireLogin?: (draft?: PendingHandymanJobDraft) => void;
   restoredDraft?: PendingHandymanJobDraft | null;
   onClearRestoredDraft?: () => void;
   onBackToHome: () => void;
-  onBookService: (service: SubService | null, category: ServiceCategory | null) => void;
+  onBookService?: (service: SubService | null, category: ServiceCategory | null) => void;
   onJobPosted?: (job: ServiceJobRequest) => void;
   onOpenBookings?: () => void;
 }
@@ -96,6 +111,26 @@ interface PhotoPreviewItem {
 }
 
 const HANDYMAN_FORM_DRAFT_KEY = 'lahoretask_handyman_form_draft_v1';
+const HANDYMAN_DRAFT_PHOTOS_KEY = 'lahoretask_handyman_draft_photos_v1';
+
+function getServiceDraftKeys(categoryId: CategoryId = 'handyman') {
+  if (categoryId === 'handyman') {
+    return {
+      formKey: HANDYMAN_FORM_DRAFT_KEY,
+      photosKey: HANDYMAN_DRAFT_PHOTOS_KEY,
+    };
+  }
+  return {
+    formKey: `lahoretask_service_draft_${categoryId}_v1`,
+    photosKey: `lahoretask_service_draft_photos_${categoryId}_v1`,
+  };
+}
+
+interface StoredHandymanFormPhoto {
+  id: string;
+  compressedDataUrl: string;
+  sizeKB?: number;
+}
 
 interface StoredHandymanFormDraft {
   customerName?: string;
@@ -105,11 +140,96 @@ interface StoredHandymanFormDraft {
   dateChoice: DateChoice;
   customDate: string;
   timeSlot: string;
-  photos: Array<{
-    id: string;
-    compressedDataUrl: string;
-    sizeKB?: number;
-  }>;
+  photos: StoredHandymanFormPhoto[];
+}
+
+function isValidImageDataUrl(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.startsWith('data:image/') &&
+    value.includes(';base64,') &&
+    value.length > 30
+  );
+}
+
+function toStoredDraftPhotos(
+  items: Array<{ id: string; compressedDataUrl?: string; sizeKB?: number }>
+): StoredHandymanFormPhoto[] {
+  return items
+    .filter((p) => p && typeof p.id === 'string' && isValidImageDataUrl(p.compressedDataUrl))
+    .slice(0, MAX_JOB_REQUEST_PHOTOS)
+    .map((p) => ({
+      id: p.id,
+      compressedDataUrl: p.compressedDataUrl as string,
+      sizeKB: p.sizeKB,
+    }));
+}
+
+function readStoredHandymanDraftPhotos(
+  categoryId: CategoryId = 'handyman'
+): StoredHandymanFormPhoto[] {
+  if (typeof window === 'undefined') return [];
+  const { formKey, photosKey } = getServiceDraftKeys(categoryId);
+  try {
+    const dedicatedRaw = window.localStorage.getItem(photosKey);
+    if (dedicatedRaw) {
+      const parsed = JSON.parse(dedicatedRaw);
+      if (Array.isArray(parsed)) {
+        const valid = toStoredDraftPhotos(parsed);
+        if (valid.length > 0) return valid;
+      }
+    }
+  } catch (err) {
+    console.warn('[LahoreTask][Draft] Failed to read dedicated draft photos:', err);
+  }
+  try {
+    const legacyRaw =
+      window.localStorage.getItem(formKey) ||
+      window.sessionStorage.getItem(formKey);
+    if (legacyRaw) {
+      const parsed = JSON.parse(legacyRaw) as Partial<StoredHandymanFormDraft>;
+      if (parsed && Array.isArray(parsed.photos)) {
+        return toStoredDraftPhotos(parsed.photos);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return [];
+}
+
+function writeStoredHandymanDraftPhotos(
+  items: Array<{ id: string; compressedDataUrl?: string; sizeKB?: number }>,
+  categoryId: CategoryId = 'handyman'
+): void {
+  if (typeof window === 'undefined') return;
+  const { photosKey } = getServiceDraftKeys(categoryId);
+  const sanitized = toStoredDraftPhotos(items);
+  try {
+    if (sanitized.length === 0) {
+      window.localStorage.removeItem(photosKey);
+    } else {
+      window.localStorage.setItem(photosKey, JSON.stringify(sanitized));
+    }
+  } catch (err) {
+    console.error('[LahoreTask][Draft] Failed to write dedicated draft photos to localStorage:', err);
+  }
+}
+
+function readFileAsDataUrlFallback(file: File): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        resolve(isValidImageDataUrl(result) ? result : null);
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 function getInitialCustomerName(fullName?: string | null): string {
@@ -130,13 +250,38 @@ function getInitialCustomerName(fullName?: string | null): string {
   return cleaned.slice(0, 32);
 }
 
-function readStoredHandymanFormDraft(): StoredHandymanFormDraft | null {
+function readStoredHandymanFormDraft(
+  categoryId: CategoryId = 'handyman'
+): StoredHandymanFormDraft | null {
   if (typeof window === 'undefined') return null;
+  const { formKey } = getServiceDraftKeys(categoryId);
   try {
-    const raw = window.sessionStorage.getItem(HANDYMAN_FORM_DRAFT_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredHandymanFormDraft>;
-    if (!parsed || typeof parsed !== 'object') return null;
+    const dedicatedPhotos = readStoredHandymanDraftPhotos(categoryId);
+    const raw =
+      window.localStorage.getItem(formKey) ||
+      window.sessionStorage.getItem(formKey);
+    if (!raw && dedicatedPhotos.length === 0) return null;
+    const parsed = (raw ? JSON.parse(raw) : {}) as Partial<StoredHandymanFormDraft>;
+    if (!parsed || typeof parsed !== 'object') {
+      return dedicatedPhotos.length > 0
+        ? {
+            customerName: '',
+            problemText: '',
+            area: '',
+            houseStreet: '',
+            dateChoice: 'tomorrow',
+            customDate: '',
+            timeSlot: '',
+            photos: dedicatedPhotos,
+          }
+        : null;
+    }
+    const validPhotos =
+      dedicatedPhotos.length > 0
+        ? dedicatedPhotos
+        : Array.isArray(parsed.photos)
+        ? toStoredDraftPhotos(parsed.photos)
+        : [];
     return {
       customerName: typeof parsed.customerName === 'string' ? parsed.customerName : '',
       problemText: typeof parsed.problemText === 'string' ? parsed.problemText : '',
@@ -148,36 +293,65 @@ function readStoredHandymanFormDraft(): StoredHandymanFormDraft | null {
           : 'tomorrow',
       customDate: typeof parsed.customDate === 'string' ? parsed.customDate : '',
       timeSlot: typeof parsed.timeSlot === 'string' ? parsed.timeSlot : '',
-      photos: Array.isArray(parsed.photos)
-        ? parsed.photos
-            .filter(
-              (p) =>
-                p &&
-                typeof p.id === 'string' &&
-                typeof p.compressedDataUrl === 'string' &&
-                p.compressedDataUrl.startsWith('data:image/')
-            )
-            .slice(0, MAX_JOB_REQUEST_PHOTOS)
-        : [],
+      photos: validPhotos,
     };
-  } catch {
+  } catch (err) {
+    console.warn('[LahoreTask][Draft] Failed to read handyman draft from localStorage:', err);
     return null;
   }
 }
 
-function writeStoredHandymanFormDraft(draft: StoredHandymanFormDraft): void {
+function writeStoredHandymanFormDraft(
+  draft: Omit<StoredHandymanFormDraft, 'photos'> & { photos?: StoredHandymanFormPhoto[] },
+  categoryId: CategoryId = 'handyman'
+): void {
   if (typeof window === 'undefined') return;
+  const { formKey, photosKey } = getServiceDraftKeys(categoryId);
+  const incomingPhotos = Array.isArray(draft.photos) ? toStoredDraftPhotos(draft.photos) : [];
+  // Never overwrite saved photos with an empty array during text-only saves or auth transitions.
+  // Explicit photo removals call writeStoredHandymanDraftPhotos directly.
+  const photosToStore =
+    incomingPhotos.length > 0 ? incomingPhotos : readStoredHandymanDraftPhotos(categoryId);
+  const sanitizedDraft: StoredHandymanFormDraft = {
+    customerName: draft.customerName,
+    problemText: draft.problemText,
+    area: draft.area,
+    houseStreet: draft.houseStreet,
+    dateChoice: draft.dateChoice,
+    customDate: draft.customDate,
+    timeSlot: draft.timeSlot,
+    photos: photosToStore,
+  };
   try {
-    window.sessionStorage.setItem(HANDYMAN_FORM_DRAFT_KEY, JSON.stringify(draft));
-  } catch {
-    // Ignore storage quota errors
+    window.localStorage.setItem(formKey, JSON.stringify(sanitizedDraft));
+    if (incomingPhotos.length > 0) {
+      window.localStorage.setItem(photosKey, JSON.stringify(incomingPhotos));
+    }
+    try {
+      window.sessionStorage.removeItem(formKey);
+    } catch {
+      // ignore
+    }
+  } catch (err) {
+    console.error('[LahoreTask][Draft] Failed to write handyman draft to localStorage:', err);
   }
 }
 
-function clearStoredHandymanFormDraft(): void {
+function clearStoredHandymanFormDraft(categoryId: CategoryId = 'handyman'): void {
   if (typeof window === 'undefined') return;
+  const { formKey, photosKey } = getServiceDraftKeys(categoryId);
   try {
-    window.sessionStorage.removeItem(HANDYMAN_FORM_DRAFT_KEY);
+    window.localStorage.removeItem(formKey);
+  } catch {
+    // ignore
+  }
+  try {
+    window.localStorage.removeItem(photosKey);
+  } catch {
+    // ignore
+  }
+  try {
+    window.sessionStorage.removeItem(formKey);
   } catch {
     // ignore
   }
@@ -217,11 +391,11 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   category,
   language,
   currentUser = null,
+  authReady = true,
   onRequireLogin,
   restoredDraft = null,
   onClearRestoredDraft,
   onBackToHome,
-  onBookService,
   onJobPosted,
   onOpenBookings,
 }) => {
@@ -229,6 +403,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   const [selectedSubCatId, setSelectedSubCatId] = useState<HandymanSubCategoryId | null>(null);
   const [activeQuickQuestion, setActiveQuickQuestion] = useState<QuickQuestionKey>('scope');
   const [isPostJobOpen, setIsPostJobOpen] = useState(false);
+  const [quickModalSubCatId, setQuickModalSubCatId] = useState<string | null>(null);
   const [bidNotice, setBidNotice] = useState('');
 
   const initialTodayIso = getIsoDateOffset(0);
@@ -237,7 +412,10 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   const initialTimeSlot =
     initialTodayValidSlot || (isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1]);
 
-  const initialStoredDraft = useMemo(() => readStoredHandymanFormDraft(), []);
+  const initialStoredDraft = useMemo(
+    () => readStoredHandymanFormDraft(category.id),
+    [category.id]
+  );
   const initialDraftDateIso =
     initialStoredDraft?.dateChoice === 'today'
       ? initialTodayIso
@@ -248,7 +426,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     initialStoredDraft?.timeSlot &&
     !isTimeSlotPassedForDate(initialDraftDateIso, initialStoredDraft.timeSlot, 'booking');
 
-  // Quick "Seedha Masla Likho" state (backed up in sessionStorage so errors/remounts NEVER wipe photos)
+  // Quick "Seedha Masla Likho" state (backed up in localStorage so sign-in/reloads NEVER wipe photos)
   const [customerName, setCustomerName] = useState(
     initialStoredDraft?.customerName || getInitialCustomerName(currentUser?.fullName)
   );
@@ -303,6 +481,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   const recordingTimerRef = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const errorBannerRef = useRef<HTMLParagraphElement | null>(null);
+  const photosRef = useRef<PhotoPreviewItem[]>(photos);
+  photosRef.current = photos;
   const [pktNowMs, setPktNowMs] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -324,15 +504,38 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     }
   }, [currentUser?.fullName]);
 
-  // Keep form draft & compressed photos backed up until server confirmation succeeds
+  const prevCategoryIdRef = useRef<CategoryId>(category.id);
   useEffect(() => {
-    const compressedItems = photos
-      .filter((p) => typeof p.compressedDataUrl === 'string' && p.compressedDataUrl.startsWith('data:image/'))
-      .map((p) => ({
-        id: p.id,
-        compressedDataUrl: p.compressedDataUrl!,
-        sizeKB: p.sizeKB,
-      }));
+    if (prevCategoryIdRef.current === category.id) return;
+    prevCategoryIdRef.current = category.id;
+    setSelectedSubCatId(null);
+    setQuickModalSubCatId(null);
+    setPostedSuccessJob(null);
+    setSubmitSuccess('');
+    setSubmitError('');
+    setPhotoSaveNotice('');
+    const nextDraft = readStoredHandymanFormDraft(category.id);
+    setProblemText(nextDraft?.problemText || '');
+    setHouseStreet(nextDraft?.houseStreet || '');
+    setArea(
+      nextDraft?.area &&
+        (HANDYMAN_ADDRESS_AREA_OPTIONS as readonly string[]).includes(nextDraft.area)
+        ? nextDraft.area
+        : ''
+    );
+    const nextPhotos = (nextDraft?.photos || []).map((p) => ({
+      id: p.id,
+      url: p.compressedDataUrl,
+      compressedDataUrl: p.compressedDataUrl,
+      sizeKB: p.sizeKB,
+    }));
+    photosRef.current = nextPhotos;
+    setPhotos(nextPhotos);
+  }, [category.id]);
+
+  // Keep form draft backed up in localStorage without ever overwriting saved photos with []
+  useEffect(() => {
+    const compressedItems = toStoredDraftPhotos(photos);
     if (
       customerName.trim().length > 0 ||
       problemText.trim().length > 0 ||
@@ -340,18 +543,38 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       area.trim().length > 0 ||
       compressedItems.length > 0
     ) {
-      writeStoredHandymanFormDraft({
-        customerName,
-        problemText,
-        area,
-        houseStreet,
-        dateChoice,
-        customDate,
-        timeSlot,
-        photos: compressedItems,
-      });
+      writeStoredHandymanFormDraft(
+        {
+          customerName,
+          problemText,
+          area,
+          houseStreet,
+          dateChoice,
+          customDate,
+          timeSlot,
+          photos: compressedItems.length > 0 ? compressedItems : undefined,
+        },
+        category.id
+      );
     }
-  }, [customerName, problemText, area, houseStreet, dateChoice, customDate, timeSlot, photos]);
+  }, [category.id, customerName, problemText, area, houseStreet, dateChoice, customDate, timeSlot, photos]);
+
+  // Recover saved draft photos after auth settles if component state is empty (never clears photos)
+  useEffect(() => {
+    if (!authReady) return;
+    if (photosRef.current.length > 0) return;
+    const savedPhotos = readStoredHandymanDraftPhotos(category.id);
+    if (savedPhotos.length > 0) {
+      const recovered = savedPhotos.map((p) => ({
+        id: p.id,
+        url: p.compressedDataUrl,
+        compressedDataUrl: p.compressedDataUrl,
+        sizeKB: p.sizeKB,
+      }));
+      photosRef.current = recovered;
+      setPhotos(recovered);
+    }
+  }, [authReady, currentUser?.id, category.id]);
 
   const showSubmitError = (msg: string) => {
     setSubmitError(msg);
@@ -360,9 +583,10 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     }, 60);
   };
 
-  // Restore saved draft after the customer finishes Login/OTP
+  // Restore saved draft AFTER auth state settles so signing in can never race or reset photos
   useEffect(() => {
-    if (!restoredDraft) return;
+    if (!restoredDraft || !authReady) return;
+    const targetCatId = restoredDraft.categoryId || category.id;
     if (typeof restoredDraft.customerName === 'string' && restoredDraft.customerName.trim()) {
       setCustomerName(restoredDraft.customerName);
     }
@@ -405,8 +629,24 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       setCustomDate(restoredDraft.customDate);
       setTimeSlot(restoredDraft.timeSlot);
     }
+    const draftPhotos = Array.isArray(restoredDraft.photos)
+      ? toStoredDraftPhotos(restoredDraft.photos)
+      : [];
+    const storedPhotos = readStoredHandymanDraftPhotos(targetCatId);
+    const finalPhotos = draftPhotos.length > 0 ? draftPhotos : storedPhotos;
+    if (finalPhotos.length > 0) {
+      writeStoredHandymanDraftPhotos(finalPhotos, targetCatId);
+      const restoredItems: PhotoPreviewItem[] = finalPhotos.map((p) => ({
+        id: p.id,
+        url: p.compressedDataUrl,
+        compressedDataUrl: p.compressedDataUrl,
+        sizeKB: p.sizeKB,
+      }));
+      photosRef.current = restoredItems;
+      setPhotos(restoredItems);
+    }
     onClearRestoredDraft?.();
-  }, [restoredDraft, onClearRestoredDraft, isUr]);
+  }, [restoredDraft, authReady, onClearRestoredDraft, isUr, category.id]);
 
   const todayIsoPkt = getKarachiDateOffset(0, pktNowMs);
   const tomorrowIsoPkt = getKarachiDateOffset(1, pktNowMs);
@@ -467,8 +707,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   }, []);
 
   const detectedCategory = useMemo(
-    () => detectHandymanCategory(problemText),
-    [problemText]
+    () => detectServiceSubCategoryForCategory(problemText, category),
+    [problemText, category]
   );
 
   const selectedSubCategory: HandymanSubCategory | null = useMemo(
@@ -537,43 +777,87 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
           invalidNames.push(file.name || `File ${idx + 1}`);
           continue;
         }
+        const perPhotoDraftBudget = 105 * 1024;
+        let compressed: { dataUrl: string; sizeKB: number } | null = null;
         try {
-          const result = await prepareJobPhotoForUpload(file, idx);
-          prepared.push({
-            id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
-            file: result.file,
-            url: result.previewUrl,
-            sizeKB: result.sizeKB,
-          });
+          const direct = await compressPhotoForFirestore(file, idx, perPhotoDraftBudget).catch(
+            () => null
+          );
+          if (direct && isValidImageDataUrl(direct.dataUrl)) {
+            compressed = direct;
+          } else {
+            const result = await prepareJobPhotoForUpload(file, idx);
+            if (result.previewUrl && result.previewUrl.startsWith('blob:')) {
+              try {
+                URL.revokeObjectURL(result.previewUrl);
+              } catch {
+                // ignore
+              }
+            }
+            const afterPrepare = await compressPhotoForFirestore(
+              result.file,
+              idx,
+              perPhotoDraftBudget
+            ).catch(() => null);
+            if (afterPrepare && isValidImageDataUrl(afterPrepare.dataUrl)) {
+              compressed = afterPrepare;
+            }
+          }
         } catch (err) {
-          console.error('[LahoreTask][PhotoPrepare] Unexpected error, falling back to original file', {
+          console.error('[LahoreTask][PhotoPrepare] Compression error:', {
             name: file.name,
             type: file.type || 'unknown',
             size: file.size,
             reason: err instanceof Error ? err.message : String(err),
           });
-          let fallbackUrl = '';
-          try {
-            fallbackUrl = URL.createObjectURL(file);
-          } catch {
-            // ignore
+        }
+
+        if (!compressed && file.size <= 140 * 1024) {
+          const rawDataUrl = await readFileAsDataUrlFallback(file);
+          if (rawDataUrl && isValidImageDataUrl(rawDataUrl)) {
+            compressed = {
+              dataUrl: rawDataUrl,
+              sizeKB: Math.round((rawDataUrl.length * 10) / 1024) / 10,
+            };
           }
+        }
+
+        if (compressed && isValidImageDataUrl(compressed.dataUrl)) {
           prepared.push({
             id: `${Date.now()}-${i}-${Math.random().toString(36).slice(2, 6)}`,
             file,
-            url: fallbackUrl,
-            sizeKB: Math.round(file.size / 1024),
+            url: compressed.dataUrl,
+            compressedDataUrl: compressed.dataUrl,
+            sizeKB: compressed.sizeKB,
           });
+        } else {
+          invalidNames.push(file.name || `Photo ${idx + 1}`);
         }
       }
       if (prepared.length > 0) {
-        setPhotos((prev) => [...prev, ...prepared].slice(0, MAX_JOB_REQUEST_PHOTOS));
+        const nextPhotos = [...photosRef.current, ...prepared].slice(0, MAX_JOB_REQUEST_PHOTOS);
+        photosRef.current = nextPhotos;
+        writeStoredHandymanDraftPhotos(nextPhotos, category.id);
+        writeStoredHandymanFormDraft(
+          {
+            customerName,
+            problemText,
+            area,
+            houseStreet,
+            dateChoice,
+            customDate,
+            timeSlot,
+            photos: toStoredDraftPhotos(nextPhotos),
+          },
+          category.id
+        );
+        setPhotos(nextPhotos);
       }
       if (invalidNames.length > 0) {
         showSubmitError(
           isUr
-            ? `Sirf image files (JPG, PNG, WebP, HEIC) lagayein: ${invalidNames.join(', ')}.`
-            : `Please select a valid image file (JPG, PNG, WebP, or HEIC): ${invalidNames.join(', ')}.`
+            ? `In photos ko save nahi kiya ja saka (chhoti JPG, PNG ya WebP chunein): ${invalidNames.join(', ')}.`
+            : `These photos could not be converted for saving. Please choose valid JPG, PNG, or WebP images: ${invalidNames.join(', ')}.`
         );
       }
     } finally {
@@ -583,13 +867,26 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   };
 
   const handleRemovePhoto = (id: string) => {
-    setPhotos((prev) => {
-      const target = prev.find((p) => p.id === id);
-      if (target && target.url.startsWith('blob:')) {
-        URL.revokeObjectURL(target.url);
-      }
-      return prev.filter((p) => p.id !== id);
-    });
+    const target = photosRef.current.find((p) => p.id === id);
+    if (target && target.url.startsWith('blob:')) {
+      URL.revokeObjectURL(target.url);
+    }
+    const nextPhotos = photosRef.current.filter((p) => p.id !== id);
+    photosRef.current = nextPhotos;
+    writeStoredHandymanDraftPhotos(nextPhotos, category.id);
+    writeStoredHandymanFormDraft(
+      {
+        customerName,
+        problemText,
+        area,
+        houseStreet,
+        dateChoice,
+        customDate,
+        timeSlot,
+      },
+      category.id
+    );
+    setPhotos(nextPhotos);
   };
 
   const stopRecordingStream = () => {
@@ -706,16 +1003,40 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       problemLen: problemText.trim().length,
     });
 
+    const statePhotos = toStoredDraftPhotos(photosRef.current);
+    const storedPhotosForDraft =
+      statePhotos.length > 0 ? statePhotos : readStoredHandymanDraftPhotos(category.id);
+    const buildPendingLoginDraft = (): PendingHandymanJobDraft => ({
+      categoryId: category.id,
+      customerName,
+      problemText,
+      area,
+      houseStreet,
+      dateChoice,
+      customDate,
+      timeSlot,
+      photos: storedPhotosForDraft,
+    });
+
     if (!currentUser) {
-      onRequireLogin?.({
-        customerName,
-        problemText,
-        area,
-        houseStreet,
-        dateChoice,
-        customDate,
-        timeSlot,
-      });
+      const draft = buildPendingLoginDraft();
+      if (storedPhotosForDraft.length > 0) {
+        writeStoredHandymanDraftPhotos(storedPhotosForDraft, category.id);
+      }
+      writeStoredHandymanFormDraft(
+        {
+          customerName,
+          problemText,
+          area,
+          houseStreet,
+          dateChoice,
+          customDate,
+          timeSlot,
+          photos: storedPhotosForDraft.length > 0 ? storedPhotosForDraft : undefined,
+        },
+        category.id
+      );
+      onRequireLogin?.(draft);
       return;
     }
 
@@ -732,15 +1053,24 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
           ? 'Login session tayyar nahi hua ya account tabdeel hua hai. Dobara Phone Login (Test Code 123456) karein.'
           : 'Your sign-in session is not ready or changed. Please sign in again with Phone + Test Code 123456.'
       );
-      onRequireLogin?.({
-        customerName,
-        problemText,
-        area,
-        houseStreet,
-        dateChoice,
-        customDate,
-        timeSlot,
-      });
+      const draft = buildPendingLoginDraft();
+      if (storedPhotosForDraft.length > 0) {
+        writeStoredHandymanDraftPhotos(storedPhotosForDraft, category.id);
+      }
+      writeStoredHandymanFormDraft(
+        {
+          customerName,
+          problemText,
+          area,
+          houseStreet,
+          dateChoice,
+          customDate,
+          timeSlot,
+          photos: storedPhotosForDraft.length > 0 ? storedPhotosForDraft : undefined,
+        },
+        category.id
+      );
+      onRequireLogin?.(draft);
       return;
     }
 
@@ -828,7 +1158,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
           : `Tomorrow (${resolvedIsoDate})`
         : resolvedIsoDate;
 
-    const detected = detectHandymanCategory(trimmed);
+    const detected = detectServiceSubCategoryForCategory(trimmed, category);
     const issueTitle =
       trimmed.length >= 3
         ? trimmed.slice(0, 72)
@@ -850,7 +1180,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         customerUid: auth.currentUser.uid,
         customerFullName: trimmedCustomerName,
         customerPhone: currentUser.phone,
-        categoryId: 'handyman',
+        categoryId: category.id,
         subCategoryId: detected.id,
         subCategoryTitle: detected.titleEn,
         issueTitle,
@@ -859,7 +1189,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         fullAddress: combinedAddress,
         preferredDate: resolvedDate,
         preferredTime: timeSlot,
-        photoFiles: photos.map((p) => p.file).filter((f): f is File => Boolean(f)),
+        photoFiles: photos.map((p) => p.file || null),
         precompressedPhotos: photos.map((p) => p.compressedDataUrl || null),
         localPhotoPreviews: localPreviews,
         voiceNoteBlob: voiceBlob,
@@ -885,7 +1215,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       setHouseStreet('');
       setArea('');
       setCustomerName(getInitialCustomerName(currentUser?.fullName));
-      clearStoredHandymanFormDraft();
+      clearStoredHandymanFormDraft(category.id);
       handleClearVoiceNote();
 
       if (created.photoSaveFailed) {
@@ -903,8 +1233,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
             : '';
         setSubmitSuccess(
           isUr
-            ? `Aap ka kaam (${created.referenceCode})${photoNote} Firestore mein save aur confirm ho gaya! Verified Partners rates bhejenge.`
-            : `Your job (${created.referenceCode})${photoNote} is saved & verified in Firestore! Verified Partners will send bids.`
+            ? `Aap ka kaam (${created.referenceCode})${photoNote} Firestore mein save aur confirm ho gaya! Verified Partners chat mein offer bhejenge.`
+            : `Your job (${created.referenceCode})${photoNote} is saved & verified in Firestore! Verified Partners will send rate offers in chat.`
         );
       }
       setPostedSuccessJob(created);
@@ -922,8 +1252,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       ? `Salam LahoreTask, mujhe ${selectedSubCategory.romanName} ke baray mein madad chahiye.`
       : `Salam LahoreTask, I need information about ${selectedSubCategory.name}.`
     : isUr
-    ? 'Salam LahoreTask, mujhe Handyman Aur Ghar Ke Kaam ke baray mein madad chahiye.'
-    : 'Salam LahoreTask, I need help with Handyman & Home Services.';
+    ? `Salam LahoreTask, mujhe ${category.romanTitle} ke baray mein madad chahiye.`
+    : `Salam LahoreTask, I need help with ${category.name}.`;
 
   // Sub-category Detail View (When user taps one of the 8 optional cards)
   if (selectedSubCategory) {
@@ -1152,10 +1482,16 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => onBookService(service, category)}
+                    onClick={() => {
+                      if (!currentUser && onRequireLogin) {
+                        onRequireLogin();
+                        return;
+                      }
+                      setIsPostJobOpen(true);
+                    }}
                     className="min-h-[44px] px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] active:scale-[0.98] text-[#09090B] text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer transition-all whitespace-nowrap shrink-0"
                   >
-                    <span>{isUr ? 'Abhi Book Karo' : 'Book Now'}</span>
+                    <span>{isUr ? 'Chat & Rate Offer Mangwayein' : 'Chat & Get Offers'}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -1167,6 +1503,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         <PostJobRequestModal
           isOpen={isPostJobOpen}
           currentUser={currentUser}
+          category={category}
           defaultSubCategoryId={selectedSubCategory.id}
           language={language}
           onClose={() => setIsPostJobOpen(false)}
@@ -1317,10 +1654,24 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
           <div>
             <p className="text-xs font-bold tracking-wider uppercase text-[#D4AF37] mb-1">
-              {isUr ? '01. Handyman Aur Ghar Ke Kaam' : '01. Handyman & Home Services'}
+              {category.index}. {isUr ? category.romanTitle : category.name}
             </p>
             <h1 className="font-display text-2xl sm:text-4xl font-extrabold text-white leading-tight [text-wrap:balance]">
-              {isUr ? 'Kya Masla Hai?' : 'What is the problem?'}
+              {category.id === 'solar'
+                ? isUr
+                  ? 'Solar Ka Kaam Batayein'
+                  : 'What Solar Service Do You Need?'
+                : category.id === 'rentals'
+                ? isUr
+                  ? 'Kaunsa Jora ya Jewellery Kiraye Par Chahiye?'
+                  : 'What Dress or Jewellery Rental Do You Need?'
+                : category.id === 'carwash'
+                ? isUr
+                  ? 'Gari Ki Safai Ka Kaam Likhein'
+                  : 'What Car Wash Service Do You Need?'
+                : isUr
+                ? 'Kya Masla Hai?'
+                : 'What is the problem?'}
             </h1>
           </div>
           <VerifiedBadge language={language} />
@@ -1341,7 +1692,19 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
               value={problemText}
               onChange={(e) => setProblemText(e.target.value)}
               placeholder={
-                isUr
+                category.id === 'solar'
+                  ? isUr
+                    ? 'Maslan: 12 solar plates ki safai ya parindon se bachao jaali chahiye'
+                    : 'e.g. Need pure-water wash for 12 solar panels on roof'
+                  : category.id === 'rentals'
+                  ? isUr
+                    ? 'Maslan: Red bridal lehenga ya 1 Carat Gold Plated jewellery set kiraye par chahiye'
+                    : 'e.g. Need bridal dress, groom sherwani, or 1 Carat Gold Plated jewellery rental'
+                  : category.id === 'carwash'
+                  ? isUr
+                    ? 'Maslan: Honda Civic ki ghar par foam wash aur interior polish chahiye'
+                    : 'e.g. Need mobile foam wash and interior vacuum for Honda Civic at home'
+                  : isUr
                   ? 'Apna masla likhein, jaise nal tapak raha hai'
                   : 'Write your problem, example: tap is leaking'
               }
@@ -1723,48 +2086,106 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {HANDYMAN_SUB_CATEGORIES.map((sub) => {
-            const Icon = getSubCategoryIcon(sub.id);
-            const title = isUr ? sub.romanName : sub.name;
-            const subtitle = isUr ? sub.romanSubtitle : sub.subtitle;
+          {category.id === 'handyman'
+            ? HANDYMAN_SUB_CATEGORIES.map((sub) => {
+                const Icon = getSubCategoryIcon(sub.id);
+                const title = isUr ? sub.romanName : sub.name;
+                const subtitle = isUr ? sub.romanSubtitle : sub.subtitle;
 
-            return (
-              <button
-                key={sub.id}
-                type="button"
-                onClick={() => handleSelectSubCategory(sub.id)}
-                className="group text-left rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 hover:border-[#D4AF37]/75 p-4 flex flex-col justify-between gap-3 transition-all active:scale-[0.99] cursor-pointer"
-              >
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center shrink-0 group-hover:bg-[#D4AF37]/25 transition-colors">
-                    <Icon className="w-5 h-5 text-[#D4AF37]" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h3 className="font-display text-sm sm:text-base font-bold text-white group-hover:text-[#F4E4B0] leading-snug transition-colors">
-                      {title}
-                    </h3>
-                    <p className="text-xs text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
-                      {subtitle}
-                    </p>
-                  </div>
-                </div>
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => handleSelectSubCategory(sub.id)}
+                    className="group text-left rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 hover:border-[#D4AF37]/75 p-4 flex flex-col justify-between gap-3 transition-all active:scale-[0.99] cursor-pointer"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center shrink-0 group-hover:bg-[#D4AF37]/25 transition-colors">
+                        <Icon className="w-5 h-5 text-[#D4AF37]" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="font-display text-sm sm:text-base font-bold text-white group-hover:text-[#F4E4B0] leading-snug transition-colors">
+                          {title}
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
+                          {subtitle}
+                        </p>
+                      </div>
+                    </div>
 
-                <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 block">
-                      {isUr ? 'SHURU WALA RATE' : 'Starting Price'}
-                    </span>
-                    <span className="text-xs font-bold text-[#F4E4B0] tabular-nums block">
-                      {isUr
-                        ? `${formatPKR(sub.startingPrice)} Se Shuru`
-                        : `From ${formatPKR(sub.startingPrice)}`}
-                    </span>
-                  </div>
-                  <ArrowRight className="w-4 h-4 text-[#D4AF37] shrink-0 group-hover:translate-x-0.5 transition-transform" />
-                </div>
-              </button>
-            );
-          })}
+                    <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 block">
+                          {isUr ? 'SHURU WALA RATE' : 'Starting Price'}
+                        </span>
+                        <span className="text-xs font-bold text-[#F4E4B0] tabular-nums block">
+                          {isUr
+                            ? `${formatPKR(sub.startingPrice)} Se Shuru`
+                            : `From ${formatPKR(sub.startingPrice)}`}
+                        </span>
+                      </div>
+                      <ArrowRight className="w-4 h-4 text-[#D4AF37] shrink-0 group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                  </button>
+                );
+              })
+            : category.subServices.map((sub) => {
+                const title = isUr ? sub.romanName : sub.name;
+                const subtitle = isUr ? sub.romanDescription : sub.description;
+
+                return (
+                  <button
+                    key={sub.id}
+                    type="button"
+                    onClick={() => {
+                      if (!currentUser && onRequireLogin) {
+                        onRequireLogin({
+                          categoryId: category.id,
+                          customerName,
+                          problemText: `${title} — `,
+                          area,
+                          houseStreet,
+                          dateChoice,
+                          customDate,
+                          timeSlot,
+                          photos: toStoredDraftPhotos(photosRef.current),
+                        });
+                        return;
+                      }
+                      setQuickModalSubCatId(sub.id);
+                    }}
+                    className="group text-left rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 hover:border-[#D4AF37]/75 p-4 flex flex-col justify-between gap-3 transition-all active:scale-[0.99] cursor-pointer"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div className="w-10 h-10 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center shrink-0 group-hover:bg-[#D4AF37]/25 transition-colors">
+                        <Sparkles className="w-5 h-5 text-[#D4AF37]" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="font-display text-sm sm:text-base font-bold text-white group-hover:text-[#F4E4B0] leading-snug transition-colors">
+                          {title}
+                        </h3>
+                        <p className="text-xs text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
+                          {subtitle}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 block">
+                          {isUr ? 'CHAT SE RATE TAY' : 'Chat & Rate Offer'}
+                        </span>
+                        <span className="text-xs font-bold text-[#F4E4B0] tabular-nums block">
+                          {isUr
+                            ? `${formatPKR(sub.price)} Se Shuru`
+                            : `From ${formatPKR(sub.price)}`}
+                        </span>
+                      </div>
+                      <ArrowRight className="w-4 h-4 text-[#D4AF37] shrink-0 group-hover:translate-x-0.5 transition-transform" />
+                    </div>
+                  </button>
+                );
+              })}
         </div>
       </section>
 
@@ -1915,6 +2336,20 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
           </div>
         </div>
       )}
+      <PostJobRequestModal
+        isOpen={Boolean(quickModalSubCatId)}
+        currentUser={currentUser}
+        category={category}
+        defaultSubCategoryId={quickModalSubCatId || undefined}
+        language={language}
+        onClose={() => setQuickModalSubCatId(null)}
+        onRequireLogin={() => onRequireLogin?.()}
+        onCreated={(created) => {
+          setQuickModalSubCatId(null);
+          onJobPosted?.(created);
+          setPostedSuccessJob(created as ServiceJobRequest & { photoSaveFailed?: boolean });
+        }}
+      />
     </div>
   );
 };

@@ -109,6 +109,10 @@
           "minLength": 1,
           "maxLength": 80
         },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
         "specialty": {
           "type": "string",
           "maxLength": 80
@@ -226,6 +230,10 @@
           "type": "string",
           "maxLength": 30
         },
+        "area": {
+          "type": "string",
+          "maxLength": 80
+        },
         "assignedWorker": {
           "type": "string",
           "maxLength": 80
@@ -236,8 +244,38 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
+        "assignedWorkerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
         "assignedWorkerVerified": {
           "type": "boolean"
+        },
+        "workerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "workerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "workerPhone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "packageWeightKg": {
+          "type": "number"
+        },
+        "distanceKm": {
+          "type": "number"
+        },
+        "pickupArea": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "dropArea": {
+          "type": "string",
+          "maxLength": 80
         },
         "workerAssignmentStatus": {
           "type": "string",
@@ -278,7 +316,7 @@
           "type": "string",
           "minLength": 5,
           "maxLength": 16,
-          "pattern": "^GS-[0-9]{4,6}$"
+          "pattern": "^(GS|LTJ)-[0-9]{4,6}$"
         },
         "categoryId": {
           "type": "string",
@@ -343,7 +381,7 @@
         "timeSlot": {
           "type": "string",
           "minLength": 4,
-          "maxLength": 20
+          "maxLength": 40
         },
         "address": {
           "type": "string",
@@ -749,6 +787,41 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["partnerUid", "internalPartnerCode", "verified", "completedLaunchBookingsCount", "updatedAt"]
+    },
+    "ServiceJobRequest": {
+      "title": "ServiceJobRequest",
+      "description": "Unified Chat + Offer + Auto-Confirm service request across Handyman, Solar, Rentals, and Car Wash.",
+      "type": "object",
+      "properties": {
+        "jobId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "referenceCode": { "type": "string", "maxLength": 20 },
+        "categoryId": { "type": "string", "enum": ["handyman", "solar", "rentals", "carwash", "courier"] },
+        "subCategoryId": { "type": "string" },
+        "subCategoryTitle": { "type": "string" },
+        "issueTitle": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "issueDescription": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "photos": { "type": "array" },
+        "lahoreArea": { "type": "string", "maxLength": 60 },
+        "preferredDate": { "type": "string" },
+        "preferredTime": { "type": "string" },
+        "customerUid": { "type": "string" },
+        "customerFirstName": { "type": "string", "maxLength": 32 },
+        "workerId": { "type": "string", "maxLength": 128 },
+        "workerName": { "type": "string", "maxLength": 80 },
+        "workerPhone": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string" },
+        "escrowStatus": { "type": "string" },
+        "bidsCount": { "type": "number" },
+        "platformFeeRate": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "jobId", "referenceCode", "categoryId", "subCategoryId", "subCategoryTitle",
+        "issueTitle", "issueDescription", "photos", "lahoreArea", "preferredDate",
+        "preferredTime", "customerUid", "customerFirstName", "status", "escrowStatus",
+        "bidsCount", "platformFeeRate", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -815,6 +888,10 @@
     "/rental_commission_audit_logs/{logId}": {
       "schema": { "$ref": "#/entities/RentalCommissionAuditLog" },
       "description": "Immutable admin commission override audit trail."
+    },
+    "/service_job_requests/{jobId}": {
+      "schema": { "$ref": "#/entities/ServiceJobRequest" },
+      "description": "Chat + Offer service job requests with in-app chat_messages, private escrow_details/otp, bids, and revised_quotes subcollections."
     }
   }
 }

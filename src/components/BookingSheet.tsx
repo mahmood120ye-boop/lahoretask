@@ -8,6 +8,8 @@ import {
   Loader2,
   MapPin,
   Phone,
+  Route,
+  Scale,
   User,
   UserCheck,
   X,
@@ -38,6 +40,10 @@ import {
   UserProfile,
   WorkerAssignmentStatus,
 } from '../types';
+import {
+  calculateCourierRate,
+  estimateLahoreAreaDistanceKm,
+} from '../utils/handymanAutoDetect';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import { VerifiedBadge } from './VerifiedBadge';
 import { playErrorBeep } from '../utils/sound';
@@ -236,15 +242,31 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     activeCategory.subServices.find((s) => s.id === selectedServiceId) ||
     activeCategory.subServices[0];
 
-  const [selectedArea, setSelectedArea] = useState<string>('All Lahore');
+  const isCourier = activeCategory.id === 'courier';
+
+  const courierAreaOptions = useMemo(
+    () => LAHORE_AREA_OPTIONS.filter((a) => a !== 'All Lahore'),
+    []
+  );
+  const [pickupArea, setPickupArea] = useState<string>('Gulberg');
+  const [dropArea, setDropArea] = useState<string>('DHA');
+  const [packageWeightKg, setPackageWeightKg] = useState<number>(2);
+  const [distanceKm, setDistanceKm] = useState<number>(() =>
+    estimateLahoreAreaDistanceKm('Gulberg', 'DHA')
+  );
+
+  const [selectedArea, setSelectedArea] = useState<string>(
+    initialCategory?.id === 'courier' ? 'Gulberg' : 'All Lahore'
+  );
   const [address, setAddress] = useState<string>('');
   const [bookedSlots, setBookedSlots] = useState<BookedSlotRecord[]>([]);
   const [slotsLoading, setSlotsLoading] = useState<boolean>(false);
 
   const effectiveArea = useMemo(() => {
+    if (isCourier && pickupArea) return pickupArea;
     if (selectedArea !== 'All Lahore') return selectedArea;
     return inferAreaFromAddress(address) || 'All Lahore';
-  }, [selectedArea, address]);
+  }, [isCourier, pickupArea, selectedArea, address]);
 
   const categoryWorkers = useMemo(
     () =>
@@ -258,6 +280,24 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     () => categoryWorkers.filter((w) => matchesWorkerArea(w.area, effectiveArea)),
     [categoryWorkers, effectiveArea]
   );
+
+  const courierAutoRider = useMemo(() => {
+    if (!isCourier) return null;
+    const pool =
+      matchingWorkers.length > 0
+        ? matchingWorkers
+        : categoryWorkers.length > 0
+        ? categoryWorkers
+        : activeWorkers.filter((w) => w.active);
+    if (pool.length === 0) return null;
+    const sorted = [...pool].sort((a, b) => {
+      const aMatch = matchesWorkerArea(a.area, pickupArea) ? 0 : 1;
+      const bMatch = matchesWorkerArea(b.area, pickupArea) ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      return (a.pendingJobsCount ?? 0) - (b.pendingJobsCount ?? 0);
+    });
+    return sorted[0] || null;
+  }, [isCourier, matchingWorkers, categoryWorkers, activeWorkers, pickupArea]);
 
   const isAuthenticated = Boolean(
     user?.id && auth.currentUser && !auth.currentUser.isAnonymous
@@ -459,10 +499,16 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     }
   }, [selectableTimeSlots, selectedTime, selectedDate, getSlotAvailabilityState]);
 
+  const dynamicCourierPrice = useMemo(
+    () => calculateCourierRate(packageWeightKg, distanceKm, activeService.price),
+    [packageWeightKg, distanceKm, activeService.price]
+  );
+  const effectivePrice = isCourier ? dynamicCourierPrice : activeService.price;
+
   if (!isOpen) return null;
 
-  const advance30Amount = Math.round(activeService.price * 0.2);
-  const remaining70Amount = Math.max(0, activeService.price - advance30Amount);
+  const advance30Amount = Math.round(effectivePrice * 0.2);
+  const remaining70Amount = Math.max(0, effectivePrice - advance30Amount);
   const displayCategoryName = isUr ? activeCategory.romanTitle : activeCategory.name;
   const displayServiceName = isUr ? activeService.romanName : activeService.name;
   const displayServiceDuration = isUr
@@ -529,7 +575,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     if (address.trim().length < 10 || address.trim().length > 200) {
       nextErrors.address = addressMinLengthError;
     }
-    if (!isValidTransactionId(transactionId)) {
+    if (!isCourier && !isValidTransactionId(transactionId)) {
       nextErrors.transactionId = txnIdMinLengthError;
     }
 
@@ -559,15 +605,22 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
   };
 
   const performBookingSave = async () => {
-    const paymentStatus: PaymentStatus = 'Pending';
-
     const selectedWorkerObj = selectedWorkerName
-      ? matchingWorkers.find((w) => w.name === selectedWorkerName)
+      ? matchingWorkers.find((w) => w.name === selectedWorkerName) ||
+        (isCourier ? courierAutoRider || undefined : undefined)
+      : isCourier
+      ? courierAutoRider || undefined
       : undefined;
-    const isPendingAdmin = selectedSlotState === 'pending-admin';
-    const isBusyQueue = selectedSlotState === 'busy-queue';
+
+    const paymentStatus: PaymentStatus = isCourier ? 'Paid' : 'Pending';
+    const isPendingAdmin = !isCourier && selectedSlotState === 'pending-admin';
+    const isBusyQueue = !isCourier && selectedSlotState === 'busy-queue';
     const isUnassignedQueue = isPendingAdmin || isBusyQueue;
-    const workerAssignmentStatus: WorkerAssignmentStatus = isPendingAdmin
+    const workerAssignmentStatus: WorkerAssignmentStatus = isCourier
+      ? selectedWorkerObj
+        ? 'Assigned'
+        : 'Pending Admin Confirmation'
+      : isPendingAdmin
       ? 'Pending Admin Confirmation'
       : isBusyQueue
       ? 'Pending Confirmation / Auto-Assign Queue'
@@ -583,6 +636,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
         assignedWorker:
           !isUnassignedQueue && selectedWorkerObj ? selectedWorkerObj.name : undefined,
         assignedWorkerUid: !isUnassignedQueue ? selectedWorkerObj?.uid : undefined,
+        assignedWorkerPhone: !isUnassignedQueue ? selectedWorkerObj?.phone : undefined,
         assignedWorkerVerified:
           !isUnassignedQueue && selectedWorkerObj
             ? Boolean(selectedWorkerObj.verified ?? selectedWorkerObj.active)
@@ -592,18 +646,30 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
         categoryName: activeCategory.name,
         serviceId: activeService.id,
         serviceName: activeService.name,
-        price: activeService.price,
+        price: effectivePrice,
         priceUnit: activeService.priceUnit,
         advanceAmount: advance30Amount,
         remainingCashAmount: remaining70Amount,
-        transactionId: transactionId.trim(),
+        transactionId:
+          transactionId.trim() ||
+          (isCourier ? `COURIER-${Date.now().toString().slice(-6)}` : ''),
         paymentMethod: ADVANCE_PAYMENT_METHOD,
         paymentAccount: walletNumber.trim() || undefined,
         paymentStatus,
         date: selectedDate,
         timeSlot: selectedTime,
-        address: address.trim(),
+        address: isCourier
+          ? `${address.trim()} (${pickupArea} -> ${dropArea}, ${packageWeightKg}kg / ${distanceKm}km)`
+          : address.trim(),
         notes: notes.trim(),
+        ...(isCourier
+          ? {
+              packageWeightKg,
+              distanceKm,
+              pickupArea,
+              dropArea,
+            }
+          : {}),
       });
       setConfirmedRecord(saved);
     } catch (err: unknown) {
@@ -875,10 +941,22 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
                   </p>
                 </div>
                 <span className="text-lg font-bold text-[#F4E4B0] tabular-nums shrink-0">
-                  {formatPKR(activeService.price, displayServiceUnit)}
+                  {formatPKR(effectivePrice, displayServiceUnit)}
                 </span>
               </div>
-              {(activeCategory.id === 'handyman' || activeService.requiresInspection) && (
+              {isCourier && (
+                <div className="rounded-lg border border-emerald-500/35 bg-emerald-950/30 px-3 py-2 text-[11px] leading-snug text-emerald-200 flex items-center justify-between gap-2 flex-wrap">
+                  <span>
+                    {isUr
+                      ? 'Wazan aur faslay se fixed rate · Nearest verified rider foran auto-assign hoga'
+                      : 'Dynamic weight & distance fixed rate · Nearest verified rider auto-assigned instantly'}
+                  </span>
+                  <span className="font-extrabold text-[#F4E4B0] tabular-nums">
+                    {packageWeightKg} kg · {distanceKm} km
+                  </span>
+                </div>
+              )}
+              {!isCourier && (activeCategory.id === 'handyman' || activeService.requiresInspection) && (
                 <div className="flex items-start gap-2 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-[11px] leading-snug text-amber-100">
                   <AlertCircle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
                   <span>
@@ -892,6 +970,155 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
                 </div>
               )}
             </div>
+
+            {isCourier && (
+              <div className="rounded-xl bg-[#131620]/85 border border-[#D4AF37]/40 p-4 space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wider text-[#F4E4B0]">
+                    <Route className="w-4 h-4 text-[#D4AF37]" />
+                    <span>
+                      {isUr ? 'Route, Wazan aur Fasla Calculator' : 'Route, Weight & Distance Calculator'}
+                    </span>
+                  </span>
+                  <span className="text-sm font-extrabold text-[#F4E4B0] tabular-nums">
+                    {formatPKR(effectivePrice)}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="courier-pickup-area"
+                      className="block text-[11px] font-bold text-slate-300 mb-1"
+                    >
+                      {isUr ? 'Pickup Area (Kahan se uthana hai) *' : 'Pickup Area *'}
+                    </label>
+                    <select
+                      id="courier-pickup-area"
+                      value={pickupArea}
+                      onChange={(e) => {
+                        const nextPickup = e.target.value;
+                        setPickupArea(nextPickup);
+                        setSelectedArea(nextPickup);
+                        setDistanceKm(estimateLahoreAreaDistanceKm(nextPickup, dropArea));
+                      }}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-white/20 bg-[#0B0D13] text-sm text-white"
+                    >
+                      {courierAreaOptions.map((a) => (
+                        <option key={a} value={a}>
+                          {formatAreaOptionLabel(a, language)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="courier-drop-area"
+                      className="block text-[11px] font-bold text-slate-300 mb-1"
+                    >
+                      {isUr ? 'Drop Area (Kahan pohnchana hai) *' : 'Drop Area *'}
+                    </label>
+                    <select
+                      id="courier-drop-area"
+                      value={dropArea}
+                      onChange={(e) => {
+                        const nextDrop = e.target.value;
+                        setDropArea(nextDrop);
+                        setDistanceKm(estimateLahoreAreaDistanceKm(pickupArea, nextDrop));
+                      }}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-xl border border-white/20 bg-[#0B0D13] text-sm text-white"
+                    >
+                      {courierAreaOptions.map((a) => (
+                        <option key={a} value={a}>
+                          {formatAreaOptionLabel(a, language)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="courier-weight-kg"
+                      className="flex items-center gap-1.5 text-[11px] font-bold text-slate-300 mb-1"
+                    >
+                      <Scale className="w-3.5 h-3.5 text-[#D4AF37]" />
+                      <span>{isUr ? 'Parcel Wazan (kg)' : 'Parcel Weight (kg)'}</span>
+                    </label>
+                    <div className="flex flex-wrap gap-1.5 mb-2">
+                      {[1, 2, 5, 10, 20].map((w) => (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() => setPackageWeightKg(w)}
+                          className={`min-h-[34px] px-2.5 rounded-lg text-xs font-bold border cursor-pointer ${
+                            packageWeightKg === w
+                              ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                              : 'bg-[#0B0D13] border-white/15 text-slate-200'
+                          }`}
+                        >
+                          {w} kg
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      id="courier-weight-kg"
+                      type="number"
+                      min={0.5}
+                      max={100}
+                      step={0.5}
+                      value={packageWeightKg}
+                      onChange={(e) =>
+                        setPackageWeightKg(Math.max(0.5, Math.min(100, Number(e.target.value) || 1)))
+                      }
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-white/20 bg-[#0B0D13] text-sm text-white tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="courier-distance-km"
+                      className="flex items-center gap-1.5 text-[11px] font-bold text-slate-300 mb-1"
+                    >
+                      <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
+                      <span>{isUr ? 'Andazan Fasla (km)' : 'Route Distance (km)'}</span>
+                    </label>
+                    <input
+                      id="courier-distance-km"
+                      type="number"
+                      min={1}
+                      max={60}
+                      step={1}
+                      value={distanceKm}
+                      onChange={(e) =>
+                        setDistanceKm(Math.max(1, Math.min(60, Number(e.target.value) || 5)))
+                      }
+                      className="w-full min-h-[42px] px-3 rounded-xl border border-white/20 bg-[#0B0D13] text-sm text-white tabular-nums"
+                    />
+                    <p className="mt-1.5 text-[11px] text-slate-400">
+                      {isUr
+                        ? 'Rate formula: Rs. 200 base + Rs. 60/kg + Rs. 30/km'
+                        : 'Rate formula: Rs. 200 base + Rs. 60/kg + Rs. 30/km'}
+                    </p>
+                  </div>
+                </div>
+
+                {courierAutoRider && (
+                  <div className="rounded-xl bg-[#0B0D13] border border-emerald-500/40 px-3.5 py-2.5 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-bold text-emerald-300 uppercase tracking-wider block">
+                        {isUr ? 'Nearest Verified Rider Auto-Assign' : 'Nearest Verified Rider Auto-Assigned'}
+                      </span>
+                      <span className="text-sm font-bold text-white truncate block">
+                        {courierAutoRider.name}
+                        {courierAutoRider.area ? ` · ${courierAutoRider.area}` : ''}
+                      </span>
+                    </div>
+                    <VerifiedBadge language={language} />
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Customer Name & Phone — EMPTY by default for fresh/guest sessions */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1303,17 +1530,22 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
             <ManualEscrowPaymentSection
               language={language}
               totalPriceLabel={
-                activeCategory.id === 'handyman' || activeService.requiresInspection
+                !isCourier && (activeCategory.id === 'handyman' || activeService.requiresInspection)
                   ? isUr
                     ? 'Starting / Base Qeemat'
                     : 'Starting / Base Price'
-                  : isUr
+                  : isCourier
+                    ? isUr
+                      ? 'Courier Kul Rate (Wazan + Fasla)'
+                      : 'Courier Total Rate (Weight + Distance)'
+                    : isUr
                     ? 'Kul Qeemat'
                     : 'Total Price'
               }
-              totalPriceDisplay={formatPKR(activeService.price, displayServiceUnit)}
+              totalPriceDisplay={formatPKR(effectivePrice, displayServiceUnit)}
               showInspectionNote={
-                activeCategory.id === 'handyman' || Boolean(activeService.requiresInspection)
+                !isCourier &&
+                (activeCategory.id === 'handyman' || Boolean(activeService.requiresInspection))
               }
               advanceAmount={advance30Amount}
               remainingAmount={remaining70Amount}
@@ -1412,7 +1644,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
                   {formatPKR(advance30Amount)}
                 </span>
                 <span className="text-xl font-bold text-[#F4E4B0] tabular-nums">
-                  {formatPKR(activeService.price, displayServiceUnit)}
+                  {formatPKR(effectivePrice, displayServiceUnit)}
                 </span>
               </div>
               <button
@@ -1426,6 +1658,10 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
                     ? isUr
                       ? 'Save Ho Raha Hai...'
                       : 'Saving...'
+                    : isCourier
+                    ? isUr
+                      ? 'Courier Confirm & Rider Assign Karein'
+                      : 'Confirm Courier & Auto-Assign Rider'
                     : isUr
                     ? 'Booking Pakki Karo'
                     : 'Confirm Booking'}

@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   sendEmailVerification,
-  signInWithEmailAndPassword,
   signInWithPopup,
   signOut,
   User as FirebaseUser,
@@ -12,7 +11,6 @@ import {
   ArrowLeft,
   CheckCircle2,
   Info,
-  KeyRound,
   Loader2,
   Lock,
   LogOut,
@@ -30,8 +28,6 @@ import {
 import { LanguageMode, UserProfile } from '../types';
 import { getStoredLanguage } from '../utils/i18n';
 
-const EMAIL_AUTH_DISABLED_KEY = 'lahoretask_email_auth_disabled';
-
 interface AdminLoginScreenProps {
   currentUser: UserProfile | null;
   isAuthorizedAdmin: boolean;
@@ -48,8 +44,6 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
   language = getStoredLanguage(),
 }) => {
   const isUr = language === 'ur';
-  const [email, setEmail] = useState(OWNER_ADMIN_EMAIL);
-  const [password, setPassword] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [toastMsg, setToastMsg] = useState('');
   const [verifyInfoMsg, setVerifyInfoMsg] = useState('');
@@ -57,14 +51,6 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
   const [isCheckingVerification, setIsCheckingVerification] = useState(false);
   const [authUser, setAuthUser] = useState<FirebaseUser | null>(() => auth.currentUser);
   const [showConsoleGuide, setShowConsoleGuide] = useState(false);
-  const [isEmailPasswordDisabled, setIsEmailPasswordDisabled] = useState<boolean>(() => {
-    try {
-      return window.sessionStorage.getItem(EMAIL_AUTH_DISABLED_KEY) === '1';
-    } catch {
-      return false;
-    }
-  });
-  const [isPasswordSubmitting, setIsPasswordSubmitting] = useState(false);
   const [isGoogleSubmitting, setIsGoogleSubmitting] = useState(false);
 
   const onAuthSuccessRef = useRef(onAuthSuccess);
@@ -170,91 +156,8 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
     }
   };
 
-  const handleEmailPasswordLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (isPasswordSubmitting || isGoogleSubmitting) return;
-
-    setErrorMsg('');
-    setToastMsg('');
-    setVerifyInfoMsg('');
-
-    const trimmedEmail = email.trim();
-    if (!trimmedEmail || !password) {
-      showError(
-        isUr
-          ? 'Barah-e-karam Admin Email aur Password dono likhein.'
-          : 'Please enter both admin email and password.'
-      );
-      return;
-    }
-
-    setIsPasswordSubmitting(true);
-    try {
-      const cred = await signInWithEmailAndPassword(auth, trimmedEmail, password);
-      setAuthUser(cred.user);
-      if (!isOwnerAdminEmail(cred.user.email)) {
-        showError(
-          isUr
-            ? `"${cred.user.email || 'is khate'}" se login hua hai jo malik ka khata nahi hai. Barah-e-karam ${OWNER_ADMIN_EMAIL} se login karein.`
-            : `Signed in as "${cred.user.email || 'this account'}", which is not the owner account. Please sign in with ${OWNER_ADMIN_EMAIL}.`
-        );
-        return;
-      }
-      if (!cred.user.emailVerified) {
-        showError(
-          isUr
-            ? 'Email not verified — Admin Panel sirf verified email ke sath khulta hai.'
-            : 'Email not verified. Please verify your email or sign in with Google instead.'
-        );
-        return;
-      }
-      onAuthSuccess?.(cred.user);
-    } catch (err: unknown) {
-      const code = (err as { code?: string })?.code || '';
-      const rawMessage = err instanceof Error ? err.message : String(err || '');
-      if (code === 'auth/operation-not-allowed') {
-        setIsEmailPasswordDisabled(true);
-        try {
-          window.sessionStorage.setItem(EMAIL_AUTH_DISABLED_KEY, '1');
-        } catch {
-          // Ignore storage errors
-        }
-        setShowConsoleGuide(true);
-        showError(
-          isUr
-            ? `Email aur Password login Firebase mein band hai (${code}). Neeche "Malik Google Login" se ${OWNER_ADMIN_EMAIL} ke sath login karein.`
-            : `Email/Password sign-in is OFF in Firebase Console (${code}). Use "Owner Google Login" with ${OWNER_ADMIN_EMAIL} below.`
-        );
-      } else if (
-        code === 'auth/invalid-credential' ||
-        code === 'auth/user-not-found' ||
-        code === 'auth/wrong-password'
-      ) {
-        setShowConsoleGuide(true);
-        showError(
-          isUr
-            ? `Admin Email ya Password ghalat hai (${code}).`
-            : `Wrong admin email or password (${code}).`
-        );
-      } else {
-        setShowConsoleGuide(true);
-        showError(
-          rawMessage
-            ? isUr
-              ? `Admin login nakaam (${code || 'error'}): ${rawMessage}`
-              : `Admin login failed (${code || 'auth-error'}): ${rawMessage}`
-            : isUr
-            ? 'Admin ke taur par login nahi ho saka.'
-            : 'Unable to login as admin.'
-        );
-      }
-    } finally {
-      setIsPasswordSubmitting(false);
-    }
-  };
-
   const handleGoogleOwnerSignIn = async () => {
-    if (isGoogleSubmitting || isPasswordSubmitting) return;
+    if (isGoogleSubmitting) return;
 
     setErrorMsg('');
     setToastMsg('');
@@ -265,10 +168,13 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
       const cred = await signInWithPopup(auth, googleProvider);
       setAuthUser(cred.user);
       if (!isOwnerAdminEmail(cred.user.email)) {
+        const deniedEmail = cred.user.email || 'this account';
+        await signOut(auth).catch(() => undefined);
+        setAuthUser(null);
         showError(
           isUr
-            ? `"${cred.user.email || 'is khate'}" se login hua hai jo malik ka khata nahi hai. Barah-e-karam ${OWNER_ADMIN_EMAIL} se login karein.`
-            : `Signed in as "${cred.user.email || 'this account'}", which is not the owner account. Please sign in with ${OWNER_ADMIN_EMAIL}.`
+            ? `"${deniedEmail}" ko Admin access ki ijazat nahi hai. Sirf ${OWNER_ADMIN_EMAIL} Google se login kar sakta hai.`
+            : `Access denied for "${deniedEmail}". Only ${OWNER_ADMIN_EMAIL} can sign in to the Admin Panel with Google.`
         );
         return;
       }
@@ -318,17 +224,6 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
       }
     } finally {
       setIsGoogleSubmitting(false);
-    }
-  };
-
-  const handleShowPasswordForm = () => {
-    setIsEmailPasswordDisabled(false);
-    setErrorMsg('');
-    setToastMsg('');
-    try {
-      window.sessionStorage.removeItem(EMAIL_AUTH_DISABLED_KEY);
-    } catch {
-      // Ignore storage errors
     }
   };
 
@@ -395,13 +290,9 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
               ? isUr
                 ? `Aap ${OWNER_ADMIN_EMAIL} ke sath login hain.`
                 : `You are signed in as ${OWNER_ADMIN_EMAIL}.`
-              : isEmailPasswordDisabled
-              ? isUr
-                ? `Malik Panel kholnay ke liye ${OWNER_ADMIN_EMAIL} ke sath Google se login karein.`
-                : `Sign in with Google using ${OWNER_ADMIN_EMAIL} to open the Owner Panel.`
               : isUr
-              ? 'Bookings, partner aur kamai dekhne ke liye apna Admin Email aur Password likhein ya Google se login karein.'
-              : 'Enter your owner email and password or use Owner Google Login to manage bookings, partners, and earnings.'}
+              ? `Admin Panel sirf ${OWNER_ADMIN_EMAIL} ke Google Sign-In se khulta hai. Kisi aur email ko access nahi milega.`
+              : `Admin Panel is Google Sign-In only for ${OWNER_ADMIN_EMAIL}. Any other email is denied access.`}
           </p>
         </div>
 
@@ -511,80 +402,13 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
           </div>
         )}
 
-        <form onSubmit={handleEmailPasswordLogin} className="space-y-4" noValidate>
-          {!isEmailPasswordDisabled && !isOwnerUnverified && (
-            <>
-              <div>
-                <label
-                  htmlFor="admin-email"
-                  className="block text-xs font-bold text-[#F4E4B0] mb-1.5"
-                >
-                  {isUr ? 'Admin Email' : 'Admin Email'}
-                </label>
-                <input
-                  id="admin-email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={OWNER_ADMIN_EMAIL}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-white/20 bg-[#131620] text-sm text-white focus:outline-none focus:border-[#D4AF37]"
-                  required
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="admin-password"
-                  className="block text-xs font-bold text-[#F4E4B0] mb-1.5"
-                >
-                  {isUr ? 'Admin Password' : 'Admin Password'}
-                </label>
-                <input
-                  id="admin-password"
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={isUr ? 'Admin password likhein' : 'Enter admin password'}
-                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-white/20 bg-[#131620] text-sm text-white focus:outline-none focus:border-[#D4AF37]"
-                  required
-                />
-              </div>
-
-              <button
-                type="submit"
-                className="w-full min-h-[48px] px-5 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-bold flex items-center justify-center gap-2 cursor-pointer transition-colors"
-              >
-                {isPasswordSubmitting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                ) : (
-                  <KeyRound className="w-4 h-4" />
-                )}
-                <span>
-                  {isPasswordSubmitting
-                    ? isUr
-                      ? 'Jaanch Jari Hai...'
-                      : 'Checking...'
-                    : isUr
-                    ? 'Admin Login Karo'
-                    : 'Admin Login'}
-                </span>
-              </button>
-
-              <div className="relative py-2 flex items-center">
-                <div className="flex-grow border-t border-white/15" />
-                <span className="px-3 text-xs text-slate-400 font-medium">
-                  {isUr ? 'ya' : 'or'}
-                </span>
-                <div className="flex-grow border-t border-white/15" />
-              </div>
-            </>
-          )}
-
+        <div className="space-y-4">
           {!isOwnerUnverified && (
             <button
               type="button"
+              disabled={isGoogleSubmitting}
               onClick={() => void handleGoogleOwnerSignIn()}
-              className="w-full min-h-[48px] px-5 py-3 rounded-xl border border-white/20 bg-white hover:bg-slate-100 text-sm font-bold text-[#09090B] flex items-center justify-center gap-2.5 cursor-pointer transition-colors"
+              className="w-full min-h-[50px] px-5 py-3 rounded-xl border border-[#D4AF37]/40 bg-white hover:bg-slate-100 text-sm font-bold text-[#09090B] flex items-center justify-center gap-2.5 cursor-pointer disabled:opacity-60 transition-colors"
             >
               {isGoogleSubmitting ? (
                 <Loader2 className="w-4 h-4 animate-spin text-[#09090B]" />
@@ -614,8 +438,8 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                     ? 'Google Khul Raha Hai...'
                     : 'Opening Google...'
                   : isUr
-                  ? `Malik Google Login (${OWNER_ADMIN_EMAIL})`
-                  : `Owner Google Login (${OWNER_ADMIN_EMAIL})`}
+                  ? `Google se Admin Login (${OWNER_ADMIN_EMAIL})`
+                  : `Sign in with Google (${OWNER_ADMIN_EMAIL})`}
               </span>
             </button>
           )}
@@ -649,13 +473,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                         <span className="font-semibold">lahoretask.com</span> ko Authorized domains mein shamil karein.
                       </p>
                       <p>
-                        2. <span className="font-semibold text-white">Email aur Password:</span>{' '}
-                        Sign-in method mein <span className="font-semibold">Email/Password</span>{' '}
-                        chalu karein aur{' '}
-                        <span className="font-semibold">{OWNER_ADMIN_EMAIL}</span> shamil karein.
-                      </p>
-                      <p>
-                        3. <span className="font-semibold text-white">Pakistan (+92) SMS OTP:</span>{' '}
+                        2. <span className="font-semibold text-white">Pakistan (+92) SMS OTP:</span>{' '}
                         <span className="font-semibold">Phone</span> chalu karein aur SMS ilaqay mein{' '}
                         <span className="font-semibold">Pakistan (+92)</span> ki ijazat dein.
                       </p>
@@ -670,13 +488,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                         Authorized domains.
                       </p>
                       <p>
-                        2. <span className="font-semibold text-white">Email / Password:</span>{' '}
-                        Authentication -&gt; Sign-in method -&gt; Enable{' '}
-                        <span className="font-semibold">Email/Password</span> (and add{' '}
-                        <span className="font-semibold">{OWNER_ADMIN_EMAIL}</span> under Users).
-                      </p>
-                      <p>
-                        3. <span className="font-semibold text-white">Pakistan (+92) SMS OTP:</span>{' '}
+                        2. <span className="font-semibold text-white">Pakistan (+92) SMS OTP:</span>{' '}
                         Authentication -&gt; Sign-in method -&gt; Enable{' '}
                         <span className="font-semibold">Phone</span>, and under Settings -&gt; SMS region
                         policy allow <span className="font-semibold">Pakistan (+92)</span>.
@@ -700,22 +512,10 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                   : 'Hide Firebase Console setup instructions'
                 : isUr
                 ? 'Firebase Setup Hidayat Dekhein'
-                : 'Firebase Console Setup Instructions (Google, Email & Pakistan SMS)'}
+                : 'Firebase Console Setup Instructions (Google & Pakistan SMS)'}
             </button>
-
-            {isEmailPasswordDisabled && (
-              <button
-                type="button"
-                onClick={handleShowPasswordForm}
-                className="text-xs font-semibold text-[#D4AF37] hover:text-[#F4E4B0] underline cursor-pointer"
-              >
-                {isUr
-                  ? 'Email aur Password chalu kar liya? Password login dikhayein'
-                  : 'Enabled Email/Password in Firebase Console? Show password login'}
-              </button>
-            )}
           </div>
-        </form>
+        </div>
       </div>
     </div>
   );

@@ -1,7 +1,6 @@
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
-import { auth, firebaseProjectId, storage } from '../firebase';
 import { LanguageMode } from '../types';
 import { getStoredLanguage } from '../utils/i18n';
+import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
 
 export type WorkerPhotoKind = 'front' | 'back' | 'selfie';
 
@@ -25,7 +24,8 @@ const ALLOWED_EXTENSIONS = new Set([
   'heif',
 ]);
 
-const MAX_PHOTO_FILE_BYTES = 5 * 1024 * 1024; // 5 MB per photo
+const MAX_PHOTO_FILE_BYTES = 10 * 1024 * 1024; // 10 MB before browser compression
+const MAX_WORKER_BASE64_BYTES = 150 * 1024; // Keep 3 KYC photos comfortably under 1 MiB Firestore doc limit
 
 function getExtensionFromName(name: string): string {
   const parts = name.toLowerCase().split('.');
@@ -75,8 +75,8 @@ export function validateCnicImageFile(
   }
   if (file.size > MAX_PHOTO_FILE_BYTES) {
     return isUr
-      ? `File bari hai: ${label} 5 MB se choti honi chahiye.`
-      : `File too large: ${label} must be smaller than 5 MB.`;
+      ? `File bari hai: ${label} 10 MB se choti honi chahiye.`
+      : `File too large: ${label} must be smaller than 10 MB.`;
   }
   const resolved = resolveMimeAndExt(file);
   if (!resolved) {
@@ -87,8 +87,12 @@ export function validateCnicImageFile(
   return null;
 }
 
+/**
+ * Compresses a worker KYC photo in the browser (max 800px JPEG) and returns
+ * a base64 data URL for storing directly in Firestore (no Firebase Storage).
+ */
 export async function uploadWorkerPhoto(
-  uid: string,
+  _uid: string,
   kind: WorkerPhotoKind,
   file: File
 ): Promise<string> {
@@ -98,86 +102,16 @@ export async function uploadWorkerPhoto(
     throw new Error(validationError);
   }
 
-  const resolved = resolveMimeAndExt(file) || { mime: 'image/jpeg', ext: 'jpg' };
-  const timestamp = Date.now();
-  // Use the exact same worker-cnic/{uid}/ path pattern for CNIC Front, CNIC Back, and Selfie
-  const primaryPath = `worker-cnic/${uid}/${kind}-${timestamp}.${resolved.ext}`;
-
-  const uploadToPath = async (filePath: string): Promise<string> => {
-    const storageRef = ref(storage, filePath);
-    console.log(`[LahoreTask Storage] Uploading ${kind} photo:`, {
-      kind,
-      filePath,
-      bucket: storage.app.options.storageBucket,
-      uid,
-      authUid: auth.currentUser?.uid || null,
-      contentType: resolved.mime,
-      size: file.size,
-    });
-
-    const snapshot = await uploadBytes(storageRef, file, {
-      contentType: resolved.mime,
-      customMetadata: {
-        uploadedBy: uid,
-        side: kind,
-      },
-    });
-    const downloadUrl = await getDownloadURL(snapshot.ref);
-    console.log(`[LahoreTask Storage] ${kind} upload succeeded:`, { filePath, downloadUrl });
-    return downloadUrl;
-  };
-
   try {
-    return await uploadToPath(primaryPath);
-  } catch (err: unknown) {
-    const code = (err as { code?: string })?.code || '';
-    console.error(`[LahoreTask Storage] ${kind} upload failed:`, {
-      kind,
-      filePath: primaryPath,
-      code,
-      err,
+    const compressed = await compressImageFileToBase64Jpeg(file, {
+      maxDimension: 800,
+      maxBytes: MAX_WORKER_BASE64_BYTES,
+      initialQuality: 0.72,
     });
-
-    // If Storage rules allow worker-selfie/{uid}/ separately from worker-cnic/{uid}/, retry there
-    if (kind === 'selfie' && code === 'storage/unauthorized') {
-      const fallbackPath = `worker-selfie/${uid}/selfie-${timestamp}.${resolved.ext}`;
-      try {
-        return await uploadToPath(fallbackPath);
-      } catch (fallbackErr: unknown) {
-        const fbCode = (fallbackErr as { code?: string })?.code || '';
-        console.error('[LahoreTask Storage] selfie fallback upload failed:', {
-          filePath: fallbackPath,
-          code: fbCode,
-          err: fallbackErr,
-        });
-        if (fbCode === 'storage/unauthorized') {
-          throw new Error(
-            `${label} upload blocked by Firebase Storage rules (${firebaseProjectId}) at "${primaryPath}" and "${fallbackPath}". Deploy storage.rules and try again.`
-          );
-        }
-        throw new Error(
-          fallbackErr instanceof Error
-            ? fallbackErr.message
-            : `Unable to upload ${label}. Please try again.`
-        );
-      }
-    }
-
-    if (code === 'storage/unauthorized') {
-      throw new Error(
-        `${label} upload blocked by Firebase Storage rules (${firebaseProjectId}) at path "${primaryPath}". Check storage.rules for worker-cnic/{uid}/ and try again.`
-      );
-    }
-    if (code === 'storage/canceled') {
-      throw new Error(`${label} upload was cancelled. Please try again.`);
-    }
-    if (code === 'storage/retry-limit-exceeded') {
-      throw new Error(
-        `Slow network while uploading ${label}. Please check your internet and try again.`
-      );
-    }
+    return compressed.dataUrl;
+  } catch (err: unknown) {
     throw new Error(
-      err instanceof Error ? err.message : `Unable to upload ${label}. Please try again.`
+      err instanceof Error ? err.message : `Unable to compress ${label}. Please try another photo.`
     );
   }
 }

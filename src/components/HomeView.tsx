@@ -36,12 +36,12 @@ import {
 import { ServiceJobRequest } from '../types/jobs';
 import { HandymanFolderView, PendingHandymanJobDraft } from './HandymanFolderView';
 import { PublicPage } from './Navigation';
-import { RentalFolderView } from './rental/RentalFolderView';
 import { ResilientImage } from './ResilientImage';
 import { VerifiedBadge } from './VerifiedBadge';
 
 interface HomeViewProps {
   user: UserProfile | null;
+  authReady?: boolean;
   language: LanguageMode;
   activePublicPage: PublicPage;
   activeWorkers: ActiveWorkerOption[];
@@ -77,6 +77,7 @@ interface WorkerDisplayCard {
 
 export const HomeView: React.FC<HomeViewProps> = ({
   user,
+  authReady = true,
   language,
   activePublicPage,
   activeWorkers,
@@ -135,24 +136,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return cards;
   }, [activeWorkers, isUr]);
 
-  // 1. Rental Folder View vs Standard Sub-Services View when a Service Card is tapped
-  if (activeCategory?.id === 'rentals') {
-    return (
-      <RentalFolderView
-        user={user}
-        language={language}
-        onBackToHome={() => onSelectCategory(null)}
-        onRequireSignIn={onRequireSignIn || (() => onBookService(null, null))}
-      />
-    );
-  }
-
-  if (activeCategory?.id === 'handyman') {
+  // 1. Unified Chat + Offer + Auto-Confirm flow for Handyman, Solar, Rentals, Car Wash
+  // ONLY Courier uses dynamic weight/distance rate + nearest verified rider auto-assign
+  if (activeCategory && activeCategory.id !== 'courier') {
     return (
       <HandymanFolderView
         category={activeCategory}
         language={language}
         currentUser={user}
+        authReady={authReady}
         onRequireLogin={(draft) => onRequireSignIn?.(draft)}
         restoredDraft={restoredHandymanDraft}
         onClearRestoredDraft={onClearRestoredHandymanDraft}
@@ -195,7 +187,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
             <div className="mt-5 pt-4 border-t border-white/15 flex flex-wrap items-center gap-3 text-xs sm:text-sm text-slate-200">
               <span>
-                {activeCategory.subServices.length} {isUr ? 'Khidmat' : 'Services'}
+                {isUr ? 'Weight + Distance Dynamic Rate' : 'Dynamic Weight & Distance Rate'}
               </span>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums text-[#F4E4B0] font-semibold">
@@ -204,7 +196,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   : `From ${formatPKR(activeCategory.startingPrice)}`}
               </span>
               <span aria-hidden="true">·</span>
-              <span>{isUr ? 'Verified Partner' : 'Verified Partner'}</span>
+              <span>
+                {isUr ? 'Nearest Rider Fori Auto-Assign' : 'Nearest Verified Rider Auto-Assign'}
+              </span>
             </div>
           </div>
           <div className="lg:col-span-5 relative min-h-[160px] lg:min-h-[220px]">
@@ -217,12 +211,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </section>
 
-        <div className="flex items-baseline justify-between mb-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
           <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
-            {isUr ? 'Apni Khidmat Chunein' : 'Choose Your Service'}
+            {isUr ? 'Parcel Ya Van Chunein' : 'Choose Parcel Type & Calculate Rate'}
           </h2>
           <span className="text-xs sm:text-sm text-[#D4AF37] tabular-nums">
-            {isUr ? 'Tay Shuda Qeemat' : 'Fixed Price'}
+            {isUr ? 'Wazan aur Fasla se Auto Rate · Bina Chat' : 'Fixed Rate by Weight & Distance · Instant Rider'}
           </span>
         </div>
 
@@ -369,11 +363,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
                 <div className="rounded-xl bg-[#131620] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-2">
                   <span className="text-xs text-slate-300">
-                    {worker.category.id === 'handyman'
-                      ? 'Starting Price'
+                    {worker.category.id !== 'courier'
+                      ? isUr
+                        ? 'Chat & Offer Rate'
+                        : 'Chat & Offer Rate'
                       : isUr
-                      ? 'Tay Shuda Qeemat'
-                      : 'Fixed Price'}
+                      ? 'Wazan + Fasla Rate'
+                      : 'Weight & Distance Rate'}
                   </span>
                   <span className="text-base font-bold text-[#F4E4B0] tabular-nums">
                     {isUr
@@ -386,9 +382,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  if (worker.category.id === 'rentals') {
+                  if (worker.category.id !== 'courier') {
                     onChangePublicPage('home');
-                    onSelectCategory('rentals');
+                    onSelectCategory(worker.category.id);
                     return;
                   }
                   onBookService(
@@ -399,7 +395,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 }}
                 className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] active:scale-[0.98] text-[#09090B] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-all"
               >
-                <span>{isUr ? 'Abhi Book Karo' : 'Book Now'}</span>
+                <span>
+                  {worker.category.id !== 'courier'
+                    ? isUr
+                      ? 'Chat & Rate Lagwayein'
+                      : 'Get Rate in Chat'
+                    : isUr
+                    ? 'Abhi Courier Book Karo'
+                    : 'Book Courier Now'}
+                </span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </article>

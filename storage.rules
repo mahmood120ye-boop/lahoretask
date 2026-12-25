@@ -5,7 +5,7 @@ service firebase.storage {
     function isAdmin() {
       return request.auth != null &&
         request.auth.token.email_verified == true &&
-        request.auth.token.email in ['lahoretask@gmail.com'];
+        request.auth.token.email == 'lahoretask@gmail.com';
     }
 
     // Existing Worker KYC paths (Solar, Car Wash, Courier) — unchanged
