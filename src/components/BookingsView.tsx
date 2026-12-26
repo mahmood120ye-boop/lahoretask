@@ -4,7 +4,9 @@ import {
   ArrowLeft,
   Calendar,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
+  ChevronUp,
   Clock,
   CreditCard,
   KeyRound,
@@ -234,6 +236,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   const [lightbox, setLightbox] = useState<{ url: string; caption?: string } | null>(null);
   const [actionBusyId, setActionBusyId] = useState<string | null>(null);
   const [actionInfoMsg, setActionInfoMsg] = useState('');
+  const [jobActionErrors, setJobActionErrors] = useState<Record<string, string>>({});
+  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
+  const [expandedBookingIds, setExpandedBookingIds] = useState<Record<string, boolean>>({});
   const [, setCountdownTick] = useState(0);
   const [payMethodByJob, setPayMethodByJob] = useState<Record<string, 'JazzCash' | 'EasyPaisa'>>({});
   const [tidByJob, setTidByJob] = useState<Record<string, string>>({});
@@ -346,15 +351,31 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     return () => window.clearInterval(timer);
   }, [hasActiveCountdown]);
 
-  const runHandymanAction = async (id: string, fn: () => Promise<void>, successText: string) => {
+  const runHandymanAction = async (
+    id: string,
+    fn: () => Promise<void>,
+    successText: string,
+    jobId?: string
+  ) => {
     setCancelError('');
     setActionInfoMsg('');
+    if (jobId) {
+      setJobActionErrors((prev) => {
+        const next = { ...prev };
+        delete next[jobId];
+        return next;
+      });
+    }
     setActionBusyId(id);
     try {
       await fn();
       setActionInfoMsg(successText);
     } catch (err) {
-      setCancelError(`Firestore error: ${extractFirestoreErrorMessage(err)}`);
+      const msg = `Unable to complete action: ${extractFirestoreErrorMessage(err)}`;
+      setCancelError(msg);
+      if (jobId) {
+        setJobActionErrors((prev) => ({ ...prev, [jobId]: msg }));
+      }
     } finally {
       setActionBusyId(null);
     }
@@ -750,252 +771,267 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     ? `${job.issueTitle} ki tafseel dekhein`
                     : `View details for ${job.issueTitle}`
                 }
-                className={`bg-[#0B0D13] rounded-2xl border p-5 sm:p-6 space-y-4 transition-colors cursor-pointer ${
+                className={`bg-[#0B0D13] rounded-2xl border p-3.5 sm:p-4 space-y-2.5 transition-colors cursor-pointer ${
                   isExpired
                     ? 'border-red-500/45 hover:border-red-400/70'
                     : 'border-[#D4AF37]/35 hover:border-[#D4AF37]/60'
                 }`}
               >
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                  <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-sm text-slate-400">
-                      <span className="font-semibold text-[#E5C76B] tabular-nums">
-                        {job.referenceCode}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>
-                        {getServiceParentCategoryTitle(job.categoryId, language)} ({categoryLabel})
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span
-                        className={`inline-flex items-center gap-1 font-semibold ${
-                          isExpired
-                            ? 'text-red-300'
-                            : jobStatus === 'Completed' || job.status === 'Confirmed'
-                            ? 'text-emerald-400'
-                            : jobStatus === 'Cancelled'
-                            ? 'text-slate-400'
-                            : 'text-[#E5C76B]'
-                        }`}
-                      >
-                        {isExpired ? (
-                          <Clock className="w-4 h-4 text-red-400" />
-                        ) : jobStatus === 'Completed' || job.status === 'Confirmed' ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                        ) : jobStatus === 'Cancelled' ? (
-                          <XCircle className="w-4 h-4 text-slate-400" />
-                        ) : (
-                          <Clock className="w-4 h-4 text-[#D4AF37]" />
-                        )}
-                        <span>{statusText}</span>
-                      </span>
-                    </div>
-
-                    <h2 className="mt-1.5 text-xl font-semibold text-white">
-                      {job.issueTitle}
-                    </h2>
-                    {job.issueDescription && job.issueDescription !== job.issueTitle && (
-                      <p className="mt-1 text-sm text-slate-300 leading-relaxed">
-                        {job.issueDescription}
-                      </p>
-                    )}
-
-                    <div className="mt-2.5 flex flex-col sm:flex-row sm:items-center flex-wrap gap-2 sm:gap-5 text-sm text-slate-300">
-                      <span
-                        className={`inline-flex items-center gap-1.5 tabular-nums font-medium ${
-                          isExpired ? 'text-red-200' : 'text-slate-200'
-                        }`}
-                      >
-                        <Calendar className={`w-4 h-4 ${isExpired ? 'text-red-400' : 'text-[#D4AF37]'}`} />
-                        <span>
-                          {job.preferredDate} · {job.preferredTime}
-                        </span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                        <span>{formatAreaOptionLabel(job.lahoreArea, language)}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <Clock className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                        <span>{postedAgo}</span>
-                      </span>
-                      {(escrowDetailsByJob[job.jobId]?.fullAddress ||
-                        escrowDetailsByJob[job.jobId]?.address ||
-                        job.fullAddress ||
-                        job.address) && (
-                        <span className="inline-flex items-center gap-1.5 text-slate-200 break-words">
-                          <span className="text-slate-400 font-semibold">
-                            {isUr ? 'Address:' : 'Address:'}
-                          </span>
-                          <span>
-                            {escrowDetailsByJob[job.jobId]?.fullAddress ||
-                              escrowDetailsByJob[job.jobId]?.address ||
-                              job.fullAddress ||
-                              job.address}
-                          </span>
-                        </span>
-                      )}
-                      {partnerNameDisplay && (
-                        <span className="inline-flex items-center gap-1.5 font-medium text-white">
-                          <UserCheck className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                          <span>Partner: {partnerNameDisplay}</span>
-                          {job.acceptedPartnerVerified && <VerifiedBadge language={language} />}
-                        </span>
-                      )}
-                    </div>
-
-                    {job.voiceNoteUrl && (
-                      <div className="mt-3 rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-2.5 flex flex-wrap items-center gap-2.5">
-                        <Mic className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                        <span className="text-xs font-bold text-[#F4E4B0]">
-                          {isUr ? 'Voice Note' : 'Voice Note'}
-                        </span>
-                        <audio controls src={job.voiceNoteUrl} className="flex-1 min-w-[180px] h-8" />
-                      </div>
-                    )}
-
-                    {Array.isArray(job.photos) && job.photos.length > 0 && (
-                      <div className="mt-3 space-y-1.5">
-                        <span className="text-[11px] font-semibold text-[#F4E4B0] tabular-nums block">
-                          {isUr
-                            ? `Photos (${job.photos.length})`
-                            : `Photos (${job.photos.length})`}
-                        </span>
-                        <div className="flex gap-2.5 overflow-x-auto pb-1">
-                          {job.photos.map((url, idx) => (
-                            <button
-                              key={`${job.jobId}-bk-photo-${idx}`}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setLightbox({
-                                  url,
-                                  caption: isUr
-                                    ? `Kaam Photo ${idx + 1} / ${job.photos.length}`
-                                    : `Booking Photo ${idx + 1} of ${job.photos.length}`,
-                                });
-                              }}
-                              className="w-20 h-20 rounded-xl overflow-hidden border border-[#D4AF37]/35 hover:border-[#D4AF37] shrink-0 cursor-pointer group"
-                              aria-label={isUr ? `Photo ${idx + 1} bara dekhein` : `View photo ${idx + 1}`}
-                            >
-                              <img
-                                src={url}
-                                alt={`Booking photo ${idx + 1}`}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover transition-transform group-hover:scale-105"
-                              />
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="sm:text-right flex sm:flex-col items-center sm:items-end justify-between gap-2 pt-3 sm:pt-0 border-t sm:border-t-0 border-[#D4AF37]/15 shrink-0">
-                    {job.status === 'Confirmed' && (job.agreedAmount || job.partnerRate) ? (
-                      <>
-                        <span className="text-xl font-bold text-emerald-400 tabular-nums">
-                          Rs. {job.agreedAmount || job.partnerRate}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-300">
-                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                          <span>Confirmed</span>
-                        </span>
-                      </>
-                    ) : job.agreedAmount ? (
-                      <>
-                        <span className="text-xl font-bold text-[#E5C76B] tabular-nums">
-                          {formatPKR(job.agreedAmount)}
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-300 tabular-nums">
-                          <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                          <span>
-                            20% Escrow: {formatPKR(escrowSplit.advance20Online)}
-                          </span>
-                        </span>
-                        <span className="text-[11px] text-slate-400 tabular-nums">
-                          {isUr
-                            ? `80% kaam ke baad: ${formatPKR(escrowSplit.remaining80AfterWork)}`
-                            : `80% after work: ${formatPKR(escrowSplit.remaining80AfterWork)}`}
-                        </span>
-                      </>
-                    ) : hasPartnerRateOffer ? (
-                      <span className="text-sm font-bold text-[#F4E4B0] tabular-nums">
-                        Rs. {job.partnerRate}
-                      </span>
-                    ) : (
-                      <span className="text-xs font-bold text-[#F4E4B0] tabular-nums">
-                        {isUr
-                          ? `${bids.length || job.bidsCount || 0} Partner Rates`
-                          : `${bids.length || job.bidsCount || 0} ${(bids.length || job.bidsCount || 0) === 1 ? 'Bid' : 'Bids'}`}
-                      </span>
-                    )}
-
-                    {canCancelOrDelete && (
-                      pendingActionForJob && (pendingActionForJob === 'delete' || canCancelJob) ? (
-                        <div className="flex items-center gap-1.5 mt-1">
-                          <button
-                            type="button"
-                            disabled={busyJobId === job.jobId}
-                            onClick={() =>
-                              void handleConfirmHandymanJobAction(job.jobId, pendingActionForJob)
-                            }
-                            className="min-h-[36px] px-3 py-1.5 rounded-lg bg-red-700 hover:bg-red-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                          >
-                            {busyJobId === job.jobId && (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            )}
-                            <span>
-                              {pendingActionForJob === 'delete'
-                                ? isUr
-                                  ? 'Haan Delete'
-                                  : 'Confirm Delete'
-                                : isUr
-                                ? 'Haan Cancel'
-                                : 'Confirm Cancel'}
+                {(() => {
+                  const isExpanded = Boolean(expandedCardIds[job.jobId]);
+                  const resolvedFullAddress =
+                    escrowDetailsByJob[job.jobId]?.fullAddress ||
+                    escrowDetailsByJob[job.jobId]?.address ||
+                    job.fullAddress ||
+                    job.address ||
+                    '';
+                  const hasExtraDetails = Boolean(
+                    (job.issueDescription && job.issueDescription !== job.issueTitle) ||
+                      resolvedFullAddress ||
+                      job.voiceNoteUrl ||
+                      (Array.isArray(job.photos) && job.photos.length > 0) ||
+                      partnerNameDisplay
+                  );
+                  return (
+                    <>
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex-1 min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                            <span className="font-semibold text-[#E5C76B] tabular-nums">
+                              {job.referenceCode}
                             </span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setPendingJobActionId(null)}
-                            className="min-h-[36px] px-2.5 py-1.5 rounded-lg border border-[#D4AF37]/30 text-slate-200 text-xs font-semibold cursor-pointer"
-                          >
-                            {isUr ? 'Rehne Do' : 'Keep'}
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-2 mt-1">
-                          {canCancelJob && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingJobActionId({ jobId: job.jobId, action: 'cancel' })
-                              }
-                              className="min-h-[36px] px-3 py-1.5 rounded-lg border border-amber-400/45 text-amber-200 hover:bg-amber-950/50 text-xs font-semibold cursor-pointer transition-colors"
+                            <span aria-hidden="true">·</span>
+                            <span>{categoryLabel}</span>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={`inline-flex items-center gap-1 font-semibold ${
+                                isExpired
+                                  ? 'text-red-300'
+                                  : jobStatus === 'Completed' || job.status === 'Confirmed'
+                                  ? 'text-emerald-400'
+                                  : jobStatus === 'Cancelled'
+                                  ? 'text-slate-400'
+                                  : 'text-[#E5C76B]'
+                              }`}
                             >
-                              {isUr ? 'Cancel' : 'Cancel'}
-                            </button>
+                              {isExpired ? (
+                                <Clock className="w-3.5 h-3.5 text-red-400" />
+                              ) : jobStatus === 'Completed' || job.status === 'Confirmed' ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                              ) : jobStatus === 'Cancelled' ? (
+                                <XCircle className="w-3.5 h-3.5 text-slate-400" />
+                              ) : (
+                                <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
+                              )}
+                              <span>{statusText}</span>
+                            </span>
+                          </div>
+
+                          <h2 className="mt-1 text-base sm:text-lg font-semibold text-white truncate">
+                            {job.issueTitle}
+                          </h2>
+
+                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+                            <span
+                              className={`inline-flex items-center gap-1 tabular-nums font-medium ${
+                                isExpired ? 'text-red-200' : 'text-slate-200'
+                              }`}
+                            >
+                              <Calendar
+                                className={`w-3.5 h-3.5 ${
+                                  isExpired ? 'text-red-400' : 'text-[#D4AF37]'
+                                }`}
+                              />
+                              <span>
+                                {job.preferredDate} · {job.preferredTime}
+                              </span>
+                            </span>
+                            <span className="inline-flex items-center gap-1">
+                              <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                              <span>{formatAreaOptionLabel(job.lahoreArea, language)}</span>
+                            </span>
+                            {postedAgo && (
+                              <span className="text-slate-400">{postedAgo}</span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-right flex flex-col items-end gap-1 shrink-0">
+                          {job.status === 'Confirmed' && (job.agreedAmount || job.partnerRate) ? (
+                            <span className="text-base sm:text-lg font-extrabold text-emerald-400 tabular-nums">
+                              Rs. {(job.agreedAmount || job.partnerRate || 0).toLocaleString()}
+                            </span>
+                          ) : job.agreedAmount ? (
+                            <span className="text-base sm:text-lg font-extrabold text-[#E5C76B] tabular-nums">
+                              {formatPKR(job.agreedAmount)}
+                            </span>
+                          ) : hasPartnerRateOffer ? (
+                            <span className="text-sm font-extrabold text-[#F4E4B0] tabular-nums">
+                              Rs. {job.partnerRate}
+                            </span>
+                          ) : (
+                            <span className="text-xs font-bold text-[#F4E4B0] tabular-nums">
+                              {isUr
+                                ? `${bids.length || job.bidsCount || 0} Rates`
+                                : `${bids.length || job.bidsCount || 0} ${
+                                    (bids.length || job.bidsCount || 0) === 1 ? 'Bid' : 'Bids'
+                                  }`}
+                            </span>
                           )}
                           <button
                             type="button"
-                            onClick={() =>
-                              setPendingJobActionId({ jobId: job.jobId, action: 'delete' })
-                            }
-                            className="min-h-[36px] px-3 py-1.5 rounded-lg border border-red-500/55 text-red-200 hover:bg-red-950/55 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setExpandedCardIds((prev) => ({
+                                ...prev,
+                                [job.jobId]: !prev[job.jobId],
+                              }));
+                            }}
+                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37] hover:text-[#F4E4B0] cursor-pointer"
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                            <span>{isUr ? 'Delete' : 'Delete'}</span>
+                            <span>
+                              {isExpanded
+                                ? isUr
+                                  ? 'Chupayein'
+                                  : 'Hide Details'
+                                : isUr
+                                ? 'Tafseel Dekhein'
+                                : 'View Details'}
+                            </span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
                           </button>
                         </div>
-                      )
-                    )}
+                      </div>
 
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37] mt-1">
-                      <span>{isUr ? 'Tafseel Dekhein' : 'View Details'}</span>
-                      <ChevronRight className="w-3.5 h-3.5" />
-                    </span>
-                  </div>
-                </div>
+                      {/* Expandable Details (Description, Full Address, Voice Note, Photos, Partner/Escrow breakdown) */}
+                      {isExpanded && hasExtraDetails && (
+                        <div className="pt-2.5 border-t border-white/10 space-y-2 text-xs text-slate-300">
+                          {job.issueDescription && job.issueDescription !== job.issueTitle && (
+                            <p className="text-slate-200 leading-relaxed">{job.issueDescription}</p>
+                          )}
+                          {resolvedFullAddress && (
+                            <p className="text-slate-200 break-words">
+                              <span className="text-slate-400 font-semibold">
+                                {isUr ? 'Address: ' : 'Full Address: '}
+                              </span>
+                              {resolvedFullAddress}
+                            </p>
+                          )}
+                          {partnerNameDisplay && (
+                            <p className="inline-flex items-center gap-1.5 font-medium text-white">
+                              <UserCheck className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                              <span>Partner: {partnerNameDisplay}</span>
+                              {job.acceptedPartnerVerified && <VerifiedBadge language={language} />}
+                            </p>
+                          )}
+                          {job.agreedAmount ? (
+                            <p className="text-emerald-300 tabular-nums">
+                              20% Escrow: {formatPKR(escrowSplit.advance20Online)} · 80% after work:{' '}
+                              {formatPKR(escrowSplit.remaining80AfterWork)}
+                            </p>
+                          ) : null}
+                          {job.voiceNoteUrl && (
+                            <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-2 flex flex-wrap items-center gap-2">
+                              <Mic className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                              <audio controls src={job.voiceNoteUrl} className="flex-1 min-w-[160px] h-8" />
+                            </div>
+                          )}
+                          {Array.isArray(job.photos) && job.photos.length > 0 && (
+                            <div className="flex gap-2 overflow-x-auto pb-1">
+                              {job.photos.map((url, idx) => (
+                                <button
+                                  key={`${job.jobId}-bk-photo-${idx}`}
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setLightbox({
+                                      url,
+                                      caption: isUr
+                                        ? `Kaam Photo ${idx + 1} / ${job.photos.length}`
+                                        : `Booking Photo ${idx + 1} of ${job.photos.length}`,
+                                    });
+                                  }}
+                                  className="w-16 h-16 rounded-xl overflow-hidden border border-[#D4AF37]/35 hover:border-[#D4AF37] shrink-0 cursor-pointer"
+                                  aria-label={isUr ? `Photo ${idx + 1} bara dekhein` : `View photo ${idx + 1}`}
+                                >
+                                  <img
+                                    src={url}
+                                    alt={`Booking photo ${idx + 1}`}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {canCancelOrDelete && (
+                        pendingActionForJob && (pendingActionForJob === 'delete' || canCancelJob) ? (
+                          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              disabled={busyJobId === job.jobId}
+                              onClick={() =>
+                                void handleConfirmHandymanJobAction(job.jobId, pendingActionForJob)
+                              }
+                              className="min-h-[34px] px-3 py-1 rounded-lg bg-red-700 hover:bg-red-600 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+                            >
+                              {busyJobId === job.jobId && (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              )}
+                              <span>
+                                {pendingActionForJob === 'delete'
+                                  ? isUr
+                                    ? 'Haan Delete'
+                                    : 'Confirm Delete'
+                                  : isUr
+                                  ? 'Haan Cancel'
+                                  : 'Confirm Cancel'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPendingJobActionId(null)}
+                              className="min-h-[34px] px-2.5 py-1 rounded-lg border border-[#D4AF37]/30 text-slate-200 text-xs font-semibold cursor-pointer"
+                            >
+                              {isUr ? 'Rehne Do' : 'Keep'}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center justify-end gap-2">
+                            {canCancelJob && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setPendingJobActionId({ jobId: job.jobId, action: 'cancel' })
+                                }
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-amber-400/45 text-amber-200 hover:bg-amber-950/50 text-xs font-semibold cursor-pointer transition-colors"
+                              >
+                                {isUr ? 'Cancel' : 'Cancel'}
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingJobActionId({ jobId: job.jobId, action: 'delete' })
+                              }
+                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-500/55 text-red-200 hover:bg-red-950/55 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>{isUr ? 'Delete' : 'Delete'}</span>
+                            </button>
+                          </div>
+                        )
+                      )}
+                    </>
+                  );
+                })()}
 
                 {/* Direct Partner Rate Offer: Accept or Reject */}
                 {hasPartnerRateOffer && (
@@ -1069,20 +1105,19 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                   </div>
                 )}
 
-                {/* Chat & Offers Bar for Pre-Payment Jobs */}
-                {!isEscrowActive &&
-                  job.status !== 'cancelled' &&
+                {/* Chat & Offers Bar (Stays open on Pending, Rate Sent, and Confirmed) */}
+                {job.status !== 'cancelled' &&
                   job.status !== 'released' &&
                   !isExpired && (
                     <div className="pt-2 border-t border-white/10">
                       <button
                         type="button"
                         onClick={() => setChatJob(job)}
-                        className="w-full min-h-[52px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                        className="w-full min-h-[42px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
                       >
-                        <MessageCircle className="w-5 h-5" />
+                        <MessageCircle className="w-4 h-4" />
                         <span>
-                          {isUr ? '💬 Chat & Offers Kholein' : '💬 Chat & Offers'}
+                          {isUr ? 'Chat & Offers' : 'Chat & Offers'}
                         </span>
                         {chatSummary.pendingOffersCount > 0 && (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold tabular-nums">
@@ -1101,10 +1136,18 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
                 {/* Stage 1: Open Bids */}
                 {(job.status === 'open_for_bids' || job.status === 'Pending') && (
-                  <div className="space-y-2.5 pt-3 border-t border-white/10">
+                  <div className="space-y-2 pt-2 border-t border-white/10">
                     <p className="text-xs font-bold text-[#F4E4B0]">
                       {isUr ? `Verified Partner Bids (${bids.length})` : `Verified Partner Bids (${bids.length})`}
                     </p>
+                    {jobActionErrors[job.jobId] && (
+                      <div
+                        role="alert"
+                        className="p-2.5 rounded-xl bg-red-950/85 border border-red-500/70 text-xs font-semibold text-red-100"
+                      >
+                        {jobActionErrors[job.jobId]}
+                      </div>
+                    )}
                     {bids.length === 0 ? (
                       <p className="text-xs text-slate-400">
                         {isUr
@@ -1115,49 +1158,52 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       bids.map((bid) => (
                         <div
                           key={bid.bidId}
-                          className="rounded-xl bg-[#131620] border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                          className="rounded-xl bg-[#131620] border border-white/10 p-2.5 sm:p-3 flex flex-wrap items-center justify-between gap-2.5"
                         >
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-white">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs sm:text-sm font-bold text-white">
                                 {bid.partnerDisplayName}
                               </span>
                               {bid.partnerVerified && <VerifiedBadge language={language} />}
-                              <span className="text-xs text-amber-300 font-semibold tabular-nums">
-                                ★ {bid.partnerRating.toFixed(1)} ({bid.partnerReviewsCount})
+                              <span className="text-[11px] text-amber-300 font-semibold tabular-nums">
+                                ★ {bid.partnerRating.toFixed(1)}
                               </span>
                             </div>
-                            <p className="text-xs text-slate-300">
-                              {isUr ? 'Visit waqt' : 'Visit'}: {bid.visitTime}
-                              {bid.note ? ` · "${bid.note}"` : ''}
-                            </p>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <span className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                          <div className="flex items-center gap-2.5 shrink-0">
+                            <span className="text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums">
                               {formatPKR(bid.bidAmount)}
                             </span>
-                            <button
-                              type="button"
-                              disabled={actionBusyId === bid.bidId}
-                              onClick={() =>
-                                void runHandymanAction(
-                                  bid.bidId,
-                                  () => customerAcceptBid(job, bid),
-                                  isUr
-                                    ? 'Bid qubool ho gayi aur 30 minute ke liye lock hai. Partner kholne ke liye neeche Escrow mein payment karein.'
-                                    : 'Bid accepted & locked for 30 minutes. Pay into App Escrow below to unlock partner.'
-                                )
-                              }
-                              className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer"
-                            >
-                              {actionBusyId === bid.bidId
-                                ? isUr
-                                  ? 'Lock ho raha hai...'
-                                  : 'Locking...'
-                                : isUr
-                                ? 'Bid Qubool Karein'
-                                : 'Accept Bid'}
-                            </button>
+                            {bid.status === 'accepted' ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-xs font-bold">
+                                Accepted
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={actionBusyId === bid.bidId}
+                                onClick={() =>
+                                  void runHandymanAction(
+                                    bid.bidId,
+                                    () => customerAcceptBid(job, bid),
+                                    isUr
+                                      ? 'Bid qubool ho gayi aur booking Confirm ho gayi!'
+                                      : 'Bid accepted! Booking is now Confirmed.',
+                                    job.jobId
+                                  )
+                                }
+                                className="min-h-[36px] px-3.5 py-1 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                              >
+                                {actionBusyId === bid.bidId
+                                  ? isUr
+                                    ? 'Confirm ho raha hai...'
+                                    : 'Accepting...'
+                                  : isUr
+                                  ? 'Bid Qubool Karein'
+                                  : 'Accept Bid'}
+                              </button>
+                            )}
                           </div>
                         </div>
                       ))
@@ -1237,10 +1283,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           }
                           className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
                         >
-                          {actionBusyId === job.jobId && (
+                          {actionBusyId === job.jobId ? (
                             <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <CheckCircle2 className="w-4 h-4" />
                           )}
-                          <span>✅ Confirm Booking Now</span>
+                          <span>Confirm Booking Now</span>
                         </button>
                       </div>
                     ) : (
@@ -1326,9 +1374,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               ? isUr
                                 ? 'Confirm ho raha hai...'
                                 : 'Confirming Booking...'
-                              : isUr
-                              ? `✅ Pay & Confirm (${formatPKR(escrowSplit.advance20Online)})`
-                              : `✅ Pay & Confirm (${formatPKR(escrowSplit.advance20Online)})`}
+                              : `Pay & Confirm (${formatPKR(escrowSplit.advance20Online)})`}
                           </span>
                         </button>
                       </div>
@@ -1345,8 +1391,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           href={`tel:${partnerPhoneClean}`}
                           className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
                         >
-                          <Phone className="w-5 h-5" />
-                          <span>📞 Call {partnerNameDisplay || 'Worker'}</span>
+                          <Phone className="w-4 h-4" />
+                          <span>Call {partnerNameDisplay || 'Worker'}</span>
                         </a>
                         <a
                           href={`https://wa.me/${partnerWaDigits}?text=${encodeURIComponent(
@@ -1354,10 +1400,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           )}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="w-full min-h-[52px] px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
+                          className="w-full min-h-[42px] px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
-                          <MessageCircle className="w-5 h-5" />
-                          <span>💬 WhatsApp {partnerNameDisplay || 'Worker'}</span>
+                          <MessageCircle className="w-4 h-4" />
+                          <span>WhatsApp {partnerNameDisplay || 'Worker'}</span>
                         </a>
                       </div>
                     )}
@@ -1366,12 +1412,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       <button
                         type="button"
                         onClick={() => setChatJob(job)}
-                        className="w-full min-h-[52px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <MessageCircle className="w-5 h-5" />
-                        <span>{isUr ? '💬 Partner Chat' : '💬 Chat with Worker'}</span>
+                        <MessageCircle className="w-4 h-4" />
+                        <span>{isUr ? 'Partner Chat' : 'Chat with Worker'}</span>
                         {chatSummary.unreadCount > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-extrabold tabular-nums">
+                          <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
                             {chatSummary.unreadCount}
                           </span>
                         )}
@@ -1762,11 +1808,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
             return (
               <article
                 key={booking.id}
-                className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-5 sm:p-6 transition-colors hover:border-[#D4AF37]/45"
+                className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-3.5 sm:p-4 transition-colors hover:border-[#D4AF37]/45"
               >
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className="flex-1 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-sm text-slate-400">
+                    <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
                       <span className="font-semibold text-[#E5C76B] tabular-nums">
                         {booking.referenceCode}
                       </span>
@@ -1782,10 +1828,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             : 'text-slate-400'
                         }`}
                       >
-                        {isUpcoming && <Clock className="w-4 h-4 text-[#D4AF37]" />}
-                        {isCompleted && <CheckCircle2 className="w-4 h-4 text-emerald-400" />}
+                        {isUpcoming && <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />}
+                        {isCompleted && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
                         {!isUpcoming && !isCompleted && (
-                          <XCircle className="w-4 h-4 text-slate-400" />
+                          <XCircle className="w-3.5 h-3.5 text-slate-400" />
                         )}
                         <span>{formatStatusLabel(booking.status, language)}</span>
                       </span>
@@ -1795,9 +1841,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1 font-semibold text-[#E5C76B]">
                             {booking.workerProgress === 'On the Way' ? (
-                              <Truck className="w-4 h-4" />
+                              <Truck className="w-3.5 h-3.5" />
                             ) : (
-                              <Wrench className="w-4 h-4" />
+                              <Wrench className="w-3.5 h-3.5" />
                             )}
                             <span>
                               {formatProgressLabel(booking.workerProgress || '', language)}
@@ -1807,67 +1853,77 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       )}
                     </div>
 
-                    <h2 className="mt-1.5 text-xl font-semibold text-white">
+                    <h2 className="mt-1 text-base sm:text-lg font-semibold text-white truncate">
                       {displayServiceName}
                     </h2>
 
-                    <div className="mt-2.5 flex flex-col sm:flex-row sm:items-center flex-wrap gap-2 sm:gap-5 text-sm text-slate-300">
-                      <span className="inline-flex items-center gap-1.5 tabular-nums">
-                        <Calendar className="w-4 h-4 text-[#D4AF37]" />
-                        {booking.date} {isUr ? 'waqt' : 'at'} {booking.timeSlot}
+                    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <Calendar className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        {booking.date} · {booking.timeSlot}
                       </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                        <span className="truncate max-w-xs sm:max-w-sm">
-                          {booking.address}
-                        </span>
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                        <span>{booking.address?.split(',').slice(-1)[0]?.trim() || 'Lahore'}</span>
                       </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <CreditCard className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                        <span>
-                          {formatPaymentMethodLabel(booking.paymentMethod, language)} ·{' '}
-                          {formatPaymentStatusLabel(booking.paymentStatus, language)}
-                        </span>
+                      <span className="inline-flex items-center gap-1">
+                        <CreditCard className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                        <span>{formatPaymentStatusLabel(booking.paymentStatus, language)}</span>
                       </span>
-                      {booking.assignedWorker ? (() => {
-                        const normalized = booking.assignedWorker.trim().toLowerCase();
-                        const isWorkerVerified =
-                          booking.assignedWorkerVerified === true ||
-                          activeWorkers.some(
-                            (w) =>
-                              w.active &&
-                              w.name.trim().toLowerCase() === normalized
-                          );
-                        return (
-                          <span className="inline-flex items-center gap-1.5 font-medium text-white flex-wrap">
-                            <UserCheck className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                            <span>
-                              {isUr ? 'Partner' : 'Partner'}: {booking.assignedWorker}
-                            </span>
-                            {isWorkerVerified && <VerifiedBadge language={language} />}
-                          </span>
-                        );
-                      })() : isUpcoming ? (
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-[#F4E4B0] flex-wrap">
-                          <Clock className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                          <span>
-                            {booking.workerAssignmentStatus ===
-                            'Pending Confirmation / Auto-Assign Queue'
-                              ? isUr
-                                ? 'Tasdeeq Baqi Hai (15 minute mein partner tay ho jayega)'
-                                : 'Pending Confirmation · Auto-Assign Queue (Confirming within 15 min)'
-                              : isUr
-                              ? 'Admin Tasdeeq Baqi — Hamari team jald tasdeeq shuda partner tay karegi'
-                              : 'Pending Admin Confirmation — Our team will confirm a verified partner shortly'}
-                          </span>
-                        </span>
-                      ) : null}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedBookingIds((prev) => ({
+                            ...prev,
+                            [booking.id]: !prev[booking.id],
+                          }))
+                        }
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37] hover:text-[#F4E4B0] cursor-pointer"
+                      >
+                        <span>{expandedBookingIds[booking.id] ? 'Hide Details' : 'View Details'}</span>
+                        {expandedBookingIds[booking.id] ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
                     </div>
 
-                    {booking.notes && (
-                      <p className="mt-2.5 text-sm text-slate-400">
-                        {isUr ? 'Tafseel' : 'Notes'}: {booking.notes}
-                      </p>
+                    {expandedBookingIds[booking.id] && (
+                      <div className="mt-2 pt-2 border-t border-white/10 space-y-1 text-xs text-slate-300">
+                        {booking.address && (
+                          <p className="break-words">
+                            <span className="text-slate-400 font-semibold">Full Address: </span>
+                            {booking.address}
+                          </p>
+                        )}
+                        <p>
+                          <span className="text-slate-400 font-semibold">Payment: </span>
+                          {formatPaymentMethodLabel(booking.paymentMethod, language)} ·{' '}
+                          {formatPaymentStatusLabel(booking.paymentStatus, language)}
+                        </p>
+                        {booking.assignedWorker && (
+                          <p className="inline-flex items-center gap-1.5 font-medium text-white flex-wrap">
+                            <UserCheck className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                            <span>Partner: {booking.assignedWorker}</span>
+                            {(booking.assignedWorkerVerified === true ||
+                              activeWorkers.some(
+                                (w) =>
+                                  w.active &&
+                                  w.name.trim().toLowerCase() ===
+                                    booking.assignedWorker!.trim().toLowerCase()
+                              )) && <VerifiedBadge language={language} />}
+                          </p>
+                        )}
+                        {booking.notes && (
+                          <p className="text-slate-300">
+                            <span className="text-slate-400 font-semibold">
+                              {isUr ? 'Tafseel: ' : 'Notes: '}
+                            </span>
+                            {booking.notes}
+                          </p>
+                        )}
+                      </div>
                     )}
                   </div>
 
@@ -2417,7 +2473,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     >
                       <MessageCircle className="w-5 h-5" />
                       <span>
-                        {isUr ? '💬 Chat & Offers Kholein' : '💬 Open Chat & Offers'}
+                        {isUr ? 'Chat & Offers Kholein' : 'Open Chat & Offers'}
                       </span>
                       {(chatUnreadByJob[detailJob.jobId]?.pendingOffersCount || 0) > 0 && (
                         <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold tabular-nums">
@@ -2441,10 +2497,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                             <a
                               href={`tel:${phone}`}
-                              className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                              className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                             >
-                              <Phone className="w-5 h-5" />
-                              <span>📞 Call {name}</span>
+                              <Phone className="w-4 h-4" />
+                              <span>Call {name}</span>
                             </a>
                             <a
                               href={`https://wa.me/${phone
@@ -2454,10 +2510,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               )}`}
                               target="_blank"
                               rel="noreferrer"
-                              className="w-full min-h-[52px] px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                              className="w-full min-h-[44px] px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                             >
-                              <MessageCircle className="w-5 h-5" />
-                              <span>💬 WhatsApp {name}</span>
+                              <MessageCircle className="w-4 h-4" />
+                              <span>WhatsApp {name}</span>
                             </a>
                           </div>
                         );
@@ -2470,6 +2526,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                   <h3 className="text-xs font-bold uppercase tracking-wide text-[#F4E4B0] tabular-nums">
                     {isUr ? `Bids (${detailBids.length})` : `Bids (${detailBids.length})`}
                   </h3>
+                  {jobActionErrors[detailJob.jobId] && (
+                    <div
+                      role="alert"
+                      className="p-2.5 rounded-xl bg-red-950/80 border border-red-500/70 text-xs font-semibold text-red-100"
+                    >
+                      {jobActionErrors[detailJob.jobId]}
+                    </div>
+                  )}
 
                   {detailHasPartnerRate && (
                     <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/55 p-4 flex flex-wrap items-center justify-between gap-3">
@@ -2501,7 +2565,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               },
                               isUr
                                 ? 'Rate manzoor ho gaya! Booking confirm karne ke liye 20% Escrow payment jama karein.'
-                                : 'Rate accepted! Please complete the 20% Escrow payment to confirm your booking.'
+                                : 'Rate accepted! Please complete the 20% Escrow payment to confirm your booking.',
+                              detailJob.jobId
                             )
                           }
                           className="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
@@ -2584,16 +2649,17 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                     bid.bidId,
                                     () => customerAcceptBid(detailJob, bid),
                                     isUr
-                                      ? 'Bid qubool ho gayi aur 30 minute ke liye lock hai. Partner kholne ke liye Escrow mein payment karein.'
-                                      : 'Bid accepted & locked for 30 minutes. Pay into App Escrow to unlock partner.'
+                                      ? 'Bid qubool ho gayi aur booking Confirm ho gayi!'
+                                      : 'Bid accepted! Booking is now Confirmed.',
+                                    detailJob.jobId
                                   )
                                 }
                                 className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-60"
                               >
                                 {actionBusyId === bid.bidId
                                   ? isUr
-                                    ? 'Lock ho raha hai...'
-                                    : 'Locking...'
+                                    ? 'Confirm ho raha hai...'
+                                    : 'Accepting...'
                                   : isUr
                                   ? 'Bid Qubool Karein'
                                   : 'Accept Bid'}

@@ -2830,6 +2830,9 @@ export async function customerAcceptBid(
   job: ServiceJobRequest,
   bid: ServiceJobBid
 ): Promise<void> {
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
   const lockExpiresAt = new Date(
     Date.now() + BID_LOCK_DURATION_MINUTES * 60 * 1000
   ).toISOString();
@@ -2842,13 +2845,11 @@ export async function customerAcceptBid(
     updatedAt: serverTimestamp(),
   });
   batch.update(doc(db, 'service_job_requests', job.jobId), {
-    status: 'bid_accepted_awaiting_escrow',
+    status: 'Confirmed',
     acceptedBidId: bid.bidId,
     acceptedPartnerUid: bid.partnerUid,
     acceptedPartnerName: bid.partnerDisplayName,
-    acceptedPartnerVerified: bid.partnerVerified,
-    workerId: bid.partnerUid,
-    workerName: bid.partnerDisplayName,
+    acceptedPartnerVerified: Boolean(bid.partnerVerified),
     partnerId: bid.partnerUid,
     partnerName: bid.partnerDisplayName,
     baseBidAmount: bid.bidAmount,
@@ -2867,6 +2868,37 @@ export async function customerAcceptBid(
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_job_requests/${job.jobId}`);
+  }
+
+  // Best-effort sync for extended worker alias fields when deployed rules allow them
+  try {
+    await updateDoc(doc(db, 'service_job_requests', job.jobId), {
+      workerId: bid.partnerUid,
+      workerName: bid.partnerDisplayName,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking on databases whose deployed rules omit workerId/workerName
+  }
+
+  // Best-effort reject competing pending bids
+  try {
+    const allBidsSnap = await getDocs(
+      collection(db, 'service_job_requests', job.jobId, 'bids')
+    );
+    const bidsBatch = writeBatch(db);
+    let hasOtherBids = false;
+    allBidsSnap.docs.forEach((d) => {
+      if (d.id !== bid.bidId && d.data().status === 'pending') {
+        bidsBatch.update(d.ref, { status: 'rejected', updatedAt: serverTimestamp() });
+        hasOtherBids = true;
+      }
+    });
+    if (hasOtherBids) {
+      await bidsBatch.commit();
+    }
+  } catch {
+    // Non-blocking
   }
 }
 
@@ -3367,17 +3399,13 @@ export async function customerAcceptJobChatOffer(input: {
   const jobRef = doc(db, 'service_job_requests', input.job.jobId);
   const cleanPartnerPhone = (input.partnerPhone || '').trim();
   const jobUpdatePayload = {
-    status: SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
+    status: 'Confirmed',
     escrowStatus: 'not_funded',
     agreedAmount: cleanAmount,
     baseBidAmount: cleanAmount,
     partnerRate: cleanAmount,
-    workerId: input.partnerUid,
-    workerName: input.partnerName,
-    workerPhone: cleanPartnerPhone,
     acceptedPartnerUid: input.partnerUid,
     acceptedPartnerName: input.partnerName,
-    acceptedPartnerPhone: cleanPartnerPhone,
     acceptedPartnerVerified: true,
     partnerId: input.partnerUid,
     partnerName: input.partnerName,
@@ -3396,6 +3424,19 @@ export async function customerAcceptJobChatOffer(input: {
     await updateDoc(jobRef, jobUpdatePayload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_job_requests/${input.job.jobId}`);
+  }
+
+  // Best-effort sync for extended worker alias fields when deployed rules allow them
+  try {
+    await updateDoc(jobRef, {
+      workerId: input.partnerUid,
+      workerName: input.partnerName,
+      workerPhone: cleanPartnerPhone,
+      acceptedPartnerPhone: cleanPartnerPhone,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-blocking on databases whose deployed rules omit workerId/workerName/phone fields
   }
 
   // 2. Mark accepted offer in chat_messages and/or bids subcollection

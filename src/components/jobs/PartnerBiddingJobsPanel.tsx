@@ -4,6 +4,8 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Clock,
   DollarSign,
   Home,
@@ -128,6 +130,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [checkingApproval, setCheckingApproval] = useState(false);
   const [toastAlert, setToastAlert] = useState<string | null>(null);
   const [newlyConfirmedCount, setNewlyConfirmedCount] = useState(0);
+  const [expandedJobIds, setExpandedJobIds] = useState<Record<string, boolean>>({});
 
   const [chatUnreadByJob, setChatUnreadByJob] = useState<Record<string, JobChatUnreadSummary>>({});
 
@@ -647,18 +650,21 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
               job.status === 'released' ||
               (job.status || '').toLowerCase() === 'completed';
 
+            const isExpanded = Boolean(expandedJobIds[`conf-${job.jobId}`]);
+            const hasDetails = Boolean(job.issueDescription || canViewPrivateContact || job.photos.length > 0 || job.voiceNoteUrl);
+
             return (
               <article
                 key={`confirmed-${job.jobId}`}
-                className="rounded-2xl bg-[#0B0D13] border border-emerald-500/45 p-5 space-y-3.5 shadow-[0_8px_24px_rgba(16,185,129,0.08)]"
+                className="rounded-2xl bg-[#0B0D13] border border-emerald-500/45 p-3.5 sm:p-4 space-y-2.5 shadow-[0_6px_18px_rgba(16,185,129,0.06)]"
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
                       <span className="text-[#E5C76B] tabular-nums">{job.referenceCode}</span>
                       <span className="text-slate-600">·</span>
                       <span className="text-slate-300">{categoryLabel}</span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[11px] font-extrabold">
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[10px] font-extrabold">
                         {isJobCompleted
                           ? 'Completed'
                           : job.status === 'in_progress'
@@ -668,241 +674,240 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           : 'Payment Waiting'}
                       </span>
                     </div>
-                    <h3 className="text-base sm:text-lg font-bold text-white mt-1 leading-snug">
+                    <h3 className="text-sm sm:text-base font-bold text-white mt-0.5 leading-snug">
                       {job.issueTitle}
                     </h3>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300 mt-0.5">
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-[#D4AF37]" />
+                        {formatAreaOptionLabel(job.lahoreArea, language)}
+                      </span>
+                      <span className="inline-flex items-center gap-1 tabular-nums">
+                        <Clock className="w-3 h-3 text-[#D4AF37]" />
+                        {job.preferredDate} · {job.preferredTime}
+                      </span>
+                    </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <span className="block text-base sm:text-lg font-extrabold text-emerald-400 tabular-nums">
+                    <span className="block text-sm sm:text-base font-extrabold text-emerald-400 tabular-nums">
                       Rs. {confirmedAmount}
                     </span>
-                    <span className="block text-[11px] text-slate-400">
-                      {formatAreaOptionLabel(job.lahoreArea, language)}
+                    <span className="block text-[10px] text-slate-400 tabular-nums">
+                      80%: {formatPKR(split.partnerPayout)}
                     </span>
                   </div>
                 </div>
 
-                {job.issueDescription && (
-                  <p className="text-sm text-slate-200 leading-relaxed">{job.issueDescription}</p>
-                )}
+                {isExpanded && hasDetails && (
+                  <div className="rounded-xl bg-[#131620] border border-emerald-500/25 p-3 space-y-2.5 text-xs">
+                    {job.issueDescription && (
+                      <p className="text-slate-200 leading-relaxed">{job.issueDescription}</p>
+                    )}
 
-                {canViewPrivateContact ? (
-                  <div className="rounded-xl bg-[#131620] border border-emerald-500/35 p-3.5 space-y-2.5 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="flex items-center gap-1.5 font-bold text-white">
-                        <User className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                    {canViewPrivateContact ? (
+                      <div className="space-y-1.5 pt-1 border-t border-white/10">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 font-bold text-white">
+                            <User className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                            <span>
+                              Customer:{' '}
+                              <span className="text-[#F4E4B0] font-extrabold">
+                                {job.customerName || job.customerFullName || customerFirstName}
+                              </span>
+                            </span>
+                          </div>
+                          {privatePhone ? (
+                            <span className="text-emerald-300 font-extrabold tabular-nums">
+                              {privatePhone}
+                            </span>
+                          ) : (
+                            <span className="text-[11px] text-slate-500 italic">
+                              {isUr ? 'Phone number darj nahi' : 'Phone not provided'}
+                            </span>
+                          )}
+                        </div>
+
+                        {privateAddress && (
+                          <div className="flex items-start gap-1.5 text-slate-200">
+                            <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0 mt-0.5" />
+                            <div className="min-w-0 flex-1">
+                              <span className="text-slate-400 text-[10px] font-semibold mr-1">
+                                Full Address:
+                              </span>
+                              <span className="font-semibold text-white break-words">{privateAddress}</span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="text-[11px] text-slate-300 flex items-center gap-1.5">
+                        <Lock className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
                         <span>
-                          Customer:{' '}
-                          <span className="text-[#F4E4B0] font-extrabold">
-                            {job.customerName || job.customerFullName || customerFirstName}
-                          </span>
+                          Customer phone & full address unlock only after payment verification.
                         </span>
-                      </div>
-                      {privatePhone ? (
-                        <span className="text-emerald-300 font-extrabold tabular-nums">
-                          {privatePhone}
-                        </span>
-                      ) : (
-                        <span className="text-[11px] text-slate-500 italic">
-                          {isUr ? 'Phone number darj nahi' : 'Phone not provided'}
-                        </span>
-                      )}
-                    </div>
-
-                    {privateAddress && (
-                      <div className="flex items-start gap-1.5 pt-2 border-t border-white/10 text-slate-200">
-                        <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
-                        <div className="min-w-0 flex-1">
-                          <span className="text-slate-400 block text-[11px] font-semibold">
-                            {isUr ? 'Mukammal Pata (Full Address):' : 'Full Address:'}
-                          </span>
-                          <span className="font-semibold text-white break-words">{privateAddress}</span>
-                        </div>
                       </div>
                     )}
-                  </div>
-                ) : (
-                  <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/25 p-3 text-xs text-slate-300 flex items-center gap-2">
-                    <Lock className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                    <span>
-                      {isUr
-                        ? `Area: ${formatAreaOptionLabel(job.lahoreArea, language)}. Customer phone aur poora pata payment verify hone ke baad khulega.`
-                        : `Area: ${formatAreaOptionLabel(job.lahoreArea, language)}. Customer phone & full address unlock only after payment verification.`}
-                    </span>
+
+                    {job.voiceNoteUrl && (
+                      <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 p-2 flex items-center gap-2">
+                        <Mic className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                        <audio controls src={job.voiceNoteUrl} className="w-full h-7" />
+                      </div>
+                    )}
+
+                    {job.photos.length > 0 && (
+                      <div className="flex gap-2 overflow-x-auto pb-1">
+                        {job.photos.map((url: string, idx: number) => (
+                          <button
+                            key={`${job.jobId}-conf-p-${idx}`}
+                            type="button"
+                            onClick={() =>
+                              setLightbox({
+                                url,
+                                caption: `${job.referenceCode} · Photo ${idx + 1} / ${job.photos.length}`,
+                              })
+                            }
+                            className="w-16 h-16 rounded-lg overflow-hidden border border-emerald-500/40 hover:border-emerald-400 shrink-0 cursor-pointer group"
+                          >
+                            <img
+                              src={url}
+                              alt={`Confirmed task ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {!isJobCompleted && isEscrowConfirmed && (
+                      <p className="text-slate-400 tabular-nums text-[11px] pt-1 border-t border-white/10">
+                        Total: {formatPKR(split.grossAmount)} · Partner 80%: {formatPKR(split.partnerPayout)} · 20% Escrow: {formatPKR(adv.advance20Online)}
+                      </p>
+                    )}
                   </div>
                 )}
 
-                <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
-                  <span className="inline-flex items-center gap-1">
-                    <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    {formatAreaOptionLabel(job.lahoreArea, language)}
-                  </span>
-                  <span className="inline-flex items-center gap-1 tabular-nums">
-                    <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
-                    {job.preferredDate} · {job.preferredTime}
-                  </span>
-                </div>
+                {isJobCompleted && (
+                  <div className="rounded-xl bg-gradient-to-r from-emerald-950/80 to-[#121622] border border-emerald-500/40 p-2.5">
+                    <div className="grid grid-cols-3 gap-2 text-center">
+                      <div className="rounded-lg bg-black/40 p-1.5">
+                        <p className="text-[9px] text-slate-400 font-bold uppercase">Total</p>
+                        <p className="text-xs font-extrabold text-white tabular-nums">{formatPKR(split.grossAmount)}</p>
+                      </div>
+                      <div className="rounded-lg bg-emerald-950/90 border border-emerald-500/40 p-1.5">
+                        <p className="text-[9px] text-emerald-300 font-bold uppercase">Partner 80%</p>
+                        <p className="text-xs font-extrabold text-emerald-300 tabular-nums">{formatPKR(split.partnerPayout)}</p>
+                      </div>
+                      <div className="rounded-lg bg-black/40 p-1.5">
+                        <p className="text-[9px] text-amber-300 font-bold uppercase">App 20%</p>
+                        <p className="text-xs font-extrabold text-[#E5C76B] tabular-nums">{formatPKR(split.platformFee)}</p>
+                      </div>
+                    </div>
+                  </div>
+                )}
 
-                {job.photos.length > 0 && (
-                  <div className="flex gap-2 overflow-x-auto pb-1">
-                    {job.photos.map((url: string, idx: number) => (
-                      <button
-                        key={`${job.jobId}-conf-p-${idx}`}
-                        type="button"
-                        onClick={() =>
-                          setLightbox({
-                            url,
-                            caption: `${job.referenceCode} · Photo ${idx + 1} / ${job.photos.length}`,
-                          })
-                        }
-                        className="w-16 h-16 rounded-xl overflow-hidden border border-emerald-500/40 hover:border-emerald-400 shrink-0 cursor-pointer group"
+                {/* Compact Main Action Buttons */}
+                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setChatJob(job)}
+                    className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-[#D4AF37]/50 hover:bg-[#1A2030] text-[#F4E4B0] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <MessageCircle className="w-4 h-4 text-[#D4AF37]" />
+                    <span>{isUr ? 'Chat with Customer' : 'Chat'}</span>
+                    {chatUnread > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
+                        {chatUnread}
+                      </span>
+                    )}
+                  </button>
+
+                  {isEscrowConfirmed && privatePhone && (
+                    <>
+                      <a
+                        href={`tel:${privatePhone}`}
+                        className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
-                        <img
-                          src={url}
-                          alt={`Confirmed task ${idx + 1}`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover transition-transform group-hover:scale-105"
-                        />
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {isEscrowConfirmed && (
-                  <div className="space-y-2.5 pt-2 border-t border-white/10">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {privatePhone ? (
-                        <a
-                          href={`tel:${privatePhone}`}
-                          className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
-                        >
-                          <Phone className="w-5 h-5" />
-                          <span>{isUr ? '📞 Call Customer' : '📞 Call Customer'}</span>
-                        </a>
-                      ) : (
-                        <div className="w-full min-h-[52px] px-4 rounded-xl bg-slate-800/80 text-slate-400 font-bold text-xs inline-flex items-center justify-center gap-2">
-                          <Phone className="w-4 h-4" />
-                          <span>Phone Unavailable</span>
-                        </div>
-                      )}
-                      {privatePhone ? (
-                        <a
-                          href={`https://wa.me/${privatePhone.replace(/\D/g, '')}?text=${encodeURIComponent(`Salam, I am your LahoreTask service partner for booking ${job.referenceCode}.`)}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="w-full min-h-[52px] px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
-                        >
-                          <MessageCircle className="w-5 h-5" />
-                          <span>💬 WhatsApp Customer</span>
-                        </a>
-                      ) : (
-                        <div className="w-full min-h-[52px] px-4 rounded-xl bg-slate-800/80 text-slate-400 font-bold text-xs inline-flex items-center justify-center gap-2">
-                          <MessageCircle className="w-4 h-4" />
-                          <span>WhatsApp Unavailable</span>
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      {!isJobCompleted && job.status !== 'in_progress' && (
-                        <button
-                          type="button"
-                          disabled={busyId === `${job.jobId}-start`}
-                          onClick={async () => {
-                            setBusyId(`${job.jobId}-start`);
-                            try {
-                              await partnerDirectStartJob(job.jobId);
-                              setInfoMsg(isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!');
-                            } catch (e) {
-                              setErrorMsg(e instanceof Error ? e.message : 'Error starting job');
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
-                          className="w-full min-h-[52px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
-                        >
-                          {busyId === `${job.jobId}-start` ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
-                          <span>{isUr ? '▶ Start Job' : '▶ Start Job'}</span>
-                        </button>
-                      )}
-                      {job.status === 'in_progress' && (
-                        <div className="w-full min-h-[52px] px-4 rounded-xl bg-blue-950/80 border border-blue-500/50 text-blue-200 font-extrabold text-sm inline-flex items-center justify-center gap-2">
-                          <Play className="w-5 h-5 text-blue-400" />
-                          <span>▶ Job In Progress</span>
-                        </div>
-                      )}
-                      {!isJobCompleted ? (
-                        <button
-                          type="button"
-                          disabled={busyId === `${job.jobId}-complete`}
-                          onClick={async () => {
-                            setBusyId(`${job.jobId}-complete`);
-                            try {
-                              const cSplit = await partnerDirectCompleteJob(job);
-                              setInfoMsg(
-                                isUr
-                                  ? `Kaam mukammal! Total: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                  : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                              );
-                            } catch (e) {
-                              setErrorMsg(e instanceof Error ? e.message : 'Error completing job');
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
-                          className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
-                        >
-                          {busyId === `${job.jobId}-complete` ? <Loader2 className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />}
-                          <span>{isUr ? '✅ Complete Job' : '✅ Complete Job'}</span>
-                        </button>
-                      ) : (
-                        <div className="sm:col-span-2 w-full min-h-[52px] px-4 rounded-xl bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 font-extrabold text-sm inline-flex items-center justify-center gap-2">
-                          <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                          <span>✅ Job Completed</span>
-                        </div>
-                      )}
-                    </div>
-
-                    {isJobCompleted && (
-                      <div className="rounded-xl bg-gradient-to-r from-emerald-950/80 to-[#121622] border-2 border-emerald-500/50 p-3.5 space-y-2">
-                        <div className="grid grid-cols-3 gap-2 text-center">
-                          <div className="rounded-lg bg-black/40 p-2">
-                            <p className="text-[10px] text-slate-400 font-bold uppercase">Total</p>
-                            <p className="text-sm font-extrabold text-white tabular-nums mt-0.5">{formatPKR(split.grossAmount)}</p>
-                          </div>
-                          <div className="rounded-lg bg-emerald-950/90 border border-emerald-500/40 p-2">
-                            <p className="text-[10px] text-emerald-300 font-bold uppercase">Partner 80%</p>
-                            <p className="text-sm font-extrabold text-emerald-300 tabular-nums mt-0.5">{formatPKR(split.partnerPayout)}</p>
-                          </div>
-                          <div className="rounded-lg bg-black/40 p-2">
-                            <p className="text-[10px] text-amber-300 font-bold uppercase">App 20%</p>
-                            <p className="text-sm font-extrabold text-[#E5C76B] tabular-nums mt-0.5">{formatPKR(split.platformFee)}</p>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => setChatJob(job)}
-                  className="w-full min-h-[52px] px-4 rounded-xl bg-[#131620] border border-[#D4AF37]/50 hover:bg-[#1A2030] text-[#F4E4B0] font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                >
-                  <MessageCircle className="w-5 h-5 text-[#D4AF37]" />
-                  <span>{isUr ? '💬 Chat with Customer' : '💬 Chat with Customer'}</span>
-                  {chatUnread > 0 && (
-                    <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-extrabold tabular-nums">
-                      {chatUnread}
-                    </span>
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>Call</span>
+                      </a>
+                      <a
+                        href={`https://wa.me/${privatePhone.replace(/\D/g, '')}?text=${encodeURIComponent(`Salam, I am your LahoreTask service partner for booking ${job.referenceCode}.`)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="min-h-[38px] px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </a>
+                    </>
                   )}
-                </button>
 
-                {!isJobCompleted && isEscrowConfirmed && (
-                  <p className="text-slate-400 tabular-nums text-[11px]">
-                    Total: {formatPKR(split.grossAmount)} · Partner 80%: {formatPKR(split.partnerPayout)} · 20% Escrow: {formatPKR(adv.advance20Online)}
-                  </p>
-                )}
+                  {isEscrowConfirmed && !isJobCompleted && job.status !== 'in_progress' && (
+                    <button
+                      type="button"
+                      disabled={busyId === `${job.jobId}-start`}
+                      onClick={async () => {
+                        setBusyId(`${job.jobId}-start`);
+                        try {
+                          await partnerDirectStartJob(job.jobId);
+                          setInfoMsg(isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!');
+                        } catch (e) {
+                          setErrorMsg(e instanceof Error ? e.message : 'Error starting job');
+                        } finally {
+                          setBusyId(null);
+                        }
+                      }}
+                      className="min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      {busyId === `${job.jobId}-start` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                      <span>Start Job</span>
+                    </button>
+                  )}
+
+                  {isEscrowConfirmed && !isJobCompleted && (
+                    <button
+                      type="button"
+                      disabled={busyId === `${job.jobId}-complete`}
+                      onClick={async () => {
+                        setBusyId(`${job.jobId}-complete`);
+                        try {
+                          const cSplit = await partnerDirectCompleteJob(job);
+                          setInfoMsg(
+                            isUr
+                              ? `Kaam mukammal! Total: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                              : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                          );
+                        } catch (e) {
+                          setErrorMsg(e instanceof Error ? e.message : 'Error completing job');
+                        } finally {
+                          setBusyId(null);
+                        }
+                      }}
+                      className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      {busyId === `${job.jobId}-complete` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                      <span>Complete Job</span>
+                    </button>
+                  )}
+
+                  {hasDetails && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedJobIds((prev) => ({
+                          ...prev,
+                          [`conf-${job.jobId}`]: !prev[`conf-${job.jobId}`],
+                        }))
+                      }
+                      className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
+                    >
+                      {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                    </button>
+                  )}
+                </div>
               </article>
             );
           })}
@@ -1053,16 +1058,19 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   const postedAgo = formatTimeAgo(job.createdAt, isUr);
                   const pendingChatUnread = chatUnreadByJob[job.jobId]?.unreadCount || 0;
 
+                  const isExpanded = Boolean(expandedJobIds[`open-${job.jobId}`]);
+                  const hasDetails = Boolean(job.issueDescription || job.voiceNoteUrl || job.photos.length > 0);
+
                   return (
                     <article
                       key={job.jobId}
-                      className={`rounded-2xl bg-[#0B0D13] p-5 flex flex-col justify-between gap-3.5 border ${
+                      className={`rounded-2xl bg-[#0B0D13] p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 border ${
                         skillMatch
-                          ? 'border-[#D4AF37]/45 shadow-[0_8px_24px_rgba(212,175,55,0.08)]'
+                          ? 'border-[#D4AF37]/45 shadow-[0_6px_18px_rgba(212,175,55,0.06)]'
                           : 'border-[#D4AF37]/30'
                       }`}
                     >
-                      <div className="space-y-3">
+                      <div className="space-y-2">
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
@@ -1074,81 +1082,101 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                 Pending
                               </span>
                             </div>
-                            <h2 className="text-base sm:text-lg font-bold text-white mt-1 leading-snug">
+                            <h2 className="text-sm sm:text-base font-bold text-white mt-0.5 leading-snug">
                               {job.issueTitle}
                             </h2>
                           </div>
-                          <span className="px-2.5 py-1 rounded-lg bg-[#131620] border border-[#D4AF37]/30 text-[11px] font-bold text-[#F4E4B0] inline-flex items-center gap-1 shrink-0">
+                          <span className="px-2 py-0.5 rounded-lg bg-[#131620] border border-[#D4AF37]/30 text-[10px] font-bold text-[#F4E4B0] inline-flex items-center gap-1 shrink-0">
                             <MapPin className="w-3 h-3 text-[#D4AF37]" />
                             {formatAreaOptionLabel(job.lahoreArea, language)}
                           </span>
                         </div>
 
-                        <p className="text-sm text-slate-200 leading-relaxed">
-                          {job.issueDescription}
-                        </p>
-
-                        {job.voiceNoteUrl && (
-                          <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-2.5 flex items-center gap-2">
-                            <Mic className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                            <audio controls src={job.voiceNoteUrl} className="w-full h-8" />
-                          </div>
-                        )}
-
-                        {job.photos.length > 0 && (
-                          <div className="flex gap-2 overflow-x-auto pb-1">
-                            {job.photos.map((url, idx) => (
-                              <button
-                                key={`${job.jobId}-open-p-${idx}`}
-                                type="button"
-                                onClick={() =>
-                                  setLightbox({
-                                    url,
-                                    caption: `${formatAreaOptionLabel(job.lahoreArea, language)} · Photo ${idx + 1} / ${job.photos.length}`,
-                                  })
-                                }
-                                className="w-20 h-20 rounded-xl overflow-hidden border border-[#D4AF37]/35 hover:border-[#D4AF37] shrink-0 cursor-pointer group"
-                                aria-label={`View photo ${idx + 1}`}
-                              >
-                                <img
-                                  src={url}
-                                  alt={`Task ${idx + 1}`}
-                                  referrerPolicy="no-referrer"
-                                  className="w-full h-full object-cover transition-transform group-hover:scale-105"
-                                />
-                              </button>
-                            ))}
-                          </div>
-                        )}
-
-                        <div className="flex flex-wrap items-center gap-3 text-xs text-slate-300">
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
                           <span className="font-semibold text-[#F4E4B0]">
-                            {isUr ? 'Customer:' : 'Customer:'} {job.customerFirstName || 'Customer'}
+                            {job.customerFirstName || 'Customer'}
                           </span>
                           <span className="text-slate-500">·</span>
                           <span className="inline-flex items-center gap-1 tabular-nums font-medium">
-                            <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
+                            <Clock className="w-3 h-3 text-[#D4AF37]" />
                             {job.preferredDate} · {job.preferredTime}
                           </span>
                           <span className="text-slate-500">· {postedAgo}</span>
                         </div>
+
+                        {isExpanded && hasDetails && (
+                          <div className="rounded-xl bg-[#131620] border border-white/10 p-3 space-y-2.5">
+                            {job.issueDescription && (
+                              <p className="text-xs text-slate-200 leading-relaxed">
+                                {job.issueDescription}
+                              </p>
+                            )}
+
+                            {job.voiceNoteUrl && (
+                              <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/35 p-2 flex items-center gap-2">
+                                <Mic className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                                <audio controls src={job.voiceNoteUrl} className="w-full h-7" />
+                              </div>
+                            )}
+
+                            {job.photos.length > 0 && (
+                              <div className="flex gap-2 overflow-x-auto pb-1">
+                                {job.photos.map((url, idx) => (
+                                  <button
+                                    key={`${job.jobId}-open-p-${idx}`}
+                                    type="button"
+                                    onClick={() =>
+                                      setLightbox({
+                                        url,
+                                        caption: `${formatAreaOptionLabel(job.lahoreArea, language)} · Photo ${idx + 1} / ${job.photos.length}`,
+                                      })
+                                    }
+                                    className="w-16 h-16 rounded-lg overflow-hidden border border-[#D4AF37]/35 hover:border-[#D4AF37] shrink-0 cursor-pointer group"
+                                    aria-label={`View photo ${idx + 1}`}
+                                  >
+                                    <img
+                                      src={url}
+                                      alt={`Task ${idx + 1}`}
+                                      referrerPolicy="no-referrer"
+                                      className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                                    />
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
                       </div>
 
-                      {/* Big Chat With Customer Button */}
-                      <div className="pt-3 border-t border-white/10">
+                      <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
                         <button
                           type="button"
                           onClick={() => setChatJob(job)}
-                          className="w-full min-h-[52px] px-5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 active:scale-[0.99] text-[#09090B] text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-md transition-all"
+                          className="min-h-[38px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
                         >
-                          <MessageCircle className="w-5 h-5 text-black" />
-                          <span>{isUr ? '💬 Chat with Customer (Baat Karein)' : '💬 Chat with Customer'}</span>
+                          <MessageCircle className="w-4 h-4 text-black" />
+                          <span>{isUr ? 'Chat / Send Offer' : 'Chat / Send Offer'}</span>
                           {pendingChatUnread > 0 && (
-                            <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-xs font-extrabold tabular-nums">
+                            <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
                               {pendingChatUnread}
                             </span>
                           )}
                         </button>
+                        {hasDetails && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedJobIds((prev) => ({
+                                ...prev,
+                                [`open-${job.jobId}`]: !prev[`open-${job.jobId}`],
+                              }))
+                            }
+                            className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
+                          >
+                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                          </button>
+                        )}
                       </div>
                     </article>
                   );
@@ -1174,10 +1202,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     job.subCategoryTitle,
                     isUr
                   );
+                  const isExpanded = Boolean(expandedJobIds[`rs-${job.jobId}`]);
+                  const hasDetails = Boolean(job.issueDescription || job.photos.length > 0);
                   return (
                     <article
                       key={`ratesent-${job.jobId}`}
-                      className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/40 p-5 space-y-3"
+                      className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/40 p-3.5 sm:p-4 space-y-2"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -1189,44 +1219,67 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                               Rate Sent
                             </span>
                           </div>
-                          <h3 className="text-base font-bold text-white mt-1">{job.issueTitle}</h3>
+                          <h3 className="text-sm sm:text-base font-bold text-white mt-0.5">{job.issueTitle}</h3>
                         </div>
-                        <span className="text-base font-extrabold text-[#F4E4B0] tabular-nums shrink-0">
+                        <span className="text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums shrink-0">
                           Rs. {job.partnerRate || 0}
                         </span>
                       </div>
-                      <p className="text-xs text-slate-300">{job.issueDescription}</p>
-                      <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400">
-                        <span className="font-semibold text-[#F4E4B0]">
-                          Customer: {job.customerFirstName || 'Customer'}
-                        </span>
-                        <span>·</span>
-                        <span>{formatAreaOptionLabel(job.lahoreArea, language)}</span>
-                        <span>·</span>
-                        <span>{job.preferredDate} · {job.preferredTime}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-[#F4E4B0]">
+                            {job.customerFirstName || 'Customer'}
+                          </span>
+                          <span>·</span>
+                          <span>{formatAreaOptionLabel(job.lahoreArea, language)}</span>
+                          <span>·</span>
+                          <span className="tabular-nums">{job.preferredDate} · {job.preferredTime}</span>
+                        </div>
+                        {hasDetails && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedJobIds((prev) => ({
+                                ...prev,
+                                [`rs-${job.jobId}`]: !prev[`rs-${job.jobId}`],
+                              }))
+                            }
+                            className="min-h-[30px] px-2.5 rounded-lg bg-[#131620] border border-white/15 text-[11px] font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                            <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                          </button>
+                        )}
                       </div>
-                      {job.photos.length > 0 && (
-                        <div className="flex gap-2 overflow-x-auto pb-1">
-                          {job.photos.map((url, idx) => (
-                            <button
-                              key={`${job.jobId}-rs-p-${idx}`}
-                              type="button"
-                              onClick={() =>
-                                setLightbox({
-                                  url,
-                                  caption: `${job.referenceCode} · Photo ${idx + 1} / ${job.photos.length}`,
-                                })
-                              }
-                              className="w-14 h-14 rounded-lg overflow-hidden border border-[#D4AF37]/30 shrink-0 cursor-pointer"
-                            >
-                              <img
-                                src={url}
-                                alt={`Task ${idx + 1}`}
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                            </button>
-                          ))}
+                      {isExpanded && hasDetails && (
+                        <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-2">
+                          {job.issueDescription && (
+                            <p className="text-xs text-slate-200">{job.issueDescription}</p>
+                          )}
+                          {job.photos.length > 0 && (
+                            <div className="flex gap-2 overflow-x-auto pb-1">
+                              {job.photos.map((url, idx) => (
+                                <button
+                                  key={`${job.jobId}-rs-p-${idx}`}
+                                  type="button"
+                                  onClick={() =>
+                                    setLightbox({
+                                      url,
+                                      caption: `${job.referenceCode} · Photo ${idx + 1} / ${job.photos.length}`,
+                                    })
+                                  }
+                                  className="w-14 h-14 rounded-lg overflow-hidden border border-[#D4AF37]/30 shrink-0 cursor-pointer"
+                                >
+                                  <img
+                                    src={url}
+                                    alt={`Task ${idx + 1}`}
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                </button>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       )}
                     </article>
@@ -1316,54 +1369,101 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     ? 'Intizar Mein'
                     : 'Pending';
 
+                const isExpanded = Boolean(expandedJobIds[`bid-${bid.bidId}`]);
+                const hasDetails = Boolean(bid.note || job?.issueDescription || (job?.photos?.length || 0) > 0);
+
                 return (
                   <article
                     key={bid.bidId}
-                    className={`rounded-2xl bg-[#0B0D13] border p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 ${
+                    className={`rounded-2xl bg-[#0B0D13] border p-3.5 sm:p-4 space-y-2 ${
                       bid.status === 'accepted'
                         ? 'border-emerald-500/50'
                         : 'border-[#D4AF37]/25'
                     }`}
                   >
-                    <div className="space-y-1 min-w-0">
-                      <p className="text-[11px] font-bold text-[#D4AF37]">
-                        {job ? `${formatAreaOptionLabel(job.lahoreArea, language)} · ${getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr)}` : bid.jobId} ·{' '}
-                        {formatTimeAgo(bid.createdAt, isUr)}
-                      </p>
-                      <h3 className="text-base font-bold text-white truncate">
-                        {job?.issueTitle || 'Service Task'}
-                      </h3>
-                      {bid.note && (
-                        <p className="text-xs text-slate-300">&ldquo;{bid.note}&rdquo;</p>
-                      )}
-                      <p className="text-xs text-emerald-300 font-semibold tabular-nums">
-                        {isUr
-                          ? `Aap ka rate: ${formatPKR(bid.bidAmount)} · 80% hissa: ${formatPKR(split.partnerPayout)}`
-                          : `Bid: ${formatPKR(bid.bidAmount)} · Your 80% payout: ${formatPKR(split.partnerPayout)}`}
-                      </p>
-                    </div>
-                    <div className="flex flex-col items-end gap-2 shrink-0">
-                      <span
-                        className={`px-3 py-1 rounded-full text-[11px] font-extrabold ${
-                          bid.status === 'accepted'
-                            ? 'bg-emerald-950/90 border border-emerald-500/50 text-emerald-300'
-                            : bid.status === 'rejected'
-                            ? 'bg-red-950/70 border border-red-500/40 text-red-300'
-                            : 'bg-[#131620] border border-[#D4AF37]/35 text-[#F4E4B0]'
-                        }`}
-                      >
-                        {statusLabel}
-                      </span>
-                      {bid.status === 'accepted' && onOpenMyJobs && (
-                        <button
-                          type="button"
-                          onClick={onOpenMyJobs}
-                          className="text-xs font-bold text-[#D4AF37] hover:underline cursor-pointer"
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5 min-w-0 flex-1">
+                        <p className="text-[11px] font-bold text-[#D4AF37]">
+                          {job ? `${formatAreaOptionLabel(job.lahoreArea, language)} · ${getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr)}` : bid.jobId} ·{' '}
+                          {formatTimeAgo(bid.createdAt, isUr)}
+                        </p>
+                        <h3 className="text-sm sm:text-base font-bold text-white truncate">
+                          {job?.issueTitle || 'Service Task'}
+                        </h3>
+                        <p className="text-[11px] text-emerald-300 font-semibold tabular-nums">
+                          Bid: {formatPKR(bid.bidAmount)} · 80% payout: {formatPKR(split.partnerPayout)}
+                        </p>
+                      </div>
+                      <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
+                            bid.status === 'accepted'
+                              ? 'bg-emerald-950/90 border border-emerald-500/50 text-emerald-300'
+                              : bid.status === 'rejected'
+                              ? 'bg-red-950/70 border border-red-500/40 text-red-300'
+                              : 'bg-[#131620] border border-[#D4AF37]/35 text-[#F4E4B0]'
+                          }`}
                         >
-                          {isUr ? 'Confirmed Jobs Kholein →' : 'Open Confirmed Jobs →'}
-                        </button>
-                      )}
+                          {statusLabel}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          {job && (
+                            <button
+                              type="button"
+                              onClick={() => setChatJob(job)}
+                              className="text-[11px] font-bold text-[#F4E4B0] hover:underline cursor-pointer inline-flex items-center gap-1"
+                            >
+                              <MessageCircle className="w-3 h-3 text-[#D4AF37]" />
+                              <span>Chat</span>
+                            </button>
+                          )}
+                          {hasDetails && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedJobIds((prev) => ({
+                                  ...prev,
+                                  [`bid-${bid.bidId}`]: !prev[`bid-${bid.bidId}`],
+                                }))
+                              }
+                              className="text-[11px] font-bold text-slate-300 hover:text-white inline-flex items-center gap-0.5 cursor-pointer"
+                            >
+                              {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                              <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
+                    {isExpanded && hasDetails && (
+                      <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-1.5 text-xs text-slate-300">
+                        {bid.note && <p>&ldquo;{bid.note}&rdquo;</p>}
+                        {job?.issueDescription && <p className="text-slate-200">{job.issueDescription}</p>}
+                        {job && job.photos.length > 0 && (
+                          <div className="flex gap-2 overflow-x-auto pb-1">
+                            {job.photos.map((url, idx) => (
+                              <button
+                                key={`${bid.bidId}-p-${idx}`}
+                                type="button"
+                                onClick={() => setLightbox({ url, caption: `${job.referenceCode} · Photo ${idx + 1}` })}
+                                className="w-14 h-14 rounded-lg overflow-hidden border border-[#D4AF37]/30 shrink-0 cursor-pointer"
+                              >
+                                <img src={url} alt={`Task ${idx + 1}`} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {bid.status === 'accepted' && onOpenMyJobs && (
+                      <button
+                        type="button"
+                        onClick={onOpenMyJobs}
+                        className="text-xs font-bold text-[#D4AF37] hover:underline cursor-pointer"
+                      >
+                        {isUr ? 'Confirmed Jobs Kholein →' : 'Open Confirmed Jobs →'}
+                      </button>
+                    )}
                   </article>
                 );
               })}
@@ -1492,51 +1592,177 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     ? isUr ? 'Dispute / Admin Review' : 'Disputed · Under Review'
                     : 'Confirmed';
 
+                const isExpanded = Boolean(expandedJobIds[`my-${job.jobId}`]);
+
                 return (
                   <article
                     key={job.jobId}
-                    className="rounded-2xl bg-[#0B0D13] border border-emerald-500/35 p-5 space-y-4 shadow-[0_8px_24px_rgba(16,185,129,0.06)]"
+                    className="rounded-2xl bg-[#0B0D13] border border-emerald-500/35 p-3.5 sm:p-4 space-y-2.5 shadow-[0_6px_18px_rgba(16,185,129,0.05)]"
                   >
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <div className="flex flex-wrap items-center gap-2 text-xs font-bold mb-1">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold mb-0.5">
                           <span className="text-[#E5C76B] tabular-nums">{job.referenceCode}</span>
                           <span className="text-slate-600">·</span>
                           <span className="text-slate-300">
                             {getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr)}
                           </span>
-                          <span className="text-slate-600">·</span>
-                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[11px] font-extrabold">
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[10px] font-extrabold">
                             {statusBadgeLabel}
                           </span>
                         </div>
-                        <h3 className="text-base font-bold text-white">{job.issueTitle}</h3>
-                        {job.issueDescription && (
-                          <p className="text-xs text-slate-300 mt-1">{job.issueDescription}</p>
-                        )}
-                        <p className="text-xs text-slate-300 mt-1">
-                          {isUr ? 'Customer' : 'Customer'}:{' '}
-                          <strong>
+                        <h3 className="text-sm sm:text-base font-bold text-white leading-snug">{job.issueTitle}</h3>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300 mt-0.5">
+                          <span className="font-semibold text-[#F4E4B0]">
                             {canViewPrivateContact
                               ? job.customerName || job.customerFullName || customerFirstName
                               : customerFirstName}
-                          </strong>{' '}
-                          {!canViewPrivateContact && (
-                            <span className="text-slate-500">({isUr ? 'Phone & Pata Escrow ke baad' : 'Phone & full address locked until Escrow is paid'})</span>
+                          </span>
+                          <span className="text-slate-600">·</span>
+                          <span>{formatAreaOptionLabel(job.lahoreArea, language)}</span>
+                          {(job.preferredDate || job.preferredTime) && (
+                            <>
+                              <span className="text-slate-600">·</span>
+                              <span className="inline-flex items-center gap-1 tabular-nums">
+                                <Clock className="w-3 h-3 text-[#D4AF37] shrink-0" />
+                                <span>
+                                  {job.preferredDate}
+                                  {job.preferredDate && job.preferredTime ? ' · ' : ''}
+                                  {job.preferredTime}
+                                </span>
+                              </span>
+                            </>
                           )}
+                        </div>
+                      </div>
+                      <div className="text-right text-xs tabular-nums shrink-0">
+                        <p className="font-extrabold text-white text-sm sm:text-base">
+                          {formatPKR(split.grossAmount)}
                         </p>
-                        {(job.preferredDate || job.preferredTime) && (
-                          <p className="text-xs text-[#F4E4B0] mt-1 inline-flex items-center gap-1 tabular-nums">
-                            <Clock className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                            <span>
-                              {job.preferredDate}
-                              {job.preferredDate && job.preferredTime ? ' · ' : ''}
-                              {job.preferredTime}
-                            </span>
-                          </p>
+                        <p className="text-emerald-400 font-bold text-[11px]">
+                          80%: {formatPKR(split.partnerPayout)}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Compact Action Buttons */}
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setChatJob(job)}
+                        className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-[#D4AF37]/50 hover:bg-[#1A2030] text-[#F4E4B0] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <MessageCircle className="w-4 h-4 text-[#D4AF37]" />
+                        <span>{isUr ? 'Chat' : 'Chat'}</span>
+                        {myJobUnread > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
+                            {myJobUnread}
+                          </span>
                         )}
+                      </button>
+
+                      {isEscrowConfirmed && privatePhone && (
+                        <>
+                          <a
+                            href={`tel:${privatePhone}`}
+                            className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                          >
+                            <Phone className="w-3.5 h-3.5 text-white" />
+                            <span>Call</span>
+                          </a>
+                          <a
+                            href={`https://wa.me/${privatePhone.replace(/\D/g, '')}?text=${encodeURIComponent(`Salam, I am your LahoreTask service partner for booking ${job.referenceCode}.`)}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="min-h-[38px] px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5 text-black" />
+                            <span>WhatsApp</span>
+                          </a>
+                        </>
+                      )}
+
+                      {isEscrowConfirmed && job.status === 'in_progress' && (
+                        <div className="min-h-[38px] px-3 rounded-xl bg-blue-950/80 border border-blue-500/50 text-blue-200 font-extrabold text-xs inline-flex items-center justify-center gap-1.5">
+                          <Play className="w-3.5 h-3.5 text-blue-400" />
+                          <span>In Progress</span>
+                        </div>
+                      )}
+
+                      {isEscrowConfirmed && job.status !== 'in_progress' && !isJobCompleted && (
+                        <button
+                          type="button"
+                          disabled={busyId === `${job.jobId}-start`}
+                          onClick={async () => {
+                            setBusyId(`${job.jobId}-start`);
+                            try {
+                              await partnerDirectStartJob(job.jobId);
+                              setInfoMsg(isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!');
+                            } catch (e) {
+                              setErrorMsg(e instanceof Error ? e.message : 'Error starting job');
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                        >
+                          {busyId === `${job.jobId}-start` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
+                          <span>Start Job</span>
+                        </button>
+                      )}
+
+                      {isEscrowConfirmed && !isJobCompleted && (
+                        <button
+                          type="button"
+                          disabled={busyId === `${job.jobId}-complete`}
+                          onClick={async () => {
+                            setBusyId(`${job.jobId}-complete`);
+                            try {
+                              const cSplit = await partnerDirectCompleteJob(job);
+                              setInfoMsg(
+                                isUr
+                                  ? `Kaam mukammal! Total: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                  : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                              );
+                            } catch (e) {
+                              setErrorMsg(e instanceof Error ? e.message : 'Error completing job');
+                            } finally {
+                              setBusyId(null);
+                            }
+                          }}
+                          className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                        >
+                          {busyId === `${job.jobId}-complete` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                          <span>Complete Job</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedJobIds((prev) => ({
+                            ...prev,
+                            [`my-${job.jobId}`]: !prev[`my-${job.jobId}`],
+                          }))
+                        }
+                        className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
+                      >
+                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                      </button>
+                    </div>
+
+                    {/* Expandable Details (Description, Address, Voice Note, Photos, OTP, Quotes) */}
+                    {isExpanded && (
+                      <div className="space-y-3 pt-2 border-t border-white/10">
+                        {job.issueDescription && (
+                          <p className="text-xs text-slate-200 leading-relaxed">{job.issueDescription}</p>
+                        )}
+                        <p className="text-[11px] text-slate-400 tabular-nums">
+                          20% Escrow: {formatPKR(adv.advance20Online)} · 80% after work: {formatPKR(adv.remaining80AfterWork)}
+                        </p>
                         {canViewPrivateContact ? (
-                          <div className="rounded-xl bg-[#131620] border border-emerald-500/35 p-3 mt-2 space-y-1.5 text-xs">
+                          <div className="rounded-xl bg-[#131620] border border-emerald-500/35 p-3 space-y-1.5 text-xs">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-emerald-300 font-bold flex items-center gap-1.5">
                                 <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -1545,7 +1771,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                               {privatePhone && (
                                 <a
                                   href={`tel:${privatePhone}`}
-                                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 font-extrabold hover:bg-emerald-900 transition-colors tabular-nums"
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 font-extrabold hover:bg-emerald-900 transition-colors tabular-nums"
                                 >
                                   <Phone className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                                   <span>{privatePhone}</span>
@@ -1554,190 +1780,58 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             </div>
                             {privateAddress && (
                               <p className="text-white font-semibold">
-                                <span className="text-slate-400 font-normal">{isUr ? 'Mukammal Pata: ' : 'Full Address: '}</span>
+                                <span className="text-slate-400 font-normal">Full Address: </span>
                                 {privateAddress}
                               </p>
                             )}
                           </div>
                         ) : (
-                          <p className="text-xs text-amber-300 mt-1.5 inline-flex items-center gap-1">
+                          <p className="text-xs text-amber-300 inline-flex items-center gap-1">
                             <Lock className="w-3.5 h-3.5 shrink-0" />
                             <span>
-                              {isUr
-                                ? `Gahak ki 20% Escrow (${formatPKR(adv.advance20Online)}) ka intezar — mukammal pata uske baad khulega.`
-                                : `Waiting for customer's 20% Escrow (${formatPKR(adv.advance20Online)}) — full address unlocks after payment.`}
+                              Waiting for customer&apos;s 20% Escrow ({formatPKR(adv.advance20Online)}) — full address unlocks after payment.
                             </span>
                           </p>
                         )}
-                      </div>
-                      <div className="text-right text-xs tabular-nums shrink-0">
-                        <p className="font-bold text-white text-base">
-                          {formatPKR(split.grossAmount)}
-                        </p>
-                        <p className="text-emerald-400 font-extrabold">
-                          {isUr ? '80% Hissa' : 'Your 80% Payout'}: {formatPKR(split.partnerPayout)}
-                        </p>
-                        <p className="text-slate-400 text-[11px]">
-                          20% Escrow: {formatPKR(adv.advance20Online)} · 80% {isUr ? 'baad mein' : 'after work'}: {formatPKR(adv.remaining80AfterWork)}
-                        </p>
-                      </div>
-                    </div>
 
-                {job.voiceNoteUrl && (
-                  <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-2.5 flex items-center gap-2">
-                    <Mic className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                    <audio controls src={job.voiceNoteUrl} className="w-full h-8" />
-                  </div>
-                )}
-
-                {job.photos.length > 0 && (
-                  <div className="flex gap-2 overflow-x-auto pb-1">
-                    {job.photos.map((url, idx) => (
-                      <button
-                        key={`${job.jobId}-acc-p-${idx}`}
-                        type="button"
-                        onClick={() =>
-                          setLightbox({
-                            url,
-                            caption: `${job.referenceCode} · Photo ${idx + 1} / ${job.photos.length}`,
-                          })
-                        }
-                        className="w-16 h-16 rounded-xl overflow-hidden border border-[#D4AF37]/35 hover:border-[#D4AF37] shrink-0 cursor-pointer group"
-                      >
-                        <img
-                          src={url}
-                          alt={`Job ${idx + 1}`}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover transition-transform group-hover:scale-105"
-                        />
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {isEscrowConfirmed && (
-                  <>
-                    {/* Big Worker Action Buttons (Call, WhatsApp, Start Job, Complete Job) */}
-                    <div className="space-y-2.5 pt-2 border-t border-white/10">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {/* 1. Call Customer */}
-                        {privatePhone ? (
-                          <a
-                            href={`tel:${privatePhone}`}
-                            className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer transition-all"
-                          >
-                            <Phone className="w-5 h-5 text-white" />
-                            <span>{isUr ? '📞 Customer Ko Call Karein' : '📞 Call Customer'}</span>
-                          </a>
-                        ) : (
-                          <button
-                            disabled
-                            className="w-full min-h-[52px] px-4 rounded-xl bg-slate-800 text-slate-400 font-bold text-sm inline-flex items-center justify-center gap-2 opacity-60"
-                          >
-                            <Phone className="w-5 h-5" />
-                            <span>{isUr ? 'Phone Unlocked After Payment' : 'Phone Locked'}</span>
-                          </button>
-                        )}
-
-                        {/* 2. WhatsApp Customer */}
-                        {privatePhone ? (
-                          <a
-                            href={`https://wa.me/${privatePhone.replace(/\D/g, '')}?text=${encodeURIComponent(`Salam, I am your LahoreTask service partner for booking ${job.referenceCode}.`)}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="w-full min-h-[52px] px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer transition-all"
-                          >
-                            <MessageCircle className="w-5 h-5 text-black" />
-                            <span>{isUr ? '💬 WhatsApp Customer' : '💬 WhatsApp Customer'}</span>
-                          </a>
-                        ) : (
-                          <button
-                            disabled
-                            className="w-full min-h-[52px] px-4 rounded-xl bg-slate-800 text-slate-400 font-bold text-sm inline-flex items-center justify-center gap-2 opacity-60"
-                          >
-                            <MessageCircle className="w-5 h-5" />
-                            <span>WhatsApp Locked</span>
-                          </button>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {/* 3. Start Job */}
-                        {job.status === 'in_progress' ? (
-                          <div className="w-full min-h-[52px] px-4 rounded-xl bg-blue-950/80 border border-blue-500/50 text-blue-200 font-extrabold text-sm inline-flex items-center justify-center gap-2">
-                            <Play className="w-5 h-5 text-blue-400" />
-                            <span>{isUr ? '▶ Kaam Jaari Hai (In Progress)' : '▶ Job In Progress'}</span>
+                        {job.voiceNoteUrl && (
+                          <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-2 flex items-center gap-2">
+                            <Mic className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                            <audio controls src={job.voiceNoteUrl} className="w-full h-7" />
                           </div>
-                        ) : !isJobCompleted ? (
-                          <button
-                            type="button"
-                            disabled={busyId === `${job.jobId}-start`}
-                            onClick={async () => {
-                              setBusyId(`${job.jobId}-start`);
-                              try {
-                                await partnerDirectStartJob(job.jobId);
-                                setInfoMsg(isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!');
-                              } catch (e) {
-                                setErrorMsg(e instanceof Error ? e.message : 'Error starting job');
-                              } finally {
-                                setBusyId(null);
-                              }
-                            }}
-                            className="w-full min-h-[52px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-[0.99] transition-all"
-                          >
-                            {busyId === `${job.jobId}-start` ? <Loader2 className="w-5 h-5 animate-spin" /> : <Play className="w-5 h-5" />}
-                            <span>{isUr ? '▶ Start Job (Kaam Shuru)' : '▶ Start Job'}</span>
-                          </button>
-                        ) : null}
+                        )}
 
-                        {/* 4. Complete Job */}
-                        {isJobCompleted ? (
-                          <div className={`${job.status === 'in_progress' ? '' : 'sm:col-span-2 '}w-full min-h-[52px] px-4 rounded-xl bg-emerald-950/80 border border-emerald-500/50 text-emerald-300 font-extrabold text-sm inline-flex items-center justify-center gap-2`}>
-                            <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                            <span>{isUr ? '✅ Kaam Mukammal (Completed)' : '✅ Job Completed'}</span>
+                        {job.photos.length > 0 && (
+                          <div className="flex gap-2 overflow-x-auto pb-1">
+                            {job.photos.map((url, idx) => (
+                              <button
+                                key={`${job.jobId}-acc-p-${idx}`}
+                                type="button"
+                                onClick={() =>
+                                  setLightbox({
+                                    url,
+                                    caption: `${job.referenceCode} · Photo ${idx + 1} / ${job.photos.length}`,
+                                  })
+                                }
+                                className="w-16 h-16 rounded-lg overflow-hidden border border-[#D4AF37]/35 hover:border-[#D4AF37] shrink-0 cursor-pointer group"
+                              >
+                                <img
+                                  src={url}
+                                  alt={`Job ${idx + 1}`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                                />
+                              </button>
+                            ))}
                           </div>
-                        ) : (
-                          <button
-                            type="button"
-                            disabled={busyId === `${job.jobId}-complete`}
-                            onClick={async () => {
-                              setBusyId(`${job.jobId}-complete`);
-                              try {
-                                const cSplit = await partnerDirectCompleteJob(job);
-                                setInfoMsg(
-                                  isUr
-                                    ? `Kaam mukammal! Total: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                    : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                );
-                              } catch (e) {
-                                setErrorMsg(e instanceof Error ? e.message : 'Error completing job');
-                              } finally {
-                                setBusyId(null);
-                              }
-                            }}
-                            className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-[0.99] transition-all"
-                          >
-                            {busyId === `${job.jobId}-complete` ? <Loader2 className="w-5 h-5 animate-spin" /> : <Check className="w-5 h-5" />}
-                            <span>{isUr ? '✅ Complete Job (Mukammal)' : '✅ Complete Job'}</span>
-                          </button>
                         )}
                       </div>
+                    )}
 
-                      {/* In-App Chat button on confirmed job */}
-                      <button
-                        type="button"
-                        onClick={() => setChatJob(job)}
-                        className="w-full min-h-[52px] px-4 rounded-xl bg-[#131620] border border-[#D4AF37]/50 hover:bg-[#1A2030] text-[#F4E4B0] font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
-                      >
-                        <MessageCircle className="w-5 h-5 text-[#D4AF37]" />
-                        <span>{isUr ? '💬 Chat with Customer (In-App)' : '💬 Chat with Customer'}</span>
-                        {myJobUnread > 0 && (
-                          <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-xs font-extrabold tabular-nums">
-                            {myJobUnread}
-                          </span>
-                        )}
-                      </button>
-                    </div>
+                    {isEscrowConfirmed && (
+                      <>
+                        {isExpanded && (
+                          <div className="space-y-2.5">
 
                     {/* Earnings Breakup on Completed Job */}
                     {(job.status === 'completed_awaiting_release' || job.status === 'released') && (
@@ -2021,6 +2115,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         </button>
                       </div>
                     )}
+                    </div>
+                        )}
                   </>
                 )}
               </article>
