@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -133,35 +133,95 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
     return () => unsub();
   }, [currentUser?.id, currentUser?.phone]);
 
+  const fetchedOtpIdsRef = useRef<Set<string>>(new Set());
+  const fetchedEscrowIdsRef = useRef<Set<string>>(new Set());
+  const hasActiveCountdown = jobs.some(
+    (j) =>
+      j.status === 'bid_accepted_awaiting_escrow' || j.status === 'completed_awaiting_release'
+  );
+  const jobsSubKey = jobs
+    .map((j) => `${j.jobId}:${j.status}:${j.escrowStatus}`)
+    .sort()
+    .join('|');
+
   useEffect(() => {
+    if (!hasActiveCountdown) return;
     const timer = window.setInterval(() => setTick((n) => n + 1), 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [hasActiveCountdown]);
 
   useEffect(() => {
     const unsubs: (() => void)[] = [];
+    const unlockedEscrowStatuses = new Set(['held_in_escrow', 'released', 'disputed']);
+    const unlockedJobStatuses = new Set([
+      'Confirmed',
+      'confirmed',
+      'escrow_confirmed',
+      'in_progress',
+      'completed_awaiting_release',
+      'completed',
+      'released',
+      'disputed',
+    ]);
+
     jobs.forEach((job) => {
       unsubs.push(
         subscribeBidsForJob(job.jobId, (bids) => {
-          setBidsByJob((prev) => ({ ...prev, [job.jobId]: bids }));
+          setBidsByJob((prev) => {
+            const existing = prev[job.jobId];
+            if (
+              existing &&
+              existing.length === bids.length &&
+              existing.every(
+                (b, i) =>
+                  b.bidId === bids[i]?.bidId &&
+                  b.status === bids[i]?.status &&
+                  b.bidAmount === bids[i]?.bidAmount &&
+                  b.updatedAt === bids[i]?.updatedAt
+              )
+            ) {
+              return prev;
+            }
+            return { ...prev, [job.jobId]: bids };
+          });
         })
       );
       unsubs.push(
         subscribeRevisedQuotes(job.jobId, (quotes) => {
-          setQuotesByJob((prev) => ({ ...prev, [job.jobId]: quotes }));
+          setQuotesByJob((prev) => {
+            const existing = prev[job.jobId];
+            if (
+              existing &&
+              existing.length === quotes.length &&
+              existing.every(
+                (q, i) =>
+                  q.quoteId === quotes[i]?.quoteId &&
+                  q.status === quotes[i]?.status &&
+                  q.updatedAt === quotes[i]?.updatedAt
+              )
+            ) {
+              return prev;
+            }
+            return { ...prev, [job.jobId]: quotes };
+          });
         })
       );
       if (
         (job.escrowStatus === 'held_in_escrow' || job.status === 'in_progress') &&
-        !otpsByJob[job.jobId]
+        !fetchedOtpIdsRef.current.has(job.jobId)
       ) {
+        fetchedOtpIdsRef.current.add(job.jobId);
         void fetchJobOtpSecrets(job.jobId).then((secrets) => {
           if (secrets) {
             setOtpsByJob((prev) => ({ ...prev, [job.jobId]: secrets }));
           }
         });
       }
-      if (!escrowDetailsByJob[job.jobId]) {
+      if (
+        (unlockedEscrowStatuses.has(job.escrowStatus) || unlockedJobStatuses.has(job.status)) &&
+        !fetchedEscrowIdsRef.current.has(job.jobId)
+      ) {
+        fetchedEscrowIdsRef.current.add(job.jobId);
         void fetchEscrowDetails(job.jobId).then((details) => {
           if (details) {
             setEscrowDetailsByJob((prev) => ({ ...prev, [job.jobId]: details }));
@@ -171,13 +231,25 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
       if (currentUser?.id) {
         unsubs.push(
           subscribeJobChatUnreadSummary(job.jobId, currentUser.id, (summary) => {
-            setChatUnreadByJob((prev) => ({ ...prev, [job.jobId]: summary }));
+            setChatUnreadByJob((prev) => {
+              const existing = prev[job.jobId];
+              if (
+                existing &&
+                existing.unreadCount === summary.unreadCount &&
+                existing.pendingOffersCount === summary.pendingOffersCount &&
+                existing.totalMessagesCount === summary.totalMessagesCount
+              ) {
+                return prev;
+              }
+              return { ...prev, [job.jobId]: summary };
+            });
           })
         );
       }
     });
     return () => unsubs.forEach((u) => u());
-  }, [jobs, otpsByJob, escrowDetailsByJob, currentUser?.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobsSubKey, currentUser?.id]);
 
   const displayedJobs = useMemo(() => {
     const byKey = new Map<string, ServiceJobRequest>();

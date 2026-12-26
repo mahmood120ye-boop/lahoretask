@@ -328,7 +328,11 @@ function playWebAudioWorkerFanfare(): void {
 
 function triggerHapticPattern(pattern: number | number[]): void {
   try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function' &&
+      (!('userActivation' in navigator) || navigator.userActivation?.hasBeenActive)
+    ) {
       navigator.vibrate(pattern);
     }
   } catch {
@@ -422,7 +426,11 @@ export function stopNewOrderAlarm(): void {
     // Ignore MediaSession errors
   }
   try {
-    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+    if (
+      typeof navigator !== 'undefined' &&
+      typeof navigator.vibrate === 'function' &&
+      (!('userActivation' in navigator) || navigator.userActivation?.hasBeenActive)
+    ) {
       navigator.vibrate(0);
     }
   } catch {

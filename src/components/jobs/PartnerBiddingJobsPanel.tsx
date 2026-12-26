@@ -141,6 +141,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const confirmedSeededRef = useRef(false);
   const knownConfirmedIdsRef = useRef<Set<string>>(new Set());
   const repairedLtjSignatureRef = useRef<string>('');
+  const fetchedEscrowIdsRef = useRef<Set<string>>(new Set());
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
   const [, setTimeTick] = useState(0);
@@ -367,44 +368,88 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   }, [partnerUid, isVerified, isUr, isFirestoreApproved, effectivePartnerPhone]);
 
   // Subscribe to this partner's own bids on all fetched + accepted jobs (no collectionGroup index needed)
+  const bidSubJobIdsKey = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...allPartnerJobs
+            .filter((j) => isOpenForBidsStatus(j.status) || isRateSentStatus(j.status))
+            .map((j) => j.jobId),
+          ...acceptedJobs.map((j) => j.jobId),
+        ])
+      )
+        .sort()
+        .join('|'),
+    [allPartnerJobs, acceptedJobs]
+  );
+
   useEffect(() => {
-    const jobIds = Array.from(
-      new Set([
-        ...allPartnerJobs
-          .filter((j) => isOpenForBidsStatus(j.status) || isRateSentStatus(j.status))
-          .map((j) => j.jobId),
-        ...acceptedJobs.map((j) => j.jobId),
-      ])
-    );
+    if (!bidSubJobIdsKey) return;
+    const jobIds = bidSubJobIdsKey.split('|').filter(Boolean);
     const unsubs = jobIds.map((jobId) =>
       subscribePartnerBidsForJob(jobId, partnerUid, (bids) => {
-        setMyBidsByJob((prev) => ({ ...prev, [jobId]: bids }));
+        setMyBidsByJob((prev) => {
+          const existing = prev[jobId];
+          if (
+            existing &&
+            existing.length === bids.length &&
+            existing.every(
+              (b, i) =>
+                b.bidId === bids[i]?.bidId &&
+                b.status === bids[i]?.status &&
+                b.bidAmount === bids[i]?.bidAmount &&
+                b.updatedAt === bids[i]?.updatedAt
+            )
+          ) {
+            return prev;
+          }
+          return { ...prev, [jobId]: bids };
+        });
       })
     );
     return () => unsubs.forEach((u) => u());
-  }, [allPartnerJobs, acceptedJobs, partnerUid]);
+  }, [bidSubJobIdsKey, partnerUid]);
 
   // Subscribe to unread chat summaries for visible jobs (filtered by this partner's thread)
+  const chatSubJobIdsKey = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...openJobs.map((j) => j.jobId),
+          ...myAcceptedJobsList.map((j) => j.jobId),
+        ])
+      )
+        .sort()
+        .join('|'),
+    [openJobs, myAcceptedJobsList]
+  );
+
   useEffect(() => {
-    if (!partnerUid) return;
-    const jobIds = Array.from(
-      new Set([
-        ...openJobs.map((j) => j.jobId),
-        ...myAcceptedJobsList.map((j) => j.jobId),
-      ])
-    );
+    if (!partnerUid || !chatSubJobIdsKey) return;
+    const jobIds = chatSubJobIdsKey.split('|').filter(Boolean);
     const unsubs = jobIds.map((jobId) =>
       subscribeJobChatUnreadSummary(
         jobId,
         partnerUid,
         (summary) => {
-          setChatUnreadByJob((prev) => ({ ...prev, [jobId]: summary }));
+          setChatUnreadByJob((prev) => {
+            const existing = prev[jobId];
+            if (
+              existing &&
+              existing.unreadCount === summary.unreadCount &&
+              existing.pendingOffersCount === summary.pendingOffersCount &&
+              existing.totalMessagesCount === summary.totalMessagesCount
+            ) {
+              return prev;
+            }
+            return { ...prev, [jobId]: summary };
+          });
         },
         partnerUid
       )
     );
     return () => unsubs.forEach((u) => u());
-  }, [openJobs, myAcceptedJobsList, partnerUid]);
+  }, [chatSubJobIdsKey, partnerUid]);
 
   // Mark currently viewed open jobs as seen when partner opens New Tasks tab
   useEffect(() => {
@@ -492,7 +537,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         unlockedEscrowStatuses.includes(job.escrowStatus)
     );
     unlockedJobs.forEach((job) => {
-      if (!escrowDetailsByJob[job.jobId]) {
+      if (!fetchedEscrowIdsRef.current.has(job.jobId)) {
+        fetchedEscrowIdsRef.current.add(job.jobId);
         void fetchEscrowDetails(job.jobId).then((details) => {
           if (details) {
             setEscrowDetailsByJob((prev) => ({ ...prev, [job.jobId]: details }));
@@ -500,7 +546,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         });
       }
     });
-  }, [myAcceptedJobsList, escrowDetailsByJob, workerMatchCtx]);
+  }, [myAcceptedJobsList, workerMatchCtx]);
 
   // Sort ALL open/pending tasks newest first so newly posted customer bookings appear at the top
   const sortedOpenJobs = useMemo(() => {
@@ -1328,31 +1374,92 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             </div>
           ) : (
             <div className="space-y-3">
-              {rateSentJobs.map((job) => (
-                <article
-                  key={`tab-rs-${job.jobId}`}
-                  className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/35 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3"
-                >
-                  <div className="space-y-1 min-w-0">
-                    <p className="text-[11px] font-bold text-[#D4AF37]">
-                      {job.referenceCode} · {formatAreaOptionLabel(job.lahoreArea, language)} ·{' '}
-                      {getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr)}
-                    </p>
-                    <h3 className="text-base font-bold text-white truncate">{job.issueTitle}</h3>
-                    <p className="text-xs text-slate-300">
-                      {job.preferredDate} · {job.preferredTime}
-                    </p>
-                  </div>
-                  <div className="flex flex-col items-end gap-1.5 shrink-0">
-                    <span className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
-                      Rs. {job.partnerRate || 0}
-                    </span>
-                    <span className="px-3 py-1 rounded-full bg-[#131620] border border-[#D4AF37]/40 text-[#F4E4B0] text-[11px] font-extrabold">
-                      Rate Sent
-                    </span>
-                  </div>
-                </article>
-              ))}
+              {rateSentJobs.map((job) => {
+                const isExpanded = Boolean(expandedJobIds[`tab-rs-${job.jobId}`]);
+                const hasDetails = Boolean(job.issueDescription || job.voiceNoteUrl || job.photos.length > 0);
+                return (
+                  <article
+                    key={`tab-rs-${job.jobId}`}
+                    className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/35 p-3.5 sm:p-4 space-y-2"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="space-y-0.5 min-w-0 flex-1">
+                        <p className="text-[11px] font-bold text-[#D4AF37]">
+                          {job.referenceCode} · {formatAreaOptionLabel(job.lahoreArea, language)} ·{' '}
+                          {getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr)}
+                        </p>
+                        <h3 className="text-sm sm:text-base font-bold text-white truncate">{job.issueTitle}</h3>
+                        <p className="text-xs text-slate-300 tabular-nums">
+                          {job.preferredDate} · {job.preferredTime}
+                        </p>
+                      </div>
+                      <div className="flex flex-col items-end gap-1.5 shrink-0">
+                        <span className="text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                          Rs. {job.partnerRate || 0}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <span className="px-2.5 py-0.5 rounded-full bg-[#131620] border border-[#D4AF37]/40 text-[#F4E4B0] text-[10px] font-extrabold">
+                            Rate Sent
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setChatJob(job)}
+                            className="text-[11px] font-bold text-[#F4E4B0] hover:underline cursor-pointer inline-flex items-center gap-1"
+                          >
+                            <MessageCircle className="w-3 h-3 text-[#D4AF37]" />
+                            <span>Chat</span>
+                          </button>
+                          {hasDetails && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedJobIds((prev) => ({
+                                  ...prev,
+                                  [`tab-rs-${job.jobId}`]: !prev[`tab-rs-${job.jobId}`],
+                                }))
+                              }
+                              className="text-[11px] font-bold text-slate-300 hover:text-white inline-flex items-center gap-0.5 cursor-pointer"
+                            >
+                              {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                              <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    {isExpanded && hasDetails && (
+                      <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-2 text-xs text-slate-300">
+                        {job.issueDescription && <p className="text-slate-200">{job.issueDescription}</p>}
+                        {job.voiceNoteUrl && (
+                          <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 p-2 flex items-center gap-2">
+                            <Mic className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                            <audio controls src={job.voiceNoteUrl} className="w-full h-7" />
+                          </div>
+                        )}
+                        {job.photos.length > 0 && (
+                          <div className="flex gap-2 overflow-x-auto pb-1">
+                            {job.photos.map((url, idx) => (
+                              <button
+                                key={`tab-rs-${job.jobId}-p-${idx}`}
+                                type="button"
+                                onClick={() => setLightbox({ url, caption: `${job.referenceCode} · Photo ${idx + 1}` })}
+                                className="w-14 h-14 rounded-lg overflow-hidden border border-[#D4AF37]/30 shrink-0 cursor-pointer"
+                              >
+                                <img
+                                  src={url}
+                                  alt={`Task ${idx + 1}`}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-cover"
+                                />
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
 
               {myBidsList.map(({ bid, job }) => {
                 const split = computeServiceCommissionSplit(bid.bidAmount);
