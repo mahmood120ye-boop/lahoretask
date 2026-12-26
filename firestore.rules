@@ -1501,7 +1501,8 @@ service cloud.firestore {
     function isOpenServiceJobStatus(status) {
       return status in [
         'open_for_bids', 'Pending', 'pending', 'open', 'Open',
-        'Open for Bids', 'Rate Sent', 'rate_sent'
+        'Open for Bids', 'Rate Sent', 'rate_sent',
+        'Bid Received', 'bid_received', 'Offer Sent', 'offer_sent'
       ];
     }
 
@@ -1553,7 +1554,8 @@ service cloud.firestore {
       allow list: if isAdmin() ||
         (isWorker() && resource.data.status in [
           'open_for_bids', 'Pending', 'pending', 'open', 'Open',
-          'Open for Bids', 'Rate Sent', 'rate_sent'
+          'Open for Bids', 'Rate Sent', 'rate_sent',
+          'Bid Received', 'bid_received', 'Offer Sent', 'offer_sent'
         ]) ||
         isAssignedPartnerOfJob(resource.data) ||
         isCustomerOwnerOfJob(resource.data);
@@ -1607,7 +1609,10 @@ service cloud.firestore {
           existing().get('acceptedPartnerUid', '') in ['', null] &&
           existing().get('workerId', '') in ['', null] &&
           incoming().diff(existing()).affectedKeys().hasOnly(['bidsCount', 'updatedAt']) &&
-          incoming().bidsCount == existing().get('bidsCount', 0) + 1
+          (
+            (existing().get('bidsCount', 0) is number && incoming().bidsCount == existing().get('bidsCount', 0) + 1) ||
+            (existing().get('bidsCount', 0) == null && incoming().bidsCount == 1)
+          )
         ) ||
         // Test Partner linking LTJ-11037 to own UID for direct management
         (isTestPartner() &&
@@ -1772,6 +1777,14 @@ service cloud.firestore {
         allow create: if isValidId(messageId)
           && isSignedIn()
           && incoming().text is string && incoming().text.size() >= 1 && incoming().text.size() <= 600
+          && (
+            incoming().get('type', 'text') != 'offer' || (
+              incoming().get('offerAmount', 0) is number &&
+              incoming().get('offerAmount', 0) >= 1 &&
+              incoming().get('offerAmount', 0) <= 1000000 &&
+              incoming().get('offerStatus', '') == 'pending'
+            )
+          )
           && (
             isAdmin() ||
             (

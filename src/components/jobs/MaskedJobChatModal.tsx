@@ -4,7 +4,6 @@ import {
   BadgeCheck,
   Check,
   CheckCircle2,
-  DollarSign,
   Loader2,
   Lock,
   MapPin,
@@ -783,8 +782,10 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
               onClick={handleOpenSendOffer}
               className="w-full min-h-[52px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-[0.99] transition-all"
             >
-              <DollarSign className="w-5 h-5 text-black" />
-              <span>{isUr ? '💰 Send Offer (Rate Bhejein)' : '💰 Send Offer'}</span>
+              <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-black/15 text-black text-xs font-extrabold leading-none">
+                Rs.
+              </span>
+              <span>{isUr ? 'Send Offer (Rate Bhejein)' : 'Send Offer'}</span>
             </button>
           </div>
         )}
@@ -834,7 +835,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
             <div className="flex items-start justify-between gap-2 border-b border-white/10 pb-3">
               <div>
                 <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
-                  <DollarSign className="w-5 h-5 text-[#D4AF37]" />
+                  <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded-md bg-[#D4AF37]/20 border border-[#D4AF37]/50 text-[#E5C76B] text-xs font-extrabold leading-none">
+                    Rs.
+                  </span>
                   <span>{isUr ? 'Customer Ko Offer Bhejein' : 'Send Offer to Customer'}</span>
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
@@ -904,7 +907,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                 ) : (
                   <Check className="w-5 h-5" />
                 )}
-                <span>{isUr ? '✅ Offer Card Send Karein' : '✅ Send Offer Card'}</span>
+                <span>{isUr ? 'Offer Card Send Karein' : 'Send Offer Card'}</span>
               </button>
             </div>
           </div>
