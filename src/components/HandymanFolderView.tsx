@@ -12,6 +12,7 @@ import {
   Cpu,
   Droplets,
   Hammer,
+  Home,
   Loader2,
   Lock,
   MapPin,
@@ -678,6 +679,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     setSubmitError('');
     setPhotoSaveNotice('');
   }, [currentUser?.id]);
+
+  useEffect(() => {
+    if (postedSuccessJob) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }, [postedSuccessJob]);
 
   useEffect(() => {
     const profileName = getInitialCustomerName(currentUser?.fullName);
@@ -1589,6 +1596,130 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     ? `Salam LahoreTask, mujhe ${category.romanTitle} ke baray mein madad chahiye.`
     : `Salam LahoreTask, I need help with ${category.name}.`;
 
+  // In-page Job Posted Success View — keeps TopBar (logo, language, Sign Out) and BottomTabBar visible
+  if (postedSuccessJob) {
+    return (
+      <div className="max-w-lg mx-auto px-4 sm:px-6 py-8 sm:py-12 pb-28 md:pb-12">
+        <div
+          role="status"
+          aria-live="polite"
+          aria-labelledby="handyman-job-posted-title"
+          className="w-full rounded-2xl bg-[#0B0D13] border-2 border-[#D4AF37]/60 shadow-2xl p-6 sm:p-7 text-center space-y-5"
+        >
+          <div className="w-14 h-14 rounded-full bg-emerald-950/90 border border-emerald-500/50 flex items-center justify-center mx-auto">
+            <CheckCircle2 className="w-8 h-8 text-emerald-400" />
+          </div>
+          <div className="space-y-1.5">
+            <h1
+              id="handyman-job-posted-title"
+              className="font-display text-xl sm:text-2xl font-extrabold text-white"
+            >
+              {isUr ? 'Aap Ka Kaam Post Ho Gaya!' : 'Job Posted Successfully!'}
+            </h1>
+            <p className="text-xs sm:text-sm text-slate-300">
+              {isUr
+                ? 'Aap ke ilaqay ke CNIC-Verified Partners ab aap ke kaam ke liye bids de sakte hain.'
+                : 'CNIC-Verified Partners in your area can now submit bids for your task.'}
+            </p>
+          </div>
+          <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 text-left space-y-2 text-xs sm:text-sm">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">{isUr ? 'Order ID' : 'Order ID'}</span>
+              <span className="font-extrabold text-[#F4E4B0] tabular-nums">
+                {postedSuccessJob.referenceCode}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">{isUr ? 'Category' : 'Category'}</span>
+              <span className="font-bold text-white text-right">
+                {postedSuccessJob.subCategoryTitle}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">{isUr ? 'Area' : 'Area'}</span>
+              <span className="font-bold text-white text-right">
+                {formatAreaOptionLabel(postedSuccessJob.lahoreArea, language)}
+              </span>
+            </div>
+            {(postedSuccessJob.fullAddress || postedSuccessJob.address) && (
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-slate-400 shrink-0">{isUr ? 'Address' : 'Address'}</span>
+                <span className="font-semibold text-white text-right break-words">
+                  {postedSuccessJob.fullAddress || postedSuccessJob.address}
+                </span>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">{isUr ? 'Waqt' : 'Slot'}</span>
+              <span className="font-semibold text-slate-200 tabular-nums text-right">
+                {postedSuccessJob.preferredDate} · {postedSuccessJob.preferredTime}
+              </span>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-slate-400">{isUr ? 'Photos Save' : 'Photos Saved'}</span>
+              <span className="font-bold text-emerald-300 tabular-nums">
+                {postedSuccessJob.photos.length}
+              </span>
+            </div>
+          </div>
+          {postedSuccessJob.photoSaveFailed && (
+            <p className="rounded-lg bg-amber-950/45 border border-amber-400/40 px-3 py-2 text-xs text-amber-200 font-medium">
+              {isUr
+                ? 'Photo save nahi ho saki, lekin aap ka kaam post ho gaya hai.'
+                : 'Photo could not be saved, but your job is posted.'}
+            </p>
+          )}
+          <div className="space-y-3 pt-1">
+            <div className="flex flex-col gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setPostedSuccessJob(null);
+                  onOpenBookings?.();
+                }}
+                className="w-full min-h-[48px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold cursor-pointer transition-colors"
+              >
+                {isUr ? 'Partners Ke Rates Dekhein' : 'View Partner Rates'}
+              </button>
+              <p className="text-[11px] text-[#F4E4B0]/85 text-center leading-tight">
+                {isUr
+                  ? 'Verified partners ke rates yahan ayen ge'
+                  : 'Verified partner offers will appear here'}
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="flex flex-col gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPostedSuccessJob(null);
+                    onBackToHome();
+                  }}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#131620] border border-[#D4AF37]/45 hover:border-[#D4AF37] text-[#F4E4B0] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  <Home className="w-4 h-4 shrink-0" />
+                  <span>{isUr ? 'Home' : 'Home'}</span>
+                </button>
+              </div>
+              <div className="flex flex-col gap-1">
+                <button
+                  type="button"
+                  onClick={() => setPostedSuccessJob(null)}
+                  className="w-full min-h-[46px] px-4 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 text-slate-200 text-sm font-bold cursor-pointer transition-colors"
+                >
+                  {isUr ? 'Baad Mein Dekhoon Ga' : 'View Later'}
+                </button>
+                <p className="text-[11px] text-slate-400 text-center leading-tight">
+                  {isUr ? 'Booking My Bookings mein save hai' : 'Saved in My Bookings'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Sub-category Detail View (When user taps one of the 8 optional cards)
   if (selectedSubCategory) {
     const SubIcon = getSubCategoryIcon(selectedSubCategory.id);
@@ -1858,109 +1989,6 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
             );
           }}
         />
-        {postedSuccessJob && (
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="handyman-job-posted-title"
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-          >
-            <div className="w-full max-w-md rounded-2xl bg-[#0B0D13] border-2 border-[#D4AF37]/60 shadow-2xl p-6 text-center space-y-4">
-              <div className="w-14 h-14 rounded-full bg-emerald-950/90 border border-emerald-500/50 flex items-center justify-center mx-auto">
-                <CheckCircle2 className="w-8 h-8 text-emerald-400" />
-              </div>
-              <div className="space-y-1.5">
-                <h2
-                  id="handyman-job-posted-title"
-                  className="font-display text-xl sm:text-2xl font-extrabold text-white"
-                >
-                  {isUr ? 'Aap Ka Kaam Post Ho Gaya!' : 'Job Posted Successfully!'}
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-300">
-                  {isUr
-                    ? 'Aap ke ilaqay ke CNIC-Verified Partners ab aap ke kaam ke liye bids de sakte hain.'
-                    : 'CNIC-Verified Partners in your area can now submit bids for your task.'}
-                </p>
-              </div>
-              <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 text-left space-y-1.5 text-xs sm:text-sm">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400">{isUr ? 'Order ID' : 'Order ID'}</span>
-                  <span className="font-extrabold text-[#F4E4B0] tabular-nums">
-                    {postedSuccessJob.referenceCode}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400">{isUr ? 'Category' : 'Category'}</span>
-                  <span className="font-bold text-white">{postedSuccessJob.subCategoryTitle}</span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400">{isUr ? 'Area' : 'Area'}</span>
-                  <span className="font-bold text-white">
-                    {formatAreaOptionLabel(postedSuccessJob.lahoreArea, language)}
-                  </span>
-                </div>
-                {(postedSuccessJob.fullAddress || postedSuccessJob.address) && (
-                  <div className="flex items-start justify-between gap-3">
-                    <span className="text-slate-400 shrink-0">{isUr ? 'Address' : 'Address'}</span>
-                    <span className="font-semibold text-white text-right break-words">
-                      {postedSuccessJob.fullAddress || postedSuccessJob.address}
-                    </span>
-                  </div>
-                )}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400">{isUr ? 'Waqt' : 'Slot'}</span>
-                  <span className="font-semibold text-slate-200 tabular-nums text-right">
-                    {postedSuccessJob.preferredDate} · {postedSuccessJob.preferredTime}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400">{isUr ? 'Photos Saved' : 'Photos Saved'}</span>
-                  <span className="font-bold text-emerald-300 tabular-nums">
-                    {postedSuccessJob.photos.length}
-                  </span>
-                </div>
-              </div>
-              {postedSuccessJob.photoSaveFailed && (
-                <p className="rounded-lg bg-amber-950/45 border border-amber-400/40 px-3 py-2 text-xs text-amber-200 font-medium">
-                  {isUr
-                    ? 'Photo save nahi ho saki, lekin aap ka kaam post ho gaya hai.'
-                    : 'Photo could not be saved, but your job is posted.'}
-                </p>
-              )}
-              <div className="flex flex-col sm:flex-row gap-3 pt-1">
-                <div className="flex-1 flex flex-col gap-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPostedSuccessJob(null);
-                      if (onOpenBookings) {
-                        onOpenBookings();
-                      }
-                    }}
-                    className="w-full min-h-[48px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold cursor-pointer transition-colors"
-                  >
-                    Partners Ke Rates Dekhein
-                  </button>
-                  <p className="text-[11px] text-[#F4E4B0]/85 text-center leading-tight">
-                    Verified partners ke rates yahan ayen ge
-                  </p>
-                </div>
-                <div className="flex flex-col gap-1 sm:w-[44%]">
-                  <button
-                    type="button"
-                    onClick={() => setPostedSuccessJob(null)}
-                    className="w-full min-h-[48px] px-4 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 text-slate-200 text-sm font-bold cursor-pointer transition-colors"
-                  >
-                    Baad Mein Dekhoon Ga
-                  </button>
-                  <p className="text-[11px] text-slate-400 text-center leading-tight">
-                    Booking My Bookings mein save hai
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
       </div>
     );
   }
@@ -2772,10 +2800,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 id="handyman-confirm-summary-title"
                 className="font-display text-xl sm:text-2xl font-extrabold text-white"
               >
-                Aap ki booking tayyar hai
+                {isUr ? 'Aap ki booking tayyar hai' : 'Your booking is ready'}
               </h2>
               <p className="text-xs sm:text-sm text-slate-300">
-                Tafseel check karein aur Confirm Booking dabayein.
+                {isUr
+                  ? 'Tafseel check karein aur Confirm Booking dabayein.'
+                  : 'Review your details and tap Confirm Booking.'}
               </p>
             </div>
 
@@ -2799,7 +2829,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 </span>
               </div>
               <div className="flex items-start justify-between gap-3">
-                <span className="text-slate-400 shrink-0">Name</span>
+                <span className="text-slate-400 shrink-0">{isUr ? 'Naam' : 'Name'}</span>
                 <span className="font-semibold text-white text-right">{customerName.trim()}</span>
               </div>
               <div className="flex items-start justify-between gap-3">
@@ -2818,18 +2848,22 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 </span>
               </div>
               <div className="flex items-start justify-between gap-3">
-                <span className="text-slate-400 shrink-0">Slot</span>
+                <span className="text-slate-400 shrink-0">{isUr ? 'Waqt' : 'Slot'}</span>
                 <span className="font-semibold text-slate-200 text-right tabular-nums">
                   {dateChoice === 'today'
-                    ? `Today (${todayIsoPkt})`
+                    ? isUr
+                      ? `Aaj (${todayIsoPkt})`
+                      : `Today (${todayIsoPkt})`
                     : dateChoice === 'tomorrow'
-                    ? `Tomorrow (${tomorrowIsoPkt})`
+                    ? isUr
+                      ? `Kal (${tomorrowIsoPkt})`
+                      : `Tomorrow (${tomorrowIsoPkt})`
                     : customDate}{' '}
                   · {timeSlot}
                 </span>
               </div>
               <div className="pt-1.5 border-t border-white/10">
-                <span className="text-slate-400 block mb-0.5">Issue</span>
+                <span className="text-slate-400 block mb-0.5">{isUr ? 'Masla' : 'Issue'}</span>
                 <p className="font-medium text-white break-words line-clamp-3">
                   {problemText.trim()}
                 </p>
@@ -2859,7 +2893,13 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 className="w-full min-h-[50px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] disabled:opacity-60 text-[#09090B] text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>{isSubmitting ? 'Booking save ho rahi hai...' : 'Confirm Booking'}</span>
+                <span>
+                  {isSubmitting
+                    ? isUr
+                      ? 'Booking save ho rahi hai...'
+                      : 'Saving booking...'
+                    : 'Confirm Booking'}
+                </span>
               </button>
               <button
                 type="button"
@@ -2878,107 +2918,6 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         </div>
       )}
 
-      {postedSuccessJob && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="handyman-quick-job-posted-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
-        >
-          <div className="w-full max-w-md rounded-2xl bg-[#0B0D13] border-2 border-[#D4AF37]/60 shadow-2xl p-6 text-center space-y-4">
-            <div className="w-14 h-14 rounded-full bg-emerald-950/90 border border-emerald-500/50 flex items-center justify-center mx-auto">
-              <CheckCircle2 className="w-8 h-8 text-emerald-400" />
-            </div>
-            <div className="space-y-1.5">
-              <h2
-                id="handyman-quick-job-posted-title"
-                className="font-display text-xl sm:text-2xl font-extrabold text-white"
-              >
-                {isUr ? 'Aap Ka Kaam Post Ho Gaya!' : 'Job Posted Successfully!'}
-              </h2>
-              <p className="text-xs sm:text-sm text-slate-300">
-                {isUr
-                  ? 'Aap ke ilaqay ke CNIC-Verified Partners ab aap ke kaam ke liye bids de sakte hain.'
-                  : 'CNIC-Verified Partners in your area can now submit bids for your task.'}
-              </p>
-            </div>
-            <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 text-left space-y-1.5 text-xs sm:text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-400">{isUr ? 'Order ID' : 'Order ID'}</span>
-                <span className="font-extrabold text-[#F4E4B0] tabular-nums">
-                  {postedSuccessJob.referenceCode}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-400">{isUr ? 'Category' : 'Category'}</span>
-                <span className="font-bold text-white">{postedSuccessJob.subCategoryTitle}</span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-400">{isUr ? 'Area' : 'Area'}</span>
-                <span className="font-bold text-white">
-                  {formatAreaOptionLabel(postedSuccessJob.lahoreArea, language)}
-                </span>
-              </div>
-              {(postedSuccessJob.fullAddress || postedSuccessJob.address) && (
-                <div className="flex items-start justify-between gap-3">
-                  <span className="text-slate-400 shrink-0">{isUr ? 'Address' : 'Address'}</span>
-                  <span className="font-semibold text-white text-right break-words">
-                    {postedSuccessJob.fullAddress || postedSuccessJob.address}
-                  </span>
-                </div>
-              )}
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-400">{isUr ? 'Waqt' : 'Slot'}</span>
-                <span className="font-semibold text-slate-200 tabular-nums text-right">
-                  {postedSuccessJob.preferredDate} · {postedSuccessJob.preferredTime}
-                </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-400">{isUr ? 'Photos Saved' : 'Photos Saved'}</span>
-                <span className="font-bold text-emerald-300 tabular-nums">
-                  {postedSuccessJob.photos.length}
-                </span>
-              </div>
-            </div>
-            {postedSuccessJob.photoSaveFailed && (
-              <p className="rounded-lg bg-amber-950/45 border border-amber-400/40 px-3 py-2 text-xs text-amber-200 font-medium">
-                {isUr
-                  ? 'Photo save nahi ho saki, lekin aap ka kaam post ho gaya hai.'
-                  : 'Photo could not be saved, but your job is posted.'}
-              </p>
-            )}
-            <div className="flex flex-col sm:flex-row gap-3 pt-1">
-              <div className="flex-1 flex flex-col gap-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPostedSuccessJob(null);
-                    onOpenBookings?.();
-                  }}
-                  className="w-full min-h-[48px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold cursor-pointer transition-colors"
-                >
-                  Partners Ke Rates Dekhein
-                </button>
-                <p className="text-[11px] text-[#F4E4B0]/85 text-center leading-tight">
-                  Verified partners ke rates yahan ayen ge
-                </p>
-              </div>
-              <div className="flex flex-col gap-1 sm:w-[44%]">
-                <button
-                  type="button"
-                  onClick={() => setPostedSuccessJob(null)}
-                  className="w-full min-h-[48px] px-4 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 text-slate-200 text-sm font-bold cursor-pointer transition-colors"
-                >
-                  Baad Mein Dekhoon Ga
-                </button>
-                <p className="text-[11px] text-slate-400 text-center leading-tight">
-                  Booking My Bookings mein save hai
-                </p>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
       <PostJobRequestModal
         isOpen={Boolean(quickModalSubCatId)}
         currentUser={currentUser}

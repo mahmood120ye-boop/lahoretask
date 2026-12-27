@@ -139,12 +139,27 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [isAwaitingRedirectSession, setIsAwaitingRedirectSession] = useState(false);
 
   useEffect(() => {
+    if (!isAwaitingRedirectSession) return;
+    const timerId = window.setTimeout(() => {
+      setIsAwaitingRedirectSession(false);
+      setIsSubmitting(false);
+      setErrorMsg(
+        isUr
+          ? 'Login mein zyada waqt lag raha hai. Meharbani kar ke dobara koshish karein.'
+          : 'Sign-in is taking longer than expected. Please try again.'
+      );
+    }, 8000);
+    return () => window.clearTimeout(timerId);
+  }, [isAwaitingRedirectSession, isUr]);
+
+  useEffect(() => {
     setMode(initialMode);
     setSelectedRole(
       initialMode === 'partner-login' || loginOrigin === 'partner' ? 'partner' : 'customer'
     );
     setErrorMsg('');
     setSetupHint('');
+    setIsAwaitingRedirectSession(false);
   }, [initialMode, openSignal, loginOrigin]);
 
   const handleGoogleSignIn = async (explicitRole?: ActiveSessionRole) => {

@@ -236,6 +236,7 @@ function isSameBasePage(a: NavSnapshot, b: NavSnapshot): boolean {
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [isAuthTransitioning, setIsAuthTransitioning] = useState(false);
+  const [authSlowNotice, setAuthSlowNotice] = useState(false);
   const [language, setLanguage] = useState<LanguageMode>(() => getStoredLanguage());
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -332,6 +333,31 @@ export default function App() {
   useEffect(() => {
     authReadyRef.current = authReady;
   }, [authReady]);
+  useEffect(() => {
+    if (authReady && !isAuthTransitioning) {
+      setAuthSlowNotice(false);
+      return;
+    }
+    const slowTimer = window.setTimeout(() => {
+      setAuthSlowNotice(true);
+    }, 4500);
+    const hardTimer = window.setTimeout(() => {
+      console.warn('[LahoreTask][Auth] Watchdog released stuck loading screen after 8s');
+      setIsAuthTransitioning(false);
+      authReadyRef.current = true;
+      setAuthReady(true);
+      setAuthSlowNotice(false);
+      showQueryErrorToast(
+        language === 'ur'
+          ? 'Connection slow hai — agar login complete na ho to dobara koshish karein.'
+          : 'Connection is slow — please try again if sign-in did not finish.'
+      );
+    }, 8000);
+    return () => {
+      window.clearTimeout(slowTimer);
+      window.clearTimeout(hardTimer);
+    };
+  }, [authReady, isAuthTransitioning, language]);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [isAuthPromptOpen, setIsAuthPromptOpen] = useState(false);
   const [authPromptInitialMode, setAuthPromptInitialMode] = useState<
@@ -740,11 +766,26 @@ export default function App() {
       ) {
         return;
       }
+      const isSameSignedInUser =
+        authReadyRef.current &&
+        lastAuthUidRef.current === firebaseUser.uid &&
+        !pendingLoginOriginRef.current &&
+        !pendingProviderDraftRef.current;
       lastAuthUidRef.current = firebaseUser.uid;
-      setIsAuthTransitioning(true);
+      if (!isSameSignedInUser) {
+        setIsAuthTransitioning(true);
+      }
       const verifiedAccountPhone: string | null =
         normalizePkPhoneTo03(firebaseUser.phoneNumber) ||
         extractPhoneFromSyntheticEmail(firebaseUser.email);
+
+      const withAuthTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+        Promise.race([
+          promise,
+          new Promise<never>((_, reject) => {
+            window.setTimeout(() => reject(new Error(`${label}-timeout`)), ms);
+          }),
+        ]);
 
       setFirestoreBannerError('');
       const emailIsVerifiedOwner = isVerifiedOwnerAdmin(firebaseUser);
@@ -756,29 +797,36 @@ export default function App() {
         let profile: UserProfile;
         let adminFlag = emailIsVerifiedOwner;
         const syntheticEmailUser = isSyntheticTestEmail(firebaseUser.email);
+        const buildFallbackProfile = (): UserProfile => ({
+          id: firebaseUser.uid,
+          fullName: firebaseUser.displayName || '',
+          email: syntheticEmailUser ? '' : firebaseUser.email || '',
+          phone: firebaseUser.phoneNumber || verifiedAccountPhone || '',
+          address: '',
+          preferredContact: 'WhatsApp',
+          authMethod: syntheticEmailUser || !firebaseUser.email ? 'phone' : 'google',
+          avatarUrl: firebaseUser.photoURL || '',
+          notificationsEnabled: true,
+          memberSince: new Date().toISOString().slice(0, 10),
+        });
         try {
           const [ensuredProfile, ensuredAdmin] = await Promise.all([
-            ensureUserProfile(firebaseUser),
+            withAuthTimeout(ensureUserProfile(firebaseUser), 5000, 'ensureUserProfile'),
             emailIsVerifiedOwner ? Promise.resolve(true) : checkIsAdmin(firebaseUser),
           ]);
           profile = ensuredProfile;
           adminFlag = emailIsVerifiedOwner || ensuredAdmin;
         } catch (profileErr) {
           const readable = extractFirestoreErrorMessage(profileErr);
-          showQueryErrorToast(`Profile sync error: ${readable}`);
+          const isTimeout =
+            profileErr instanceof Error && profileErr.message === 'ensureUserProfile-timeout';
+          showQueryErrorToast(
+            isTimeout
+              ? 'Connection slow hai — booking jaari rakhein.'
+              : `Profile sync error: ${readable}`
+          );
           adminFlag = emailIsVerifiedOwner;
-          profile = {
-            id: firebaseUser.uid,
-            fullName: firebaseUser.displayName || '',
-            email: syntheticEmailUser ? '' : firebaseUser.email || '',
-            phone: firebaseUser.phoneNumber || verifiedAccountPhone || '',
-            address: '',
-            preferredContact: 'WhatsApp',
-            authMethod: syntheticEmailUser || !firebaseUser.email ? 'phone' : 'google',
-            avatarUrl: firebaseUser.photoURL || '',
-            notificationsEnabled: true,
-            memberSince: new Date().toISOString().slice(0, 10),
-          };
+          profile = buildFallbackProfile();
         }
         if (syntheticEmailUser && isSyntheticTestEmail(profile.email)) {
           profile = { ...profile, email: '', authMethod: 'phone' };
@@ -862,10 +910,35 @@ export default function App() {
             setIsUploadingProvider(false);
           }
         } else {
-          application = await getMyWorkerApplication(firebaseUser.uid).catch((workerErr) => {
-            console.error('[App] getMyWorkerApplication failed during auth setup:', workerErr);
-            return null;
-          });
+          const currentHashLower =
+            typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
+          const needsBlockingWorkerLookup =
+            pendingLoginOriginRef.current === 'partner' ||
+            currentHashLower.startsWith('#worker') ||
+            currentHashLower.startsWith('#/worker') ||
+            currentHashLower.startsWith('#rental-partner') ||
+            currentHashLower.startsWith('#/rental-partner');
+          if (needsBlockingWorkerLookup) {
+            application = await withAuthTimeout(
+              getMyWorkerApplication(firebaseUser.uid),
+              4500,
+              'getMyWorkerApplication'
+            ).catch((workerErr) => {
+              console.error('[App] getMyWorkerApplication failed during auth setup:', workerErr);
+              return null;
+            });
+          } else {
+            // Non-blocking for customer booking flows so Confirm Summary never stalls on worker lookups.
+            void getMyWorkerApplication(firebaseUser.uid)
+              .then((bgApp) => {
+                if (lastAuthUidRef.current !== firebaseUser.uid) return;
+                const bgApproved = isWorkerProfileApproved(bgApp);
+                setIsFirestoreWorkerApproved(bgApproved);
+                setWorkerApplication(bgApp);
+                setWorkerProfile(bgApproved ? bgApp : null);
+              })
+              .catch(() => undefined);
+          }
         }
 
         const pendingBooking = pendingBookingDraftRef.current;
@@ -1881,13 +1954,34 @@ export default function App() {
 
   if (!authReady || isAuthTransitioning) {
     return (
-      <div className="min-h-screen bg-[#06070A] flex flex-col items-center justify-center p-6 text-white">
+      <div className="min-h-screen bg-[#06070A] flex flex-col items-center justify-center p-6 text-white text-center">
         <BrandLogo size="xl" className="mb-4 shadow-lg" />
         <p className="font-display text-xl tracking-wide text-white">LahoreTask</p>
         <div className="mt-3 flex items-center gap-2 text-sm font-medium text-[#E5C76B]">
           <Loader2 className="w-4 h-4 animate-spin" />
           <span>Please wait...</span>
         </div>
+        {authSlowNotice && (
+          <div className="mt-5 max-w-xs space-y-2.5">
+            <p className="text-xs text-slate-300">
+              {language === 'ur'
+                ? 'Connection slow hai. Aap neeche button se jaari rakh sakte hain.'
+                : 'Connection is slow. You can continue below.'}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setIsAuthTransitioning(false);
+                authReadyRef.current = true;
+                setAuthReady(true);
+                setAuthSlowNotice(false);
+              }}
+              className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer transition-colors"
+            >
+              {language === 'ur' ? 'Jaari Rakhein' : 'Continue'}
+            </button>
+          </div>
+        )}
       </div>
     );
   }

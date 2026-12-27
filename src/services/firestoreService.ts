@@ -716,24 +716,38 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
     };
   };
 
+  const raceWithTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+    Promise.race([
+      promise,
+      new Promise<never>((_, reject) => {
+        globalThis.setTimeout(() => reject(new Error(`${label}-timeout`)), ms);
+      }),
+    ]);
+
   let snap;
   try {
-    snap = await getDoc(userRef);
+    snap = await raceWithTimeout(getDoc(userRef), 4500, 'users-get');
   } catch (error) {
-    if (isOfflineOrUnavailableError(error)) {
+    const isTimeout = error instanceof Error && error.message.endsWith('-timeout');
+    if (isOfflineOrUnavailableError(error) || isTimeout) {
       try {
-        const cached = await getDocFromCache(userRef);
+        const cached = await raceWithTimeout(getDocFromCache(userRef), 1500, 'users-cache');
         if (cached.exists()) {
           return mapSnapToProfile(cached.data());
         }
       } catch {
-        // Cache miss — try once more briefly after auto-detect long polling kicks in
+        // Cache miss — fall back immediately on timeout so auth never hangs on "Please wait..."
       }
-      await new Promise((resolve) => window.setTimeout(resolve, 750));
+      if (isTimeout) {
+        return fallbackProfile;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 600));
       try {
-        snap = await getDoc(userRef);
+        snap = await raceWithTimeout(getDoc(userRef), 3500, 'users-get-retry');
       } catch (retryError) {
-        if (isOfflineOrUnavailableError(retryError)) {
+        const isRetryTimeout =
+          retryError instanceof Error && retryError.message.endsWith('-timeout');
+        if (isOfflineOrUnavailableError(retryError) || isRetryTimeout) {
           return fallbackProfile;
         }
         handleFirestoreError(retryError, OperationType.GET, path);
@@ -743,27 +757,32 @@ export async function ensureUserProfile(firebaseUser: User): Promise<UserProfile
     }
   }
 
-  if (snap.exists()) {
+  if (snap && snap.exists()) {
     return mapSnapToProfile(snap.data());
   }
 
   try {
-    await setDoc(userRef, {
-      uid: firebaseUser.uid,
-      fullName: fallbackProfile.fullName,
-      email: fallbackProfile.email,
-      phone: fallbackProfile.phone,
-      address: fallbackProfile.address,
-      preferredContact: fallbackProfile.preferredContact,
-      authMethod: fallbackProfile.authMethod,
-      avatarUrl: fallbackProfile.avatarUrl,
-      notificationsEnabled: fallbackProfile.notificationsEnabled,
-      memberSince: fallbackProfile.memberSince,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
+    await raceWithTimeout(
+      setDoc(userRef, {
+        uid: firebaseUser.uid,
+        fullName: fallbackProfile.fullName,
+        email: fallbackProfile.email,
+        phone: fallbackProfile.phone,
+        address: fallbackProfile.address,
+        preferredContact: fallbackProfile.preferredContact,
+        authMethod: fallbackProfile.authMethod,
+        avatarUrl: fallbackProfile.avatarUrl,
+        notificationsEnabled: fallbackProfile.notificationsEnabled,
+        memberSince: fallbackProfile.memberSince,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+      4500,
+      'users-create'
+    );
   } catch (error) {
-    if (isOfflineOrUnavailableError(error)) {
+    const isTimeout = error instanceof Error && error.message.endsWith('-timeout');
+    if (isOfflineOrUnavailableError(error) || isTimeout) {
       return fallbackProfile;
     }
     handleFirestoreError(error, OperationType.CREATE, path);
