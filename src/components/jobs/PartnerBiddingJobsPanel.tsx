@@ -649,6 +649,84 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     );
   }, [myBidsByJob, allPartnerJobs, acceptedJobs, myAcceptedJobIds, myAcceptedRefs, rateSentJobIds]);
 
+  const unifiedRateSentCards = useMemo(() => {
+    type RateSentCardEntry = {
+      key: string;
+      jobId: string;
+      referenceCode: string;
+      title: string;
+      categoryLabel: string;
+      areaLabel: string;
+      preferredDate: string;
+      preferredTime: string;
+      offerAmount: number;
+      note?: string;
+      issueDescription?: string;
+      voiceNoteUrl?: string;
+      photos: string[];
+      sortAt: string;
+      job?: ServiceJobRequest;
+    };
+
+    const byKey = new Map<string, RateSentCardEntry>();
+
+    rateSentJobs.forEach((job) => {
+      const dedupeKey = job.referenceCode || job.jobId;
+      const bids = (myBidsByJob[job.jobId] || [])
+        .filter((b) => b.status === 'pending')
+        .sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+      const latestBid = bids[0];
+      const offerAmount = latestBid?.bidAmount || job.partnerRate || 0;
+      byKey.set(dedupeKey, {
+        key: dedupeKey,
+        jobId: job.jobId,
+        referenceCode: job.referenceCode || job.jobId,
+        title: job.issueTitle || 'Service Task',
+        categoryLabel: getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr),
+        areaLabel: formatAreaOptionLabel(job.lahoreArea, language),
+        preferredDate: job.preferredDate || '',
+        preferredTime: job.preferredTime || '',
+        offerAmount,
+        note: latestBid?.note,
+        issueDescription: job.issueDescription,
+        voiceNoteUrl: job.voiceNoteUrl,
+        photos: job.photos || [],
+        sortAt: latestBid?.createdAt || job.updatedAt || job.createdAt || '',
+        job,
+      });
+    });
+
+    myBidsList.forEach(({ bid, job }) => {
+      const dedupeKey = job?.referenceCode || bid.jobId;
+      const existing = byKey.get(dedupeKey);
+      const sortAt = bid.createdAt || job?.updatedAt || '';
+      if (existing && existing.sortAt >= sortAt) return;
+      byKey.set(dedupeKey, {
+        key: dedupeKey,
+        jobId: job?.jobId || bid.jobId,
+        referenceCode: job?.referenceCode || bid.jobId,
+        title: job?.issueTitle || 'Service Task',
+        categoryLabel: job
+          ? getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr)
+          : isUr
+          ? 'Service Task'
+          : 'Service Task',
+        areaLabel: job ? formatAreaOptionLabel(job.lahoreArea, language) : 'Lahore',
+        preferredDate: job?.preferredDate || '',
+        preferredTime: job?.preferredTime || '',
+        offerAmount: bid.bidAmount || job?.partnerRate || 0,
+        note: bid.note,
+        issueDescription: job?.issueDescription,
+        voiceNoteUrl: job?.voiceNoteUrl,
+        photos: job?.photos || [],
+        sortAt,
+        job,
+      });
+    });
+
+    return Array.from(byKey.values()).sort((a, b) => (b.sortAt > a.sortAt ? 1 : -1));
+  }, [rateSentJobs, myBidsList, myBidsByJob, isUr, language]);
+
   const confirmedSummary = useMemo(() => {
     let activeCount = 0;
     let completedCount = 0;
@@ -680,7 +758,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   useEffect(() => {
     onCountsChangeRef.current?.({
       newTasks: sortedOpenJobs.length,
-      myBids: rateSentJobs.length + myBidsList.length,
+      myBids: unifiedRateSentCards.length,
       acceptedJobs: myAcceptedJobsList.length,
       activeConfirmedCount: confirmedSummary.activeCount,
       completedConfirmedCount: confirmedSummary.completedCount,
@@ -692,8 +770,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     });
   }, [
     sortedOpenJobs.length,
-    rateSentJobs.length,
-    myBidsList.length,
+    unifiedRateSentCards.length,
     myAcceptedJobsList.length,
     confirmedSummary,
     newlyConfirmedCount,
@@ -1313,55 +1390,71 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             )}
           </div>
 
-          {rateSentJobs.length > 0 && (
+          {unifiedRateSentCards.length > 0 && (
             <section className="space-y-3 pt-4 border-t border-white/10">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-display text-xl font-bold text-white">
                   {isUr ? 'Rate Sent — Customer Ka Intezar' : 'Rate Sent — Awaiting Customer'}
                 </h2>
                 <span className="px-3 py-1 rounded-full bg-[#131620] border border-[#D4AF37]/40 text-xs font-extrabold text-[#F4E4B0] tabular-nums">
-                  {rateSentJobs.length} Rate Sent
+                  {unifiedRateSentCards.length} Rate Sent
                 </span>
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {rateSentJobs.map((job) => {
-                  const categoryLabel = getJobCategoryDisplayName(
-                    job.subCategoryId,
-                    job.subCategoryTitle,
-                    isUr
+                {unifiedRateSentCards.map((card) => {
+                  const split = computeServiceCommissionSplit(card.offerAmount);
+                  const expandKey = `rs-${card.key}`;
+                  const isExpanded = Boolean(expandedJobIds[expandKey]);
+                  const hasDetails = Boolean(
+                    card.note || card.issueDescription || card.voiceNoteUrl || card.photos.length > 0
                   );
-                  const isExpanded = Boolean(expandedJobIds[`rs-${job.jobId}`]);
-                  const hasDetails = Boolean(job.issueDescription || job.photos.length > 0);
                   return (
                     <article
-                      key={`ratesent-${job.jobId}`}
-                      className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/40 p-3.5 sm:p-4 space-y-2"
+                      key={`ratesent-${card.key}`}
+                      data-testid="rate-sent-card"
+                      className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/40 p-3.5 sm:p-4 space-y-2.5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                            <span className="text-[#E5C76B] tabular-nums">{job.referenceCode}</span>
+                            <span className="text-[#E5C76B] tabular-nums">{card.referenceCode}</span>
                             <span className="text-slate-600">·</span>
-                            <span className="text-[#D4AF37]">{categoryLabel}</span>
+                            <span className="text-[#D4AF37]">{card.categoryLabel}</span>
                             <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/50 text-[#F4E4B0] text-[10px] font-extrabold">
                               Rate Sent
                             </span>
                           </div>
-                          <h3 className="text-sm sm:text-base font-bold text-white mt-0.5">{job.issueTitle}</h3>
+                          <h3 className="text-sm sm:text-base font-bold text-white mt-0.5 truncate">
+                            {card.title}
+                          </h3>
+                          <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                            {card.areaLabel}
+                            {card.preferredDate || card.preferredTime
+                              ? ` · ${[card.preferredDate, card.preferredTime].filter(Boolean).join(' · ')}`
+                              : ''}
+                          </p>
                         </div>
-                        <span className="text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums shrink-0">
-                          Rs. {job.partnerRate || 0}
-                        </span>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-semibold text-[#F4E4B0]">
-                            {job.customerFirstName || 'Customer'}
+                        <div className="text-right shrink-0">
+                          <span className="block text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                            {formatPKR(card.offerAmount)}
                           </span>
-                          <span>·</span>
-                          <span>{formatAreaOptionLabel(job.lahoreArea, language)}</span>
-                          <span>·</span>
-                          <span className="tabular-nums">{job.preferredDate} · {job.preferredTime}</span>
+                          <span className="block text-[10px] font-semibold text-emerald-300 tabular-nums">
+                            80% payout: {formatPKR(split.partnerPayout)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                        <div className="flex items-center gap-2">
+                          {card.job && (
+                            <button
+                              type="button"
+                              onClick={() => setChatJob(card.job!)}
+                              className="min-h-[34px] px-3.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5 text-black" />
+                              <span>Chat</span>
+                            </button>
+                          )}
                         </div>
                         {hasDetails && (
                           <button
@@ -1369,31 +1462,40 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             onClick={() =>
                               setExpandedJobIds((prev) => ({
                                 ...prev,
-                                [`rs-${job.jobId}`]: !prev[`rs-${job.jobId}`],
+                                [expandKey]: !prev[expandKey],
                               }))
                             }
-                            className="min-h-[30px] px-2.5 rounded-lg bg-[#131620] border border-white/15 text-[11px] font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer"
+                            className="min-h-[34px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-[11px] font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
                           >
-                            {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                             <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
                           </button>
                         )}
                       </div>
                       {isExpanded && hasDetails && (
-                        <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-2">
-                          {job.issueDescription && (
-                            <p className="text-xs text-slate-200">{job.issueDescription}</p>
+                        <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-2 text-xs text-slate-300">
+                          {card.note && (
+                            <p className="text-[#F4E4B0]">&ldquo;{card.note}&rdquo;</p>
                           )}
-                          {job.photos.length > 0 && (
+                          {card.issueDescription && (
+                            <p className="text-slate-200">{card.issueDescription}</p>
+                          )}
+                          {card.voiceNoteUrl && (
+                            <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 p-2 flex items-center gap-2">
+                              <Mic className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                              <audio controls src={card.voiceNoteUrl} className="w-full h-7" />
+                            </div>
+                          )}
+                          {card.photos.length > 0 && (
                             <div className="flex gap-2 overflow-x-auto pb-1">
-                              {job.photos.map((url, idx) => (
+                              {card.photos.map((url, idx) => (
                                 <button
-                                  key={`${job.jobId}-rs-p-${idx}`}
+                                  key={`${card.key}-rs-p-${idx}`}
                                   type="button"
                                   onClick={() =>
                                     setLightbox({
                                       url,
-                                      caption: `${job.referenceCode} · Photo ${idx + 1} / ${job.photos.length}`,
+                                      caption: `${card.referenceCode} · Photo ${idx + 1} / ${card.photos.length}`,
                                     })
                                   }
                                   className="w-14 h-14 rounded-lg overflow-hidden border border-[#D4AF37]/30 shrink-0 cursor-pointer"
@@ -1428,7 +1530,10 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
               <h1 className="font-display text-2xl font-bold text-white">
-                {isUr ? 'Bheje Gaye Rates' : 'Rate Sent'}
+                {isUr ? 'Bheje Gaye Rates' : 'Rate Sent'}{' '}
+                <span className="text-lg font-extrabold text-[#F4E4B0] tabular-nums">
+                  ({unifiedRateSentCards.length})
+                </span>
               </h1>
               <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
                 {isUr
@@ -1448,83 +1553,111 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             )}
           </div>
 
-          {rateSentJobs.length === 0 && myBidsList.length === 0 ? (
+          {unifiedRateSentCards.length === 0 ? (
             <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-8 text-center text-sm text-slate-400">
               {isUr
                 ? 'Abhi koi Rate Sent booking nahi hai.'
                 : 'No bookings with Rate Sent right now.'}
             </div>
           ) : (
-            <div className="space-y-3">
-              {rateSentJobs.map((job) => {
-                const isExpanded = Boolean(expandedJobIds[`tab-rs-${job.jobId}`]);
-                const hasDetails = Boolean(job.issueDescription || job.voiceNoteUrl || job.photos.length > 0);
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {unifiedRateSentCards.map((card) => {
+                const split = computeServiceCommissionSplit(card.offerAmount);
+                const expandKey = `tab-rs-${card.key}`;
+                const isExpanded = Boolean(expandedJobIds[expandKey]);
+                const hasDetails = Boolean(
+                  card.note || card.issueDescription || card.voiceNoteUrl || card.photos.length > 0
+                );
                 return (
                   <article
-                    key={`tab-rs-${job.jobId}`}
-                    className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/35 p-3.5 sm:p-4 space-y-2"
+                    key={`tab-rs-${card.key}`}
+                    data-testid="rate-sent-card"
+                    className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/40 p-3.5 sm:p-4 space-y-2.5"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="space-y-0.5 min-w-0 flex-1">
-                        <p className="text-[11px] font-bold text-[#D4AF37]">
-                          {job.referenceCode} · {formatAreaOptionLabel(job.lahoreArea, language)} ·{' '}
-                          {getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr)}
-                        </p>
-                        <h3 className="text-sm sm:text-base font-bold text-white truncate">{job.issueTitle}</h3>
-                        <p className="text-xs text-slate-300 tabular-nums">
-                          {job.preferredDate} · {job.preferredTime}
-                        </p>
-                      </div>
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        <span className="text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums">
-                          Rs. {job.partnerRate || 0}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          <span className="px-2.5 py-0.5 rounded-full bg-[#131620] border border-[#D4AF37]/40 text-[#F4E4B0] text-[10px] font-extrabold">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                          <span className="text-[#E5C76B] tabular-nums">{card.referenceCode}</span>
+                          <span className="text-slate-600">·</span>
+                          <span className="text-[#D4AF37]">{card.categoryLabel}</span>
+                          <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/50 text-[#F4E4B0] text-[10px] font-extrabold">
                             Rate Sent
                           </span>
+                        </div>
+                        <h3 className="text-sm sm:text-base font-bold text-white mt-0.5 truncate">
+                          {card.title}
+                        </h3>
+                        <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
+                          {card.areaLabel}
+                          {card.preferredDate || card.preferredTime
+                            ? ` · ${[card.preferredDate, card.preferredTime].filter(Boolean).join(' · ')}`
+                            : ''}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="block text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                          {formatPKR(card.offerAmount)}
+                        </span>
+                        <span className="block text-[10px] font-semibold text-emerald-300 tabular-nums">
+                          80% payout: {formatPKR(split.partnerPayout)}
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
+                      <div className="flex items-center gap-2">
+                        {card.job && (
                           <button
                             type="button"
-                            onClick={() => setChatJob(job)}
-                            className="text-[11px] font-bold text-[#F4E4B0] hover:underline cursor-pointer inline-flex items-center gap-1"
+                            onClick={() => setChatJob(card.job!)}
+                            className="min-h-[34px] px-3.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
                           >
-                            <MessageCircle className="w-3 h-3 text-[#D4AF37]" />
+                            <MessageCircle className="w-3.5 h-3.5 text-black" />
                             <span>Chat</span>
                           </button>
-                          {hasDetails && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedJobIds((prev) => ({
-                                  ...prev,
-                                  [`tab-rs-${job.jobId}`]: !prev[`tab-rs-${job.jobId}`],
-                                }))
-                              }
-                              className="text-[11px] font-bold text-slate-300 hover:text-white inline-flex items-center gap-0.5 cursor-pointer"
-                            >
-                              {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                              <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
-                            </button>
-                          )}
-                        </div>
+                        )}
                       </div>
+                      {hasDetails && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedJobIds((prev) => ({
+                              ...prev,
+                              [expandKey]: !prev[expandKey],
+                            }))
+                          }
+                          className="min-h-[34px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-[11px] font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
+                        >
+                          {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                        </button>
+                      )}
                     </div>
                     {isExpanded && hasDetails && (
                       <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-2 text-xs text-slate-300">
-                        {job.issueDescription && <p className="text-slate-200">{job.issueDescription}</p>}
-                        {job.voiceNoteUrl && (
+                        {card.note && (
+                          <p className="text-[#F4E4B0]">&ldquo;{card.note}&rdquo;</p>
+                        )}
+                        {card.issueDescription && (
+                          <p className="text-slate-200">{card.issueDescription}</p>
+                        )}
+                        {card.voiceNoteUrl && (
                           <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 p-2 flex items-center gap-2">
                             <Mic className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                            <audio controls src={job.voiceNoteUrl} className="w-full h-7" />
+                            <audio controls src={card.voiceNoteUrl} className="w-full h-7" />
                           </div>
                         )}
-                        {job.photos.length > 0 && (
+                        {card.photos.length > 0 && (
                           <div className="flex gap-2 overflow-x-auto pb-1">
-                            {job.photos.map((url, idx) => (
+                            {card.photos.map((url, idx) => (
                               <button
-                                key={`tab-rs-${job.jobId}-p-${idx}`}
+                                key={`tab-rs-${card.key}-p-${idx}`}
                                 type="button"
-                                onClick={() => setLightbox({ url, caption: `${job.referenceCode} · Photo ${idx + 1}` })}
+                                onClick={() =>
+                                  setLightbox({
+                                    url,
+                                    caption: `${card.referenceCode} · Photo ${idx + 1} / ${card.photos.length}`,
+                                  })
+                                }
                                 className="w-14 h-14 rounded-lg overflow-hidden border border-[#D4AF37]/30 shrink-0 cursor-pointer"
                               >
                                 <img
@@ -1538,120 +1671,6 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           </div>
                         )}
                       </div>
-                    )}
-                  </article>
-                );
-              })}
-
-              {myBidsList.map(({ bid, job }) => {
-                const split = computeServiceCommissionSplit(bid.bidAmount);
-                const statusLabel =
-                  bid.status === 'accepted'
-                    ? isUr
-                      ? 'Manzoor Ho Gaya'
-                      : 'Accepted'
-                    : bid.status === 'rejected'
-                    ? isUr
-                      ? 'Mustarad'
-                      : 'Rejected'
-                    : isUr
-                    ? 'Intizar Mein'
-                    : 'Pending';
-
-                const isExpanded = Boolean(expandedJobIds[`bid-${bid.bidId}`]);
-                const hasDetails = Boolean(bid.note || job?.issueDescription || (job?.photos?.length || 0) > 0);
-
-                return (
-                  <article
-                    key={bid.bidId}
-                    className={`rounded-2xl bg-[#0B0D13] border p-3.5 sm:p-4 space-y-2 ${
-                      bid.status === 'accepted'
-                        ? 'border-emerald-500/50'
-                        : 'border-[#D4AF37]/25'
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div className="space-y-0.5 min-w-0 flex-1">
-                        <p className="text-[11px] font-bold text-[#D4AF37]">
-                          {job ? `${formatAreaOptionLabel(job.lahoreArea, language)} · ${getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr)}` : bid.jobId} ·{' '}
-                          {formatTimeAgo(bid.createdAt, isUr)}
-                        </p>
-                        <h3 className="text-sm sm:text-base font-bold text-white truncate">
-                          {job?.issueTitle || 'Service Task'}
-                        </h3>
-                        <p className="text-[11px] text-emerald-300 font-semibold tabular-nums">
-                          Bid: {formatPKR(bid.bidAmount)} · 80% payout: {formatPKR(split.partnerPayout)}
-                        </p>
-                      </div>
-                      <div className="flex flex-col items-end gap-1.5 shrink-0">
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                            bid.status === 'accepted'
-                              ? 'bg-emerald-950/90 border border-emerald-500/50 text-emerald-300'
-                              : bid.status === 'rejected'
-                              ? 'bg-red-950/70 border border-red-500/40 text-red-300'
-                              : 'bg-[#131620] border border-[#D4AF37]/35 text-[#F4E4B0]'
-                          }`}
-                        >
-                          {statusLabel}
-                        </span>
-                        <div className="flex items-center gap-2">
-                          {job && (
-                            <button
-                              type="button"
-                              onClick={() => setChatJob(job)}
-                              className="text-[11px] font-bold text-[#F4E4B0] hover:underline cursor-pointer inline-flex items-center gap-1"
-                            >
-                              <MessageCircle className="w-3 h-3 text-[#D4AF37]" />
-                              <span>Chat</span>
-                            </button>
-                          )}
-                          {hasDetails && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setExpandedJobIds((prev) => ({
-                                  ...prev,
-                                  [`bid-${bid.bidId}`]: !prev[`bid-${bid.bidId}`],
-                                }))
-                              }
-                              className="text-[11px] font-bold text-slate-300 hover:text-white inline-flex items-center gap-0.5 cursor-pointer"
-                            >
-                              {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                              <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
-                            </button>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                    {isExpanded && hasDetails && (
-                      <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-1.5 text-xs text-slate-300">
-                        {bid.note && <p>&ldquo;{bid.note}&rdquo;</p>}
-                        {job?.issueDescription && <p className="text-slate-200">{job.issueDescription}</p>}
-                        {job && job.photos.length > 0 && (
-                          <div className="flex gap-2 overflow-x-auto pb-1">
-                            {job.photos.map((url, idx) => (
-                              <button
-                                key={`${bid.bidId}-p-${idx}`}
-                                type="button"
-                                onClick={() => setLightbox({ url, caption: `${job.referenceCode} · Photo ${idx + 1}` })}
-                                className="w-14 h-14 rounded-lg overflow-hidden border border-[#D4AF37]/30 shrink-0 cursor-pointer"
-                              >
-                                <img src={url} alt={`Task ${idx + 1}`} referrerPolicy="no-referrer" className="w-full h-full object-cover" />
-                              </button>
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                    {bid.status === 'accepted' && onOpenMyJobs && (
-                      <button
-                        type="button"
-                        onClick={onOpenMyJobs}
-                        className="text-xs font-bold text-[#D4AF37] hover:underline cursor-pointer"
-                      >
-                        {isUr ? 'Confirmed Jobs Kholein →' : 'Open Confirmed Jobs →'}
-                      </button>
                     )}
                   </article>
                 );
@@ -2245,63 +2264,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </div>
                     )}
 
-                    {/* Revised Quote */}
+                    {/* Rate locked after Confirmed */}
                     {job.status !== 'released' && job.status !== 'cancelled' && (
-                      <div className="rounded-xl bg-[#131620] border border-white/10 p-3.5 space-y-2">
-                        <p className="text-[11px] font-bold text-[#F4E4B0]">
+                      <div className="rounded-xl bg-emerald-950/30 border border-emerald-500/35 p-3 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold">
                           {isUr
-                            ? 'Extra saman / kaam ho to App mein Revised Quote bhejein (outside cash mana hai)'
-                            : 'Extra Parts / Work Needed? Submit In-App Revised Quote (Outside Cash Banned)'}
-                        </p>
-                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                          <input
-                            type="number"
-                            min={100}
-                            placeholder="+Extra Rs."
-                            value={rqAmountByJob[job.jobId] || ''}
-                            onChange={(e) =>
-                              setRqAmountByJob((prev) => ({
-                                ...prev,
-                                [job.jobId]: e.target.value,
-                              }))
-                            }
-                            className="min-h-[36px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white"
-                          />
-                          <input
-                            type="text"
-                            placeholder={isUr ? 'Wajah / saman likhein' : 'Reason / parts needed'}
-                            value={rqReasonByJob[job.jobId] || ''}
-                            onChange={(e) =>
-                              setRqReasonByJob((prev) => ({
-                                ...prev,
-                                [job.jobId]: e.target.value,
-                              }))
-                            }
-                            className="sm:col-span-2 min-h-[36px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          disabled={busyId === `${job.jobId}-rq`}
-                          onClick={() =>
-                            void runAction(
-                              `${job.jobId}-rq`,
-                              () =>
-                                submitRevisedQuote({
-                                  job,
-                                  partnerUid,
-                                  additionalAmount: Number(rqAmountByJob[job.jobId] || 0),
-                                  reason: rqReasonByJob[job.jobId] || '',
-                                }),
-                              isUr
-                                ? 'Revised Quote customer ko bhej diya gaya.'
-                                : 'Revised Quote sent to customer for in-app Escrow approval.'
-                            )
-                          }
-                          className="min-h-[36px] px-3.5 rounded-lg bg-[#D4AF37]/20 border border-[#D4AF37]/45 text-[#F4E4B0] text-xs font-bold cursor-pointer"
-                        >
-                          {isUr ? 'Revised Quote Bhejein' : 'Send Revised Quote'}
-                        </button>
+                            ? 'Rate locked (Confirmed) — rate, 20% commission aur 80% payout tabdeel nahi ho sakte.'
+                            : 'Rate locked after Confirmed — rate, 20% commission & 80% payout cannot be changed.'}
+                        </span>
+                        <span className="font-extrabold text-[#F4E4B0] tabular-nums">
+                          Agreed Rate: {formatPKR(split.grossAmount)}
+                        </span>
                       </div>
                     )}
                     </div>
@@ -2328,7 +2301,6 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           onClose={() => setChatJob(null)}
           onOfferSent={(sentJob, amount, offerId) => {
             setInfoMsg('Offer sent');
-            setToastAlert(`Offer sent (Rs. ${amount.toLocaleString()})`);
             setMyBidsByJob((prev) => {
               const existing = prev[sentJob.jobId] || [];
               if (existing.some((b) => b.status === 'pending' || b.status === 'accepted')) {

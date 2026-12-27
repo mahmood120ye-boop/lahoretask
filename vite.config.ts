@@ -55,7 +55,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
-          cacheId: 'lahoretask-v2.7',
+          cacheId: 'lahoretask-v2.8',
           importScripts: ['/sw-notifications.js'],
           skipWaiting: true,
           clientsClaim: true,

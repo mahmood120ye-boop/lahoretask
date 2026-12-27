@@ -3044,12 +3044,39 @@ export async function fetchJobOtpSecrets(jobId: string): Promise<ServiceJobOtpSe
  * Partner submits a Revised Quote inside the app if extra parts/work are required on-site.
  * Outside cash is strictly banned — Customer must approve and top up escrow in app.
  */
+function isJobRateLocked(status?: string, escrowStatus?: string): boolean {
+  const norm = String(status || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\s+/g, ' ');
+  if (
+    norm === 'confirmed' ||
+    norm === 'escrow confirmed' ||
+    norm === 'bid accepted awaiting escrow' ||
+    norm === 'payment waiting' ||
+    norm === 'in progress' ||
+    norm === 'completed awaiting release' ||
+    norm === 'completed' ||
+    norm === 'released' ||
+    norm === 'cancelled' ||
+    norm === 'disputed'
+  ) {
+    return true;
+  }
+  const esc = String(escrowStatus || '').trim().toLowerCase();
+  return esc === 'held_in_escrow' || esc === 'released' || esc === 'disputed';
+}
+
 export async function submitRevisedQuote(input: {
   job: ServiceJobRequest;
   partnerUid: string;
   additionalAmount: number;
   reason: string;
 }): Promise<void> {
+  if (isJobRateLocked(input.job.status, input.job.escrowStatus)) {
+    throw new Error('Rate is locked after booking is confirmed.');
+  }
   const addAmt = Math.round(Number(input.additionalAmount));
   if (!Number.isFinite(addAmt) || addAmt < 100 || addAmt > 250000) {
     throw new Error('Additional amount must be between Rs. 100 and Rs. 250,000.');
@@ -3127,6 +3154,9 @@ export async function customerApproveRevisedQuote(input: {
   paymentMethod: 'JazzCash' | 'EasyPaisa';
   transactionId: string;
 }): Promise<void> {
+  if (isJobRateLocked(input.job.status, input.job.escrowStatus)) {
+    throw new Error('Rate is locked after booking is confirmed.');
+  }
   const cleanTid = input.transactionId.trim();
   if (cleanTid.length < 4) {
     throw new Error('Please enter your JazzCash / EasyPaisa top-up Transaction ID.');
@@ -3296,6 +3326,30 @@ export async function sendJobChatOffer(input: {
   inFlightOfferKeys.add(offerKey);
 
   try {
+    // Block new offers if booking rate is already locked/confirmed
+    try {
+      const jobSnap = await getDoc(doc(db, 'service_job_requests', input.jobId));
+      if (jobSnap.exists()) {
+        const jData = jobSnap.data() as Record<string, unknown>;
+        if (
+          isJobRateLocked(
+            typeof jData.status === 'string' ? jData.status : undefined,
+            typeof jData.escrowStatus === 'string' ? jData.escrowStatus : undefined
+          )
+        ) {
+          throw new Error('Rate is locked after booking is confirmed.');
+        }
+      }
+    } catch (lockErr) {
+      if (
+        lockErr instanceof Error &&
+        lockErr.message === 'Rate is locked after booking is confirmed.'
+      ) {
+        throw lockErr;
+      }
+      // Ignore transient read errors and continue to duplicate check
+    }
+
     // Check Firestore for any existing active (pending or accepted) offer by this partner on this booking
     try {
       const existingBidsSnap = await getDocs(

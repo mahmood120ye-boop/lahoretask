@@ -1580,56 +1580,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         </div>
                         <p className="text-slate-200">{q.reason}</p>
                         {q.status === 'pending_customer_approval' && (
-                          <div className="flex flex-wrap items-center gap-2 pt-1">
-                            <input
-                              type="text"
-                              placeholder={isUr ? 'Extra Escrow TID likhein' : 'Top-Up Escrow TID'}
-                              value={quoteTidById[q.quoteId] || ''}
-                              onChange={(e) =>
-                                setQuoteTidById((prev) => ({
-                                  ...prev,
-                                  [q.quoteId]: e.target.value,
-                                }))
-                              }
-                              className="min-h-[36px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white"
-                            />
-                            <button
-                              type="button"
-                              disabled={actionBusyId === q.quoteId}
-                              onClick={() =>
-                                void runHandymanAction(
-                                  q.quoteId,
-                                  () =>
-                                    customerApproveRevisedQuote({
-                                      job,
-                                      quote: q,
-                                      paymentMethod: 'JazzCash',
-                                      transactionId: quoteTidById[q.quoteId] || '',
-                                    }),
-                                  isUr
-                                    ? 'Naya quote manzoor ho gaya aur Escrow update ho gaya!'
-                                    : 'Revised quote approved & Escrow updated!'
-                                )
-                              }
-                              className="min-h-[36px] px-3.5 rounded-lg bg-emerald-600 text-white font-bold cursor-pointer"
-                            >
-                              {isUr ? 'Manzoor Karein aur Escrow Update Karein' : 'Approve & Update Escrow'}
-                            </button>
-                            <button
-                              type="button"
-                              disabled={actionBusyId === q.quoteId}
-                              onClick={() =>
-                                void runHandymanAction(
-                                  q.quoteId,
-                                  () => customerRejectRevisedQuote(job.jobId, q.quoteId),
-                                  isUr ? 'Naya quote mustarad kar diya gaya.' : 'Revised quote declined.'
-                                )
-                              }
-                              className="min-h-[36px] px-3 rounded-lg bg-red-600/20 border border-red-500/40 text-red-200 font-bold cursor-pointer"
-                            >
-                              {isUr ? 'Mana Karein' : 'Reject'}
-                            </button>
-                          </div>
+                          <p className="text-[11px] font-bold text-emerald-300 pt-1">
+                            {isUr
+                              ? 'Rate locked hai (Confirmed). Rate, commission aur payout tabdeel nahi ho sakte.'
+                              : 'Rate is locked after Confirmed. Agreed rate, commission & payout cannot be changed.'}
+                          </p>
                         )}
                       </div>
                     ))}

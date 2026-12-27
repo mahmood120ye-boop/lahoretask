@@ -92,14 +92,14 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     ? 'Ghalat OTP, dobara koshish karein'
     : 'Invalid OTP, please try again';
   const pkPhoneError = isUr
-    ? '+92 ke baad sahi 10 hindson ka number likhein (maslan 305 1234567)'
-    : 'Please enter a valid 10-digit number after +92 (e.g. 305 1234567)';
+    ? 'Ghalat number. +92 ke baad sahi 10 hindson ka number likhein (maslan 305 1234567)'
+    : 'Invalid phone number. Enter a valid 10-digit number after +92 (e.g. 305 1234567)';
   const pkPhoneLimitError = isUr
     ? '+92 ke baad sirf 10 hindse likhein (maslan 305 1234567)'
     : 'Only 10 digits allowed after +92 (e.g. 305 1234567)';
   const pkPhonePrefixError = isUr
-    ? '+92 ke baad number 3 se shuru karein (maslan 305 1234567)'
-    : 'Number after +92 must start with 3 (e.g. 305 1234567)';
+    ? 'Ghalat number. +92 ke baad number 3 se shuru karein (maslan 305 1234567)'
+    : 'Invalid phone number. Number after +92 must start with 3 (e.g. 305 1234567)';
 
   const [mode, setMode] = useState<'choice' | 'phone-input' | 'otp-verify'>('choice');
   const [localProviderFormOpen, setLocalProviderFormOpen] = useState(false);
@@ -464,15 +464,20 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
           isAnonymous: cred.user.isAnonymous,
         });
       } catch (err: unknown) {
+        const errCode = (err as { code?: string })?.code || '';
         const msg =
-          err instanceof Error
+          errCode === 'auth/wrong-password' || errCode === 'auth/invalid-credential'
+            ? isUr
+              ? 'Ghalat number ya password. Dobara check karein.'
+              : 'Wrong phone number or password. Please check and try again.'
+            : err instanceof Error
             ? err.message
             : 'Unable to create a persistent Firebase Auth session.';
         console.error('[LahoreTask][Auth] Test OTP deterministic auth failed:', msg);
         setErrorMsg(
           isUr
-            ? `Firebase login fail ho gaya: ${msg}`
-            : `Firebase Auth sign-in failed: ${msg}`
+            ? `Login fail ho gaya: ${msg}`
+            : `Sign-in failed: ${msg}`
         );
         playErrorBeep();
         setIsSubmitting(false);
@@ -834,7 +839,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   </div>
 
                   {errorMsg && (
-                    <p className="text-sm font-medium text-red-200 bg-red-950/60 border border-red-500/40 rounded-lg px-3.5 py-2.5">
+                    <p role="alert" className="text-sm font-medium text-red-200 bg-red-950/60 border border-red-500/40 rounded-lg px-3.5 py-2.5">
                       {errorMsg}
                     </p>
                   )}
@@ -985,7 +990,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                   </div>
 
                   {errorMsg && (
-                    <p className="text-sm font-medium text-red-200 bg-red-950/60 border border-red-500/40 rounded-lg px-3.5 py-2.5">
+                    <p role="alert" className="text-sm font-medium text-red-200 bg-red-950/60 border border-red-500/40 rounded-lg px-3.5 py-2.5">
                       {errorMsg}
                     </p>
                   )}

@@ -255,7 +255,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
     }
     const amountNum = Math.round(Number(offerAmountInput) || 0);
     if (!amountNum || amountNum < 1) {
-      setErrorMsg('Please enter a valid final offer amount in Rs.');
+      setErrorMsg('Please enter a valid offer amount in Rs.');
       return;
     }
     setErrorMsg('');
@@ -489,7 +489,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                   <span>{w.name}</span>
                   {w.latestOffer ? (
                     <span className="ml-1.5 opacity-90 font-extrabold tabular-nums">
-                      (Rs. {formatPKR(w.latestOffer)})
+                      ({formatPKR(w.latestOffer)})
                     </span>
                   ) : null}
                 </button>
@@ -537,10 +537,14 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                 {isUr ? 'Baatcheet shuru karein' : 'Start Discussion'}
               </p>
               <p className="text-slate-400">
-                {currentUserRole === 'partner'
+                {isEscrowConfirmed
                   ? isUr
-                    ? 'Gahak se kaam ki tafseelat poochein aur [Send Offer] se apna final rate bhejein.'
-                    : 'Ask details and tap [Send Offer] to propose your final rate.'
+                    ? 'Booking confirm aur rate locked hai. Kaam ki coordination ke liye yahan message karein.'
+                    : 'Booking is confirmed and the rate is locked. Use this chat to coordinate work.'
+                  : currentUserRole === 'partner'
+                  ? isUr
+                    ? 'Gahak se kaam ki tafseelat poochein aur [Send Offer] se apna offer rate bhejein.'
+                    : 'Ask details and tap [Send Offer] to send your offer rate.'
                   : isUr
                   ? 'Worker se kaam discuss karein. Offer aane par accept karein aur escrow se confirm karein.'
                   : 'Discuss work with verified workers. Accept an offer to lock the rate and proceed to payment.'}
@@ -618,10 +622,10 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                       {/* Offer Amount Big Display */}
                       <div className="rounded-xl bg-[#0A0D14] p-3 text-center border border-white/10">
                         <span className="text-[11px] uppercase tracking-wider text-slate-400 font-extrabold">
-                          Final Agreed Rate
+                          {isAccepted ? 'Agreed Rate' : 'Offer Rate'}
                         </span>
                         <div className="text-2xl sm:text-3xl font-extrabold text-[#E5C76B] tabular-nums mt-0.5">
-                          Rs. {formatPKR(msg.offerAmount || 0)}
+                          {formatPKR(msg.offerAmount || 0)}
                         </div>
                         <p className="text-[10px] text-slate-400 mt-1">
                           App provides 20% platform protection & guarantee
@@ -676,7 +680,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                           <div className="rounded-xl bg-[#0A0D14] border border-[#D4AF37]/40 p-3 space-y-2.5 text-xs">
                             <div className="flex items-center justify-between gap-2">
                               <span className="font-bold text-[#F4E4B0]">
-                                Pay 20% Escrow: Rs.{' '}
+                                Pay 20% Escrow:{' '}
                                 {formatPKR(
                                   computeHandymanEscrowAdvance(msg.offerAmount || 0).advance20Online
                                 )}
@@ -858,6 +862,14 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
           </div>
         )}
 
+        {isEscrowConfirmed && (
+          <div className="px-4 py-2 bg-emerald-950/50 border-t border-emerald-500/30 text-[11px] font-bold text-emerald-200 text-center shrink-0">
+            {isUr
+              ? 'Rate locked hai (Confirmed). Chat sirf baatcheet ke liye khuli hai — rate, commission aur payout nahi badlega.'
+              : 'Rate locked after Confirmed. Chat stays open to talk, while rate, commission & payout cannot change.'}
+          </div>
+        )}
+
         {/* Typing Box & Send Button */}
         <form
           onSubmit={(e) => {
@@ -924,7 +936,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
             <div className="space-y-3">
               <div>
                 <label className="block text-xs font-bold text-slate-300 mb-1.5">
-                  {isUr ? 'Final Kaam Ka Rate (Rs.)' : 'Final Agreed Amount (Rs.)'} *
+                  {isUr ? 'Offer Amount (Rs.)' : 'Offer Amount (Rs.)'} *
                 </label>
                 <div className="relative">
                   <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-sm font-bold text-[#E5C76B]">
