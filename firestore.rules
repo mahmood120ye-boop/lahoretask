@@ -1651,7 +1651,14 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['afterWorkPhotoUrl', 'afterWorkUploadedAt', 'autoReleaseAt', 'status', 'updatedAt'])
         ))
       );
-      allow delete: if isAdmin() && isValidId(jobId);
+      allow delete: if isValidId(jobId) && (
+        isAdmin() ||
+        (isCustomerOwnerOfJob(existing()) &&
+          existing().get('acceptedPartnerUid', '') in ['', null] &&
+          existing().get('workerId', '') in ['', null] &&
+          existing().get('bidsCount', 0) == 0 &&
+          existing().get('status', '') in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids', 'cancelled'])
+      );
 
       // Private address & customerPhone subcollection (enforces privacy during bidding)
       match /private/escrow_details {

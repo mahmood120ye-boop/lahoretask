@@ -91,9 +91,9 @@ export const TopBar: React.FC<NavigationProps> = ({
           <button
             type="button"
             onClick={() => onNavigateSection('top')}
-            className="flex-1 min-w-0 text-center sm:text-left cursor-pointer group focus:outline-none"
+            className="flex-1 min-w-0 text-left cursor-pointer group focus:outline-none"
           >
-            <span className="block font-display text-sm min-[400px]:text-base sm:text-xl leading-tight font-extrabold tracking-wide text-[#D4AF37] group-hover:text-[#F4E4B0] transition-colors whitespace-nowrap truncate">
+            <span className="block font-display text-[15px] min-[400px]:text-base sm:text-xl leading-tight font-extrabold tracking-wide text-[#D4AF37] group-hover:text-[#F4E4B0] transition-colors whitespace-nowrap">
               LahoreTask
             </span>
             <span className="block text-[9.5px] min-[400px]:text-[10.5px] sm:text-xs leading-snug font-medium tracking-[0.01em] sm:tracking-wide text-[#F4E4B0]/85 group-hover:text-[#F4E4B0] transition-colors whitespace-nowrap truncate mt-0.5">
@@ -101,7 +101,7 @@ export const TopBar: React.FC<NavigationProps> = ({
             </span>
           </button>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={onQuickBook}
@@ -123,23 +123,28 @@ export const TopBar: React.FC<NavigationProps> = ({
 
             {user && onSignOut && (
               <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
-                <span
+                <button
+                  type="button"
                   data-testid="topbar-user-name"
-                  title={user.fullName || user.email || ''}
-                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#131620] border border-[#D4AF37]/35 text-[11px] sm:text-xs font-bold text-[#F4E4B0] max-w-[115px] sm:max-w-[180px]"
+                  title={user.fullName || user.email || (isUr ? 'Khata' : 'Account')}
+                  aria-label={user.fullName || (isUr ? 'Khata' : 'Account')}
+                  onClick={() => onSelectTab('profile')}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[38px] min-w-[38px] sm:min-w-0 sm:px-3 py-1.5 rounded-xl bg-[#131620] border border-[#D4AF37]/35 hover:border-[#D4AF37]/65 text-[11px] sm:text-xs font-bold text-[#F4E4B0] sm:max-w-[220px] cursor-pointer transition-colors"
                 >
-                  <User className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                  <span className="truncate">
+                  <User className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-[#D4AF37] shrink-0" />
+                  <span className="hidden sm:inline whitespace-nowrap truncate">
                     {user.fullName || (isUr ? 'Khata' : 'Account')}
                   </span>
-                </span>
+                </button>
                 <button
                   type="button"
                   onClick={() => void onSignOut()}
-                  className="min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                  aria-label={isUr ? 'Logout Karo' : 'Sign Out'}
+                  className="min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                 >
-                  <LogOut className="w-3.5 h-3.5" />
-                  <span>{isUr ? 'Logout Karo' : 'Sign Out'}</span>
+                  <LogOut className="w-3.5 h-3.5 shrink-0" />
+                  <span className="sm:hidden">{isUr ? 'Logout' : 'Logout'}</span>
+                  <span className="hidden sm:inline">{isUr ? 'Logout Karo' : 'Sign Out'}</span>
                 </button>
               </div>
             )}

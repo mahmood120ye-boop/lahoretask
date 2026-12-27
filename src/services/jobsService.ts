@@ -4376,43 +4376,75 @@ export async function adminSimulate24hElapsedForJob(jobId: string): Promise<void
   }
 }
 
+function raceJobOpTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<never>((_, reject) => {
+      globalThis.setTimeout(() => {
+        const timeoutErr = new Error(`${label}-timeout`) as Error & { code?: string };
+        timeoutErr.code = 'deadline-exceeded';
+        reject(timeoutErr);
+      }, ms);
+    }),
+  ]);
+}
+
 /**
  * Customer cancels their open Handyman job request (only allowed when 0 bids received).
  */
 export async function customerCancelOpenJob(jobId: string): Promise<void> {
   if (typeof auth.authStateReady === 'function') {
-    await auth.authStateReady();
+    await raceJobOpTimeout(auth.authStateReady(), 3000, 'auth-ready').catch(() => undefined);
   }
   try {
-    await updateDoc(doc(db, 'service_job_requests', jobId), {
-      status: 'cancelled',
-      updatedAt: serverTimestamp(),
-    });
+    await raceJobOpTimeout(
+      updateDoc(doc(db, 'service_job_requests', jobId), {
+        status: 'cancelled',
+        updatedAt: serverTimestamp(),
+      }),
+      6000,
+      'job-cancel'
+    );
     console.info('[LahoreTask][JobCancel] Cancelled job', { jobId });
   } catch (err) {
+    if (err instanceof Error && err.message === 'job-cancel-timeout') {
+      throw new Error('Request timed out while cancelling. Please check your internet and try again.');
+    }
     handleFirestoreError(err, OperationType.UPDATE, `service_job_requests/${jobId}`);
   }
 }
 
 /**
- * Customer deletes their open Handyman job request with 0 bids.
- * If Firestore rules disallow client delete (admin-only), falls back to cancelling it.
+ * Customer deletes their open, cancelled, or expired (0-bid) Handyman job request.
+ * Throws a clear error on timeout or permission-denied instead of hanging or silently keeping it.
  */
 export async function customerDeleteOpenJob(jobId: string): Promise<'deleted' | 'cancelled'> {
   if (typeof auth.authStateReady === 'function') {
-    await auth.authStateReady();
+    await raceJobOpTimeout(auth.authStateReady(), 3000, 'auth-ready').catch(() => undefined);
   }
   try {
-    await deleteDoc(doc(db, 'service_job_requests', jobId));
+    await raceJobOpTimeout(
+      deleteDoc(doc(db, 'service_job_requests', jobId)),
+      6000,
+      'job-delete'
+    );
     console.info('[LahoreTask][JobDelete] Deleted job', { jobId });
     return 'deleted';
   } catch (deleteErr) {
-    console.warn(
-      '[LahoreTask][JobDelete] Delete denied, falling back to cancel status:',
-      deleteErr instanceof Error ? deleteErr.message : String(deleteErr)
-    );
-    await customerCancelOpenJob(jobId);
-    return 'cancelled';
+    const code = (deleteErr as { code?: string })?.code || '';
+    const msg = deleteErr instanceof Error ? deleteErr.message : String(deleteErr);
+    console.error('[LahoreTask][JobDelete] Delete failed:', { jobId, code, msg });
+    if (msg === 'job-delete-timeout' || code === 'deadline-exceeded') {
+      const err = new Error('DELETE_TIMEOUT') as Error & { code?: string };
+      err.code = 'deadline-exceeded';
+      throw err;
+    }
+    if (code === 'permission-denied' || msg.toLowerCase().includes('insufficient permissions')) {
+      const err = new Error('DELETE_PERMISSION_DENIED') as Error & { code?: string };
+      err.code = 'permission-denied';
+      throw err;
+    }
+    handleFirestoreError(deleteErr, OperationType.DELETE, `service_job_requests/${jobId}`);
   }
 }
 

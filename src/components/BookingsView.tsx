@@ -486,6 +486,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
   const handleConfirmHandymanJobAction = async (jobId: string, action: 'cancel' | 'delete') => {
     setCancelError('');
+    setJobActionErrors((prev) => {
+      const next = { ...prev };
+      delete next[jobId];
+      return next;
+    });
     setBusyJobId(jobId);
     try {
       if (action === 'cancel') {
@@ -500,6 +505,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
       } else if (onDeleteHandymanJob) {
         const res = await onDeleteHandymanJob(jobId);
         if (res === 'deleted') {
+          setLocalHandymanJobs((prev) => prev.filter((j) => j.jobId !== jobId));
           setSelectedDetailJobId((prev) => (prev === jobId ? null : prev));
         }
       } else {
@@ -514,9 +520,23 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
         }
       }
     } catch (err: unknown) {
-      setCancelError(
-        `Firestore error: ${extractFirestoreErrorMessage(err)}`
-      );
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      let friendlyMsg: string;
+      if (rawMsg === 'DELETE_TIMEOUT') {
+        friendlyMsg = isUr
+          ? 'Delete mein zyada waqt lag raha tha (internet slow hai). Dobara koshish karein.'
+          : 'Delete timed out due to a slow connection. Please try again.';
+      } else if (rawMsg === 'DELETE_PERMISSION_DENIED') {
+        friendlyMsg = isUr
+          ? 'Yeh booking abhi server se delete nahi ho saki (Firestore permission band hai). WhatsApp par rabta karein ya Admin se rules publish karwayein.'
+          : 'Could not delete this booking from the server (permission denied by Firestore rules). Please contact support or ask Admin to publish the updated delete rule.';
+      } else {
+        friendlyMsg = isUr
+          ? `${action === 'delete' ? 'Delete' : 'Cancel'} nahi ho saka: ${extractFirestoreErrorMessage(err)}`
+          : `Could not ${action}: ${extractFirestoreErrorMessage(err)}`;
+      }
+      setCancelError(friendlyMsg);
+      setJobActionErrors((prev) => ({ ...prev, [jobId]: friendlyMsg }));
     } finally {
       setBusyJobId(null);
       setPendingJobActionId(null);
@@ -731,11 +751,18 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
             const bidLockCountdown = formatCountdown(job.bidLockExpiresAt);
             const autoReleaseCountdown = formatCountdown(job.autoReleaseAt);
             const chosenPayMethod = payMethodByJob[job.jobId] || 'JazzCash';
-            const canCancelOrDelete =
+            const isCancelledJob = job.status === 'cancelled';
+            const canCancelJob =
               isOpenForBidsStatus(job.status) &&
+              !isExpired &&
               bids.length === 0 &&
               (job.bidsCount ?? 0) === 0;
-            const canCancelJob = canCancelOrDelete && !isExpired;
+            const canDeleteJob =
+              isCancelledJob ||
+              ((isOpenForBidsStatus(job.status) || isExpired) &&
+                bids.length === 0 &&
+                (job.bidsCount ?? 0) === 0);
+            const canCancelOrDelete = canCancelJob || canDeleteJob;
             const categoryLabel = getJobCategoryDisplayName(
               job.subCategoryId,
               job.subCategoryTitle,
@@ -1097,11 +1124,23 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             </div>
                             <p className="text-[10.5px] text-slate-400 text-right leading-snug">
                               {canCancelJob
-                                ? 'Cancel: booking band hogi (record rahega) · Delete: hamesha ke liye hat jayegi'
-                                : 'Delete: booking hamesha ke liye list se hat jayegi'}
+                                ? isUr
+                                  ? 'Cancel: booking band hogi (record rahega) · Delete: hamesha ke liye hat jayegi'
+                                  : 'Cancel: closes booking (keeps record) · Delete: removes permanently'
+                                : isUr
+                                ? 'Delete: booking hamesha ke liye list se hat jayegi'
+                                : 'Delete: removes this booking permanently'}
                             </p>
                           </div>
                         )
+                      )}
+                      {jobActionErrors[job.jobId] && (
+                        <div
+                          role="alert"
+                          className="p-2.5 rounded-xl bg-red-950/85 border border-red-500/70 text-xs font-semibold text-red-100"
+                        >
+                          {jobActionErrors[job.jobId]}
+                        </div>
                       )}
                     </>
                   );
@@ -2255,11 +2294,18 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
           detailJob.fullAddress ||
           detailJob.address ||
           '';
-        const detailCanCancelOrDelete =
+        const detailIsCancelled = detailJob.status === 'cancelled';
+        const detailCanCancelJob =
           isOpenForBidsStatus(detailJob.status) &&
+          !detailExpired &&
           detailBids.length === 0 &&
           (detailJob.bidsCount ?? 0) === 0;
-        const detailCanCancelJob = detailCanCancelOrDelete && !detailExpired;
+        const detailCanDeleteJob =
+          detailIsCancelled ||
+          ((isOpenForBidsStatus(detailJob.status) || detailExpired) &&
+            detailBids.length === 0 &&
+            (detailJob.bidsCount ?? 0) === 0);
+        const detailCanCancelOrDelete = detailCanCancelJob || detailCanDeleteJob;
         const detailPendingAction =
           pendingJobActionId?.jobId === detailJob.jobId ? pendingJobActionId.action : null;
         const detailHasPartnerRate =
@@ -2778,7 +2824,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           className="min-h-[42px] px-4 py-2 rounded-xl border border-red-500/55 text-red-200 hover:bg-red-950/55 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
-                          <span>Delete</span>
+                          <span>{isUr ? 'Delete' : 'Delete'}</span>
                         </button>
                       </div>
                     )

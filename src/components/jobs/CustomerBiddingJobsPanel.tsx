@@ -356,8 +356,18 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
             );
             const postedAgo = formatTimeAgo(job.createdAt, isUr);
             const isExpired = isJobTimeExpired(job);
-            const canCancelOrDelete =
-              job.status === 'open_for_bids' && bids.length === 0 && (job.bidsCount ?? 0) === 0;
+            const isCancelledJob = job.status === 'cancelled';
+            const canCancelJob =
+              job.status === 'open_for_bids' &&
+              !isExpired &&
+              bids.length === 0 &&
+              (job.bidsCount ?? 0) === 0;
+            const canDeleteJob =
+              isCancelledJob ||
+              ((job.status === 'open_for_bids' || isExpired) &&
+                bids.length === 0 &&
+                (job.bidsCount ?? 0) === 0);
+            const canCancelOrDelete = canCancelJob || canDeleteJob;
             const chatSummary = chatUnreadByJob[job.jobId] || {
               unreadCount: 0,
               pendingOffersCount: 0,
@@ -614,21 +624,23 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                   {canCancelOrDelete && (
                     <div className="ml-auto space-y-1">
                       <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          disabled={busyId === job.jobId}
-                          onClick={() =>
-                            void runAction(
-                              job.jobId,
-                              () => customerCancelOpenJob(job.jobId),
-                              isUr ? 'Job cancel kar di gayi.' : 'Job cancelled.',
-                              job.jobId
-                            )
-                          }
-                          className="min-h-[34px] px-2.5 py-1 rounded-lg border border-amber-400/50 text-amber-200 hover:bg-amber-950/50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                        >
-                          Cancel
-                        </button>
+                        {canCancelJob && (
+                          <button
+                            type="button"
+                            disabled={busyId === job.jobId}
+                            onClick={() =>
+                              void runAction(
+                                job.jobId,
+                                () => customerCancelOpenJob(job.jobId),
+                                isUr ? 'Job cancel kar di gayi.' : 'Job cancelled.',
+                                job.jobId
+                              )
+                            }
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg border border-amber-400/50 text-amber-200 hover:bg-amber-950/50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                          >
+                            Cancel
+                          </button>
+                        )}
                         <button
                           type="button"
                           disabled={busyId === job.jobId}
@@ -653,7 +665,13 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         </button>
                       </div>
                       <p className="text-[10px] text-slate-400 text-right leading-snug">
-                        Cancel: record rahega · Delete: hamesha ke liye hat jayegi
+                        {canCancelJob
+                          ? isUr
+                            ? 'Cancel: record rahega · Delete: hamesha ke liye hat jayegi'
+                            : 'Cancel: keeps record · Delete: removes permanently'
+                          : isUr
+                          ? 'Delete: booking hamesha ke liye hat jayegi'
+                          : 'Delete: removes permanently'}
                       </p>
                     </div>
                   )}
