@@ -99,13 +99,17 @@ import {
 } from './types';
 import { isWorkerProfileApproved, ServiceJobRequest } from './types/jobs';
 import {
+  ActiveSessionRole,
+  clearStoredActiveRole,
   clearVerifiedTestOtpPhone,
   extractPhoneFromSyntheticEmail,
   getAuthenticatedCustomerPhone,
+  getStoredActiveRole,
   getVerifiedTestOtpPhone,
   isSyntheticTestEmail,
   isTestPartnerBypassUser,
   recordVerifiedTestOtpPhone,
+  setStoredActiveRole,
 } from './utils/authSession';
 import { isJobTimeExpired } from './utils/handymanAutoDetect';
 import { getStoredLanguage, saveStoredLanguage } from './utils/i18n';
@@ -208,6 +212,7 @@ export default function App() {
   const pendingLoginOriginRef = useRef<'customer' | 'partner' | null>(null);
   const pendingPostLoginTabRef = useRef<AppTab | null>(null);
   const pendingTestOtpPhoneRef = useRef<string | null>(null);
+  const pendingSignupMetaRef = useRef<{ fullName: string; phone: string } | null>(null);
   const pendingHandymanDraftRef = useRef<PendingHandymanJobDraft | null>(null);
   const lastAuthUidRef = useRef<string | null>(null);
   const [restoredHandymanDraft, setRestoredHandymanDraft] =
@@ -282,6 +287,10 @@ export default function App() {
   const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId | null>(null);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [isAuthPromptOpen, setIsAuthPromptOpen] = useState(false);
+  const [authPromptInitialMode, setAuthPromptInitialMode] = useState<
+    'choice' | 'customer-login' | 'partner-login'
+  >('choice');
+  const [authPromptOpenSignal, setAuthPromptOpenSignal] = useState(0);
   const isAuthPromptOpenRef = useRef(false);
   useEffect(() => {
     isAuthPromptOpenRef.current = isAuthPromptOpen;
@@ -717,6 +726,19 @@ export default function App() {
         if (verifiedTestPhone && !profile.phone) {
           profile = { ...profile, phone: verifiedTestPhone, authMethod: 'phone' };
         }
+        const signupMeta = pendingSignupMetaRef.current;
+        pendingSignupMetaRef.current = null;
+        if (signupMeta) {
+          const mergedName =
+            profile.fullName && profile.fullName.trim().length >= 2
+              ? profile.fullName
+              : signupMeta.fullName;
+          const mergedPhone = profile.phone || signupMeta.phone;
+          if (mergedName !== profile.fullName || mergedPhone !== profile.phone) {
+            profile = { ...profile, fullName: mergedName, phone: mergedPhone };
+            void saveUserProfile(profile).catch(() => undefined);
+          }
+        }
 
         const draft = pendingProviderDraftRef.current;
         let application: WorkerProfile | null = null;
@@ -791,12 +813,22 @@ export default function App() {
         const postLoginTab = pendingPostLoginTabRef.current;
         pendingLoginOriginRef.current = null;
         pendingPostLoginTabRef.current = null;
+
+        const storedRole = getStoredActiveRole();
         const isBypassPartner = isTestPartnerBypassUser(firebaseUser, verifiedTestPhone);
+        const hashLower =
+          typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
+        const effectiveRole: ActiveSessionRole | null =
+          pendingOrigin ??
+          (hashLower.startsWith('#worker')
+            ? 'partner'
+            : storedRole);
+
         const isPartnerEntry =
-          pendingOrigin === 'partner' ||
-          isBypassPartner ||
-          (typeof window !== 'undefined' &&
-            window.location.hash.toLowerCase().startsWith('#worker'));
+          effectiveRole === 'partner' ||
+          (!pendingOrigin && !storedRole && isBypassPartner) ||
+          (effectiveRole !== 'customer' && hashLower.startsWith('#worker'));
+
         if (!application && isPartnerEntry && !adminFlag) {
           application = await backfillPendingWorkerDocIfMissing(
             firebaseUser.uid,
@@ -838,44 +870,72 @@ export default function App() {
         setWorkerApplication(effectiveWorkerApplication);
         setWorkerProfile(isApprovedWorker ? effectiveWorkerApplication : null);
 
-        if (adminFlag && signedInFromLoginPrompt && !pendingBooking && !draft && !pendingHandymanDraft) {
+        if (
+          adminFlag &&
+          (hashLower.startsWith('#admin') || hashLower.startsWith('#/admin')) &&
+          !pendingBooking &&
+          !draft &&
+          !pendingHandymanDraft
+        ) {
           setForceAdminPrompt(false);
           window.location.hash = '#admin';
           setIsAdminRoute(true);
           setIsWorkerRoute(false);
         } else if (
-          pendingOrigin === 'partner' ||
-          (isApprovedWorker &&
-            signedInFromLoginPrompt &&
-            !pendingBooking &&
-            !draft &&
-            !pendingHandymanDraft &&
-            !adminFlag)
+          effectiveRole === 'partner' &&
+          !pendingBooking &&
+          !draft &&
+          !pendingHandymanDraft
         ) {
-          window.location.hash = '#worker';
-          setIsAdminRoute(false);
-          setIsWorkerRoute(true);
+          setStoredActiveRole('partner');
+          if (!hashLower.startsWith('#rental-partner')) {
+            window.location.hash = '#worker';
+            setIsAdminRoute(false);
+            setIsRentalPartnerRoute(false);
+            setIsWorkerRoute(true);
+          }
         } else if (pendingHandymanDraft) {
-          setIsAdminRoute(false);
-          setIsWorkerRoute(false);
-          setIsRentalPartnerRoute(false);
+          setStoredActiveRole('customer');
+          if (hashLower.startsWith('#worker')) {
+            exitSpecialRoute();
+          } else {
+            setIsAdminRoute(false);
+            setIsWorkerRoute(false);
+            setIsRentalPartnerRoute(false);
+          }
           setPublicPage('home');
           setActiveTab('home');
           setSelectedCategoryId(pendingHandymanDraft.categoryId || 'handyman');
-        } else if (postLoginTab && !pendingBooking && !draft) {
+        } else {
+          // Strict Customer flow: NEVER auto-open Partner Dashboard when role is Customer
+          setStoredActiveRole('customer');
+          if (
+            hashLower.startsWith('#worker') ||
+            hashLower.startsWith('#rental-partner') ||
+            (hashLower.startsWith('#admin') && !adminFlag)
+          ) {
+            try {
+              window.location.hash = '';
+            } catch {
+              // ignore
+            }
+            window.history.replaceState(
+              ROOT_NAV_SNAPSHOT,
+              '',
+              window.location.pathname + window.location.search
+            );
+          }
           setIsAdminRoute(false);
           setIsWorkerRoute(false);
           setIsRentalPartnerRoute(false);
           setSelectedCategoryId(null);
           setPublicPage('home');
-          setActiveTab(postLoginTab);
-        } else if (pendingOrigin === 'customer' && !pendingHandymanDraft) {
-          setIsAdminRoute(false);
-          setIsWorkerRoute(false);
-          setIsRentalPartnerRoute(false);
-          setSelectedCategoryId(null);
-          setPublicPage('home');
-          setActiveTab('home');
+          if (postLoginTab && !pendingBooking && !draft) {
+            setActiveTab(postLoginTab);
+          } else if (pendingOrigin === 'customer' && !pendingBooking && !draft) {
+            // Point 7: After customer login/sign up, open Customer My Jobs directly
+            setActiveTab('bookings');
+          }
         }
       } catch (err) {
         setFirestoreBannerError(
@@ -1305,6 +1365,28 @@ export default function App() {
     return unsubscribeWorker;
   }, [authReady, uid, isWorkerRoute, isAdmin, isFirestoreWorkerApproved, workerProfile?.phone, userPhone]);
 
+  const handleRoleAuthenticated = ({
+    role,
+    phone,
+    fullName,
+  }: {
+    role: ActiveSessionRole;
+    phone?: string;
+    fullName?: string;
+  }) => {
+    pendingLoginOriginRef.current = role;
+    setStoredActiveRole(role);
+    if (phone) {
+      pendingTestOtpPhoneRef.current = phone;
+    }
+    if (fullName || phone) {
+      pendingSignupMetaRef.current = {
+        fullName: fullName || '',
+        phone: phone || '',
+      };
+    }
+  };
+
   const handleTestOtpAuthenticated = ({
     phone,
     isPartnerLogin,
@@ -1312,15 +1394,19 @@ export default function App() {
     phone: string;
     isPartnerLogin: boolean;
   }) => {
+    const role: ActiveSessionRole = isPartnerLogin ? 'partner' : 'customer';
     pendingTestOtpPhoneRef.current = phone;
-    pendingLoginOriginRef.current = isPartnerLogin ? 'partner' : 'customer';
+    pendingLoginOriginRef.current = role;
+    setStoredActiveRole(role);
   };
 
   const handleSignOut = async () => {
+    clearStoredActiveRole();
     clearVerifiedTestOtpPhone(auth.currentUser?.uid || user?.id);
     pendingTestOtpPhoneRef.current = null;
     pendingLoginOriginRef.current = null;
     pendingPostLoginTabRef.current = null;
+    pendingSignupMetaRef.current = null;
     pendingHandymanDraftRef.current = null;
     setRestoredHandymanDraft(null);
     setFirestoreBannerError('');
@@ -1337,6 +1423,7 @@ export default function App() {
     pendingBookingDraftRef.current = null;
     setBookingModal({ isOpen: false, service: null, category: null });
     setPendingBookingLabel(null);
+    setAuthPromptInitialMode('choice');
     setIsAuthPromptOpen(false);
     setSubmittedProviderRecord(null);
     setProviderUploadError('');
@@ -1353,6 +1440,8 @@ export default function App() {
     setIsFirestoreWorkerApproved(false);
     setWorkerApplication(null);
     setIsAdmin(false);
+    // Forget old Partner/Admin/Rental route on Sign Out so it never auto-opens Partner page
+    exitSpecialRoute();
     await signOut(auth).catch(() => undefined);
     setSelectedCategoryId(null);
     setPublicPage('home');
@@ -1373,6 +1462,9 @@ export default function App() {
   };
 
   const handleOpenSignIn = (targetTabAfterLogin?: AppTab) => {
+    if (isWorkerRoute || isRentalPartnerRoute || isAdminRoute) {
+      exitSpecialRoute();
+    }
     pendingBookingDraftRef.current = null;
     pendingPostLoginTabRef.current = targetTabAfterLogin || null;
     setBookingModal({ isOpen: false, service: null, category: null });
@@ -1383,6 +1475,8 @@ export default function App() {
           : 'View Your Booking History'
         : null
     );
+    setAuthPromptInitialMode('choice');
+    setAuthPromptOpenSignal((prev) => prev + 1);
     setIsAuthPromptOpen(true);
   };
 
@@ -1879,8 +1973,11 @@ export default function App() {
           <LoginScreen
             language={language}
             loginOrigin="partner"
+            initialMode="partner-login"
+            onRoleAuthenticated={handleRoleAuthenticated}
             onTestOtpAuthenticated={handleTestOtpAuthenticated}
             onTriggerAdminLogin={enterAdminRoute}
+            onBackToHome={exitSpecialRoute}
             onOpenPrivacyPolicy={openPrivacyPolicy}
             preservedProviderDraft={preservedProviderDraft}
             onPreserveProviderDraft={setPreservedProviderDraft}
@@ -1950,8 +2047,11 @@ export default function App() {
           <LoginScreen
             language={language}
             loginOrigin="partner"
+            initialMode="partner-login"
+            onRoleAuthenticated={handleRoleAuthenticated}
             onTestOtpAuthenticated={handleTestOtpAuthenticated}
             onTriggerAdminLogin={enterAdminRoute}
+            onBackToHome={exitSpecialRoute}
             onOpenPrivacyPolicy={openPrivacyPolicy}
             preservedProviderDraft={preservedProviderDraft}
             onPreserveProviderDraft={setPreservedProviderDraft}
@@ -1999,6 +2099,9 @@ export default function App() {
         <LoginScreen
           language={language}
           loginOrigin="customer"
+          initialMode={authPromptInitialMode}
+          openSignal={authPromptOpenSignal}
+          onRoleAuthenticated={handleRoleAuthenticated}
           onTestOtpAuthenticated={handleTestOtpAuthenticated}
           onTriggerAdminLogin={enterAdminRoute}
           onOpenPrivacyPolicy={openPrivacyPolicy}
@@ -2062,7 +2165,7 @@ export default function App() {
           setActiveTab(tab);
         }}
         onNavigateSection={handleNavigateSection}
-        onOpenSignIn={() => handleOpenSignIn()}
+        onOpenSignIn={(tab) => handleOpenSignIn(tab)}
         selectedCategoryTitle={selectedCategoryTitle}
         onClearCategory={handleClearCategory}
         onQuickBook={() => handleOpenBooking(null, null)}

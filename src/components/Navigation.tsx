@@ -25,7 +25,7 @@ interface NavigationProps {
   onChangeLanguage: (lang: LanguageMode) => void;
   onSelectTab: (tab: AppTab) => void;
   onNavigateSection: (section: PublicSectionTarget) => void;
-  onOpenSignIn: () => void;
+  onOpenSignIn: (targetTabAfterLogin?: AppTab) => void;
   selectedCategoryTitle: string | null;
   onClearCategory: () => void;
   onQuickBook: () => void;
@@ -105,12 +105,21 @@ export const TopBar: React.FC<NavigationProps> = ({
             <button
               type="button"
               onClick={onQuickBook}
-              className={`${
-                user && onSignOut ? 'hidden sm:inline-flex' : 'inline-flex'
-              } min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-2 text-xs sm:text-sm font-extrabold text-[#09090B] bg-[#D4AF37] hover:bg-[#E5C76B] active:scale-[0.98] rounded-xl transition-all items-center whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_24px_rgba(212,175,55,0.3)]`}
+              className="hidden sm:inline-flex min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-2 text-xs sm:text-sm font-extrabold text-[#09090B] bg-[#D4AF37] hover:bg-[#E5C76B] active:scale-[0.98] rounded-xl transition-all items-center whitespace-nowrap shrink-0 cursor-pointer shadow-[0_0_24px_rgba(212,175,55,0.3)]"
             >
               <span>{isUr ? 'Abhi Book Karo' : 'Book Now'}</span>
             </button>
+
+            {!user && (
+              <button
+                type="button"
+                onClick={() => onOpenSignIn()}
+                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-2 rounded-xl bg-[#D4AF37] sm:bg-[#131620] hover:bg-[#E5C76B] sm:hover:bg-[#1A1F2E] border border-[#D4AF37] text-[#09090B] sm:text-[#F4E4B0] text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_0_20px_rgba(212,175,55,0.22)] transition-colors"
+              >
+                <User className="w-3.5 h-3.5 shrink-0" />
+                <span>{isUr ? 'Login / Sign Up' : 'Login / Sign Up'}</span>
+              </button>
+            )}
 
             {user && onSignOut && (
               <button
@@ -160,7 +169,7 @@ export const TopBar: React.FC<NavigationProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => (user ? onSelectTab('bookings') : onOpenSignIn())}
+            onClick={() => (user ? onSelectTab('bookings') : onOpenSignIn('bookings'))}
             className={`${navBtnClass(Boolean(user) && activeTab === 'bookings')} inline-flex items-center gap-1`}
           >
             <span>{isUr ? 'Booking' : 'Bookings'}</span>

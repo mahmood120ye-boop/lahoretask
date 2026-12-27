@@ -1,7 +1,38 @@
 import type { User } from 'firebase/auth';
 
 const VERIFIED_TEST_OTP_STORAGE_KEY = 'lahoretask_verified_otp_sessions_v1';
+const ACTIVE_ROLE_STORAGE_KEY = 'lahoretask_active_role_v1';
 export const TEST_AUTH_EMAIL_DOMAIN = '@lahoretask.test';
+
+export type ActiveSessionRole = 'customer' | 'partner';
+
+export function getStoredActiveRole(): ActiveSessionRole | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(ACTIVE_ROLE_STORAGE_KEY);
+    return val === 'customer' || val === 'partner' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredActiveRole(role: ActiveSessionRole): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(ACTIVE_ROLE_STORAGE_KEY, role);
+  } catch {
+    // Ignore storage quota restrictions
+  }
+}
+
+export function clearStoredActiveRole(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(ACTIVE_ROLE_STORAGE_KEY);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
 
 /**
  * Normalizes Pakistani and international phone numbers to E.164 format (e.g. +923001234567).
@@ -27,6 +58,51 @@ export function normalizePkPhoneToE164(raw: string | undefined | null): string {
     return `+${digits}`;
   }
   return '';
+}
+
+/**
+ * Validates and normalizes mobile number for password login/signup.
+ * Enforces strict 03XXXXXXXXX / +923XXXXXXXXX rules for Pakistani numbers.
+ */
+export function parseValidMobileForAuth(raw: string | undefined | null): {
+  e164Phone: string;
+  digits: string;
+  email: string;
+} | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const rawDigits = trimmed.replace(/\D/g, '');
+  if (!rawDigits) return null;
+
+  let nationalDigits = '';
+  if (rawDigits.startsWith('0092')) {
+    nationalDigits = rawDigits.slice(4);
+  } else if (rawDigits.startsWith('92') && rawDigits.length >= 11) {
+    nationalDigits = rawDigits.slice(2);
+  } else if (rawDigits.startsWith('0')) {
+    nationalDigits = rawDigits.slice(1);
+  } else if (rawDigits.startsWith('3') && rawDigits.length === 10) {
+    nationalDigits = rawDigits;
+  } else if (trimmed.startsWith('+') && rawDigits.length >= 7 && rawDigits.length <= 15) {
+    return {
+      e164Phone: `+${rawDigits}`,
+      digits: rawDigits,
+      email: `${rawDigits}${TEST_AUTH_EMAIL_DOMAIN}`,
+    };
+  } else {
+    return null;
+  }
+
+  if (!/^3\d{9}$/.test(nationalDigits)) {
+    return null;
+  }
+
+  const digits = `92${nationalDigits}`;
+  return {
+    e164Phone: `+${digits}`,
+    digits,
+    email: `${digits}${TEST_AUTH_EMAIL_DOMAIN}`,
+  };
 }
 
 export function isSyntheticTestEmail(email: string | undefined | null): boolean {
