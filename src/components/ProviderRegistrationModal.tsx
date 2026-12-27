@@ -168,10 +168,14 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     ? 'Number 11 hindson ka hona chahiye aur 03 se shuru ho'
     : 'Number must be 11 digits starting with 03';
 
-  // All fields start EMPTY for new applicants — never pre-fill user name or fake numbers
-  const [name, setName] = useState(existingApplication?.name || '');
+  // Pre-fill name & phone from signed-in partner profile when not already saved on application
+  const [name, setName] = useState(existingApplication?.name || user?.fullName || '');
   const [phone, setPhone] = useState(
-    existingApplication?.phone ? formatPkMobileInput(existingApplication.phone) : ''
+    existingApplication?.phone
+      ? formatPkMobileInput(existingApplication.phone)
+      : user?.phone
+      ? formatPkMobileInput(user.phone)
+      : ''
   );
   const [cnicNumber, setCnicNumber] = useState(
     existingApplication?.cnicNumber ? formatCnicInput(existingApplication.cnicNumber) : ''
@@ -388,8 +392,14 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     }
 
     if (existingApplication) {
-      setName(existingApplication.name || '');
-      setPhone(existingApplication.phone ? formatPkMobileInput(existingApplication.phone) : '');
+      setName(existingApplication.name || user?.fullName || '');
+      setPhone(
+        existingApplication.phone
+          ? formatPkMobileInput(existingApplication.phone)
+          : user?.phone
+          ? formatPkMobileInput(user.phone)
+          : ''
+      );
       setCnicNumber(
         existingApplication.cnicNumber ? formatCnicInput(existingApplication.cnicNumber) : ''
       );
@@ -407,8 +417,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       setCnicBackPreview(existingApplication.cnicBackUrl || '');
       setSelfiePreview(existingApplication.selfieUrl || '');
     } else {
-      setName('');
-      setPhone('');
+      setName(user?.fullName || '');
+      setPhone(user?.phone ? formatPkMobileInput(user.phone) : '');
       setCnicNumber('');
       setPayoutWallet('');
       setSpecialty('');
@@ -427,6 +437,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     isOpen,
     preservedDraft,
     existingApplication,
+    user?.fullName,
+    user?.phone,
     initialSubmittedRecord,
     externalError,
     externalAuthStep,
@@ -842,7 +854,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     if (!isValidCnicDigits(cnicNumber)) {
       nextErrors.cnicNumber = cnicLengthError;
     }
-    if (!isValidPkMobileDigits(payoutWallet)) {
+    if (payoutWallet.trim() && !isValidPkMobileDigits(payoutWallet)) {
       nextErrors.payoutWallet = mobileFormatError;
     }
     if (!specialty) {
@@ -1194,7 +1206,9 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 ? isUr
                   ? 'Rent: 85% Payout | Sale: 90% Payout | Deposit par 0% commission'
                   : 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
-                : '80% Partner Payout'}
+                : isUr
+                ? '20% advance company · 80% naqad seedha customer se'
+                : '20% advance to company · 80% cash from customer'}
             </p>
           </div>
         </div>
@@ -1272,21 +1286,19 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
             <div className="rounded-xl bg-[#0B0D13]/90 border border-[#D4AF37]/25 p-3.5">
               <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#F4E4B0]">
                 <Wallet className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                <span>{isUr ? '3. Adaigi Ka Tareeqa' : '3. Payment Split'}</span>
+                <span>{isUr ? '3. Adaigi Ka Tareeqa' : '3. Payment'}</span>
               </p>
               <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
                 {isUr ? (
                   <>
-                    Apna JazzCash / EasyPaisa number dein. Handyman, Solar, Car Wash & Courier par{' '}
-                    <span className="text-[#F4E4B0] font-bold">80% Partner Payout</span> (20% fee). Wedding:{' '}
+                    Payment: Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain. Wedding:{' '}
                     <span className="text-[#F4E4B0] font-bold">85% Rent</span> (15% fee) /{' '}
                     <span className="text-[#F4E4B0] font-bold">90% Sale</span> (10% fee). Deposit par{' '}
                     <span className="text-emerald-400 font-bold">0% fee</span>.
                   </>
                 ) : (
                   <>
-                    Add your JazzCash / EasyPaisa payout number. Services (Handyman, Solar, Car Wash, Courier):{' '}
-                    <span className="text-[#F4E4B0] font-bold">80% Partner Payout</span> (20% fee). Wedding:{' '}
+                    Payment: Customer pays 20% advance to company. You receive 80% cash directly from customer after completing the job. Wedding:{' '}
                     <span className="text-[#F4E4B0] font-bold">85% Rent</span> (15% fee) /{' '}
                     <span className="text-[#F4E4B0] font-bold">90% Sale</span> (10% fee). Deposit:{' '}
                     <span className="text-emerald-400 font-bold">0% commission</span>.
@@ -1494,8 +1506,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     <Wallet className="w-4 h-4 text-[#D4AF37]" />
                     <span>
                       {isUr
-                        ? 'JazzCash / EasyPaisa Number (Adaigi Ke Liye) *'
-                        : 'JazzCash / EasyPaisa Number (For Payouts) *'}
+                        ? 'JazzCash / EasyPaisa Number (Optional - bonus/refund ke liye zaroorat par)'
+                        : 'JazzCash / EasyPaisa Number (Optional - for bonus/refund if needed)'}
                     </span>
                   </label>
                   <input
@@ -1508,17 +1520,22 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     onChange={(e) => {
                       const formatted = formatPkMobileInput(e.target.value);
                       setPayoutWallet(formatted);
-                      if (fieldErrors.payoutWallet && isValidPkMobileDigits(formatted)) {
+                      if (
+                        fieldErrors.payoutWallet &&
+                        (!formatted.trim() || isValidPkMobileDigits(formatted))
+                      ) {
                         setFieldErrors((prev) => ({ ...prev, payoutWallet: undefined }));
                       }
                     }}
                     onBlur={() => {
-                      if (!isValidPkMobileDigits(payoutWallet)) {
+                      if (payoutWallet.trim() && !isValidPkMobileDigits(payoutWallet)) {
                         setFieldErrors((prev) => ({
                           ...prev,
                           payoutWallet: mobileFormatError,
                         }));
                         playErrorBeep();
+                      } else if (!payoutWallet.trim() && fieldErrors.payoutWallet) {
+                        setFieldErrors((prev) => ({ ...prev, payoutWallet: undefined }));
                       }
                     }}
                     placeholder="03XX-XXXXXXX"
@@ -1527,7 +1544,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                         ? 'border-red-500 ring-1 ring-red-500/60 focus:border-red-500'
                         : 'border-white/20 focus:border-[#D4AF37]'
                     }`}
-                    required
                   />
                   {fieldErrors.payoutWallet && (
                     <p className="mt-1.5 text-xs font-bold text-red-400">
@@ -1593,7 +1609,9 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                         ? isUr
                           ? 'Rent: 85% Payout | Sale: 90% Payout | Deposit par 0% commission'
                           : 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
-                        : '80% Partner Payout'}
+                        : isUr
+                        ? 'Payment: Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain.'
+                        : 'Payment: Customer pays 20% advance to company. You receive 80% cash directly from customer after completing the job.'}
                     </span>
                   </div>
                 )}

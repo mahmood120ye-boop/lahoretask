@@ -3,12 +3,10 @@ import {
   ArrowLeft,
   Bell,
   Calendar,
-  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   Clock,
-  Copy,
   Crown,
   Home,
   Loader2,
@@ -43,6 +41,7 @@ import { VerifiedBadge } from './VerifiedBadge';
 interface WorkerDashboardProps {
   currentUser: UserProfile;
   workerProfile: WorkerProfile | null;
+  workerApplication?: WorkerProfile | null;
   isAdmin: boolean;
   bookings: BookingRecord[];
   isLoading: boolean;
@@ -142,6 +141,7 @@ function formatPaymentStatusLabel(status: string, isUr: boolean): string {
 export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
   currentUser,
   workerProfile,
+  workerApplication = null,
   isAdmin,
   bookings,
   isLoading,
@@ -155,6 +155,14 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
 }) => {
   const isUr = language === 'ur';
   const isAuthorized = Boolean(isWorkerProfileApproved(workerProfile) || isAdmin);
+  const pendingApplication = workerApplication ?? workerProfile;
+  const isApprovedWeddingPartner = Boolean(
+    isWorkerProfileApproved(workerProfile) &&
+      (() => {
+        const s = String(workerProfile?.specialty || '').toLowerCase();
+        return s.includes('rental') || s.includes('wedding');
+      })()
+  );
   const [statusTab, setStatusTab] = useState<'Active' | 'Completed'>('Active');
   const [partnerTab, setPartnerTab] = useState<PartnerTabMode>('new_tasks');
   const [tabCounts, setTabCounts] = useState<PartnerPanelCounts>({
@@ -175,7 +183,6 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
   );
   const [scopeMode, setScopeMode] = useState<'assigned' | 'all'>('assigned');
   const [updatingId, setUpdatingId] = useState<string | null>(null);
-  const [copiedUid, setCopiedUid] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
   const [expandedBookingIds, setExpandedBookingIds] = useState<Record<string, boolean>>({});
 
@@ -197,16 +204,6 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
       return counts;
     });
   }, []);
-
-  const handleCopyUid = async () => {
-    try {
-      await navigator.clipboard.writeText(currentUser.id);
-      setCopiedUid(true);
-      window.setTimeout(() => setCopiedUid(false), 2000);
-    } catch {
-      // Clipboard fallback ignored
-    }
-  };
 
   const handleProgressClick = async (bookingId: string, nextProgress: WorkerProgress) => {
     setErrorMsg('');
@@ -280,8 +277,8 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
 
   if (!isAuthorized) {
     const isRejected =
-      workerProfile?.status === 'Rejected / Blocked' ||
-      Boolean(workerProfile?.rejectReason);
+      pendingApplication?.status === 'Rejected / Blocked' ||
+      Boolean(pendingApplication?.rejectReason);
 
     return (
       <div className="min-h-screen bg-[#06070A] text-white flex flex-col">
@@ -342,7 +339,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   {isUr ? 'Admin Paigham aur Wajah:' : 'Admin Message:'}
                 </p>
                 <p className="text-sm text-red-200 leading-relaxed">
-                  {workerProfile?.rejectReason ||
+                  {pendingApplication?.rejectReason ||
                     (isUr
                       ? 'Aapki CNIC ya Selfie tasveer saaf nahi hai. Profile mein ja kar saaf tasveerein dobara upload karein.'
                       : 'Your CNIC or Selfie photo is not clear. Please open your Profile and upload clear photos again.')}
@@ -356,49 +353,79 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
               </p>
             )}
 
-            <div className="bg-[#131620] border border-[#D4AF37]/25 rounded-xl p-3.5 text-left">
-              <span className="block text-xs font-semibold text-slate-400">
-                {isUr ? 'Aapki Firebase Partner ID' : 'Your Firebase Partner UID'}
-              </span>
-              <div className="mt-1 flex items-center justify-between gap-2">
-                <code className="text-sm font-mono text-white break-all">
-                  {currentUser.id}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => void handleCopyUid()}
-                  className="min-h-[40px] px-3.5 py-1.5 rounded-lg bg-[#D4AF37] text-[#06070A] text-sm font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
-                >
-                  {copiedUid ? (
-                    <>
-                      <Check className="w-4 h-4" />
-                      <span>{isUr ? 'Copy Ho Gayi' : 'Copied'}</span>
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="w-4 h-4" />
-                      <span>{isUr ? 'Copy Karein' : 'Copy'}</span>
-                    </>
-                  )}
-                </button>
+            {!isRejected && (
+              <div className="bg-[#131620] border border-[#D4AF37]/25 rounded-xl p-4 text-left space-y-2.5">
+                {[
+                  {
+                    step: 1,
+                    label: isUr ? 'Google Login + Mobile Number' : 'Google Login + Mobile Number',
+                    status: isUr ? 'Done' : 'Done',
+                    state: 'done' as const,
+                  },
+                  {
+                    step: 2,
+                    label: isUr ? 'Documents Submitted' : 'Documents Submitted',
+                    status: isUr ? 'Done' : 'Done',
+                    state: 'done' as const,
+                  },
+                  {
+                    step: 3,
+                    label: isUr ? 'Verification Pending' : 'Verification Pending',
+                    status: isUr ? 'In Progress' : 'Pending',
+                    state: 'pending' as const,
+                  },
+                  {
+                    step: 4,
+                    label: isUr ? 'Verified & Active' : 'Verified & Active',
+                    status: isUr ? 'Waiting' : 'Waiting',
+                    state: 'upcoming' as const,
+                  },
+                ].map((item) => (
+                  <div
+                    key={item.step}
+                    className="flex items-center justify-between gap-3 py-1"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span
+                        className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold shrink-0 ${
+                          item.state === 'done'
+                            ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            : item.state === 'pending'
+                            ? 'bg-[#D4AF37]/20 text-[#F4E4B0] border border-[#D4AF37]/50'
+                            : 'bg-white/5 text-slate-400 border border-white/15'
+                        }`}
+                      >
+                        {item.step}
+                      </span>
+                      <span
+                        className={`text-sm font-semibold truncate ${
+                          item.state === 'done'
+                            ? 'text-white'
+                            : item.state === 'pending'
+                            ? 'text-[#F4E4B0]'
+                            : 'text-slate-400'
+                        }`}
+                      >
+                        {item.label}
+                      </span>
+                    </div>
+                    <span
+                      className={`text-xs font-bold shrink-0 ${
+                        item.state === 'done'
+                          ? 'text-emerald-400'
+                          : item.state === 'pending'
+                          ? 'text-[#D4AF37]'
+                          : 'text-slate-500'
+                      }`}
+                    >
+                      {item.status}
+                    </span>
+                  </div>
+                ))}
               </div>
-            </div>
+            )}
 
             <div className="pt-2 flex flex-col gap-2.5">
-              {onOpenRentalPartnerPortal && (
-                <button
-                  type="button"
-                  onClick={onOpenRentalPartnerPortal}
-                  className="w-full min-h-[46px] px-4 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Crown className="w-4 h-4 shrink-0" />
-                  <span>
-                    {isUr
-                      ? 'Shadi Jora & Jewellery Partner Portal Kholein'
-                      : 'Open Wedding Rental Partner Portal'}
-                  </span>
-                </button>
-              )}
               <div className="flex flex-col sm:flex-row gap-2.5">
                 <button
                   type="button"
@@ -447,7 +474,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
               </span>
               {workerProfile?.active && <VerifiedBadge language={language} />}
             </div>
-            {onOpenRentalPartnerPortal && (
+            {onOpenRentalPartnerPortal && (isAdmin || isApprovedWeddingPartner) && (
               <button
                 type="button"
                 onClick={onOpenRentalPartnerPortal}

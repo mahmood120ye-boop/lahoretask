@@ -51,7 +51,6 @@ import {
 import {
   adminClearAllDemoData,
   adminUpdateBookingRecord,
-  backfillPendingWorkerDocIfMissing,
   cancelBookingRecord,
   checkIsAdmin,
   CreateBookingPayload,
@@ -98,7 +97,11 @@ import {
   WorkerProgress,
   WorkerVerificationStatus,
 } from './types';
-import { isWorkerProfileApproved, ServiceJobRequest } from './types/jobs';
+import {
+  hasSubmittedPartnerDocuments,
+  isWorkerProfileApproved,
+  ServiceJobRequest,
+} from './types/jobs';
 import {
   ActiveSessionRole,
   clearStoredActiveRole,
@@ -839,24 +842,6 @@ export default function App() {
             ? 'partner'
             : storedRole);
 
-        const isPartnerEntry =
-          effectiveRole === 'partner' ||
-          (effectiveRole !== 'customer' && hashLower.startsWith('#worker'));
-
-        if (!application && isPartnerEntry && !adminFlag && hasValidSavedMobile(profile.phone)) {
-          application = await backfillPendingWorkerDocIfMissing(
-            firebaseUser.uid,
-            profile,
-            verifiedAccountPhone
-          ).catch((backfillErr) => {
-            const readable = extractFirestoreErrorMessage(backfillErr);
-            console.error('[App] backfillPendingWorkerDocIfMissing failed:', backfillErr);
-            setFirestoreBannerError(
-              `Partner profile backfill failed (workers/${firebaseUser.uid}): ${readable}`
-            );
-            return null;
-          });
-        }
         setIsAuthPromptOpen(false);
         setUser(profile);
         setIsAdmin(adminFlag);
@@ -1416,25 +1401,10 @@ export default function App() {
       activeRole === 'partner' || isWorkerRoute || isRentalPartnerRoute;
 
     if (isPartnerRole && !isAdmin) {
-      let appRecord = workerApplication;
-      if (!appRecord) {
-        appRecord = await backfillPendingWorkerDocIfMissing(
-          saved.id,
-          saved,
-          saved.phone
-        ).catch((backfillErr) => {
-          const readable = extractFirestoreErrorMessage(backfillErr);
-          setFirestoreBannerError(
-            `Partner profile backfill failed (workers/${saved.id}): ${readable}`
-          );
-          return null;
-        });
-      }
-      if (appRecord) {
-        setWorkerApplication(appRecord);
-        const approved = isWorkerProfileApproved(appRecord);
+      if (workerApplication) {
+        const approved = isWorkerProfileApproved(workerApplication);
         setIsFirestoreWorkerApproved(approved);
-        setWorkerProfile(approved ? appRecord : null);
+        setWorkerProfile(approved ? workerApplication : null);
       }
       setStoredActiveRole('partner');
       if (!isRentalPartnerRoute) {
@@ -2077,12 +2047,37 @@ export default function App() {
       );
     }
 
+    if (
+      !isAdmin &&
+      !isWorkerProfileApproved(workerApplication) &&
+      !hasSubmittedPartnerDocuments(workerApplication)
+    ) {
+      return (
+        <>
+          {globalSystemErrorBanner}
+          <ProviderRegistrationModal
+            isOpen={true}
+            user={user}
+            language={language}
+            existingApplication={workerApplication}
+            externalError={providerUploadError}
+            preservedDraft={preservedProviderDraft}
+            onPreserveDraft={setPreservedProviderDraft}
+            onClose={exitSpecialRoute}
+            onSubmitApplication={handleSubmitProviderApplication}
+          />
+          {globalAlertPopup}
+        </>
+      );
+    }
+
     return (
       <>
         {globalSystemErrorBanner}
         <WorkerDashboard
           currentUser={user}
           workerProfile={workerProfile}
+          workerApplication={workerApplication}
           isAdmin={isAdmin}
           language={language}
           bookings={workerBookings}

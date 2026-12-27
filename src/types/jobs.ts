@@ -83,6 +83,24 @@ export const isWorkerProfileApproved = (
   );
 };
 
+export const hasSubmittedPartnerDocuments = (
+  profile?: {
+    cnicNumber?: string;
+    cnicFrontUrl?: string;
+    cnicBackUrl?: string;
+    selfieUrl?: string;
+  } | null
+): boolean => {
+  if (!profile) return false;
+  const cnicDigits = String(profile.cnicNumber || '').replace(/\D/g, '');
+  return Boolean(
+    cnicDigits.length === 13 &&
+      String(profile.cnicFrontUrl || '').trim() &&
+      String(profile.cnicBackUrl || '').trim() &&
+      String(profile.selfieUrl || '').trim()
+  );
+};
+
 export const isAwaitingEscrowStatus = (status: string): boolean =>
   status === SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW;
 
