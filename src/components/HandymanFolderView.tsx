@@ -1050,8 +1050,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       });
       showSubmitError(
         isUr
-          ? 'Login session tayyar nahi hua ya account tabdeel hua hai. Dobara Phone Login (Test Code 123456) karein.'
-          : 'Your sign-in session is not ready or changed. Please sign in again with Phone + Test Code 123456.'
+          ? 'Login session tayyar nahi hua ya account tabdeel hua hai. Dobara Google se login karein.'
+          : 'Your sign-in session is not ready or changed. Please sign in again.'
       );
       const draft = buildPendingLoginDraft();
       if (storedPhotosForDraft.length > 0) {

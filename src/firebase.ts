@@ -1,5 +1,13 @@
 import { initializeApp, setLogLevel as setFirebaseAppLogLevel } from 'firebase/app';
-import { getAuth, GoogleAuthProvider } from 'firebase/auth';
+import {
+  Auth,
+  browserLocalPersistence,
+  browserPopupRedirectResolver,
+  getAuth,
+  GoogleAuthProvider,
+  indexedDBLocalPersistence,
+  initializeAuth,
+} from 'firebase/auth';
 import {
   Firestore,
   getFirestore,
@@ -98,7 +106,16 @@ try {
 
 export const firebaseApp = app;
 export const db = dbInstance;
-export const auth = getAuth(app);
+let authInstance: Auth;
+try {
+  authInstance = initializeAuth(app, {
+    persistence: [indexedDBLocalPersistence, browserLocalPersistence],
+    popupRedirectResolver: browserPopupRedirectResolver,
+  });
+} catch {
+  authInstance = getAuth(app);
+}
+export const auth = authInstance;
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const firebaseProjectId = envFirebaseConfig.projectId;

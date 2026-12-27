@@ -117,19 +117,31 @@ export const TopBar: React.FC<NavigationProps> = ({
                 className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-4 py-2 rounded-xl bg-[#D4AF37] sm:bg-[#131620] hover:bg-[#E5C76B] sm:hover:bg-[#1A1F2E] border border-[#D4AF37] text-[#09090B] sm:text-[#F4E4B0] text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 shadow-[0_0_20px_rgba(212,175,55,0.22)] transition-colors"
               >
                 <User className="w-3.5 h-3.5 shrink-0" />
-                <span>{isUr ? 'Login / Sign Up' : 'Login / Sign Up'}</span>
+                <span>{isUr ? 'Login' : 'Login'}</span>
               </button>
             )}
 
             {user && onSignOut && (
-              <button
-                type="button"
-                onClick={() => void onSignOut()}
-                className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                <span>{isUr ? 'Logout Karo' : 'Sign Out'}</span>
-              </button>
+              <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+                <span
+                  data-testid="topbar-user-name"
+                  title={user.fullName || user.email || ''}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#131620] border border-[#D4AF37]/35 text-[11px] sm:text-xs font-bold text-[#F4E4B0] max-w-[115px] sm:max-w-[180px]"
+                >
+                  <User className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                  <span className="truncate">
+                    {user.fullName || (isUr ? 'Khata' : 'Account')}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void onSignOut()}
+                  className="min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>{isUr ? 'Logout Karo' : 'Sign Out'}</span>
+                </button>
+              </div>
             )}
           </div>
         </div>

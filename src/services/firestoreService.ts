@@ -908,9 +908,8 @@ export function subscribeUserBookings(
     );
   };
 
-  // Only attach phone-based List queries when Firebase Auth carries a real token.phone_number claim,
-  // because Firestore's static query analyzer cannot prove email.split('@')[0] synthetic claims.
-  // Synthetic Test OTP accounts use a deterministic UID, so where('userId', '==', uid) returns all their bookings.
+  // Only attach phone-based List queries when Firebase Auth carries a real token.phone_number claim.
+  // Regular authenticated accounts always resolve bookings via where('userId', '==', uid).
   const currentFbUser = auth.currentUser;
   const hasRealPhoneClaim = Boolean(
     normalizedPhone && currentFbUser && currentFbUser.phoneNumber === normalizedPhone
@@ -1365,8 +1364,7 @@ export async function registerAsWorkerSelf(
 export async function backfillPendingWorkerDocIfMissing(
   uid: string,
   profile: UserProfile,
-  fallbackPhone?: string | null,
-  options?: { isTestBypass?: boolean }
+  fallbackPhone?: string | null
 ): Promise<WorkerProfile | null> {
   const cleanUid = normalizeWorkerUid(auth.currentUser?.uid || uid);
   if (!cleanUid || !auth.currentUser) {
@@ -1375,30 +1373,10 @@ export async function backfillPendingWorkerDocIfMissing(
   }
 
   const workerRef = doc(db, 'workers', cleanUid);
-  const isBypass = Boolean(options?.isTestBypass);
   try {
     const existingSnap = await getDoc(workerRef);
     if (existingSnap.exists()) {
-      const existingProfile = mapWorkerProfileDoc(existingSnap);
-      if (isBypass && (!existingProfile.active || !existingProfile.verified)) {
-        try {
-          await updateDoc(workerRef, {
-            active: true,
-            verified: true,
-            status: 'Verified & Active',
-            updatedAt: serverTimestamp(),
-          });
-          return {
-            ...existingProfile,
-            active: true,
-            verified: true,
-            status: 'Verified & Active',
-          };
-        } catch {
-          // Return mapped profile if update blocked before rules deploy
-        }
-      }
-      return existingProfile;
+      return mapWorkerProfileDoc(existingSnap);
     }
   } catch (readErr) {
     console.error(`[LahoreTask][WorkerBackfill] getDoc workers/${cleanUid} failed:`, {
@@ -1410,14 +1388,14 @@ export async function backfillPendingWorkerDocIfMissing(
     throw readErr;
   }
 
-  const defaultName = isBypass ? 'Verified Test Partner' : 'Service Partner';
+  const defaultName = 'Service Partner';
   const rawName = (profile.fullName || auth.currentUser.displayName || '').trim();
   const cleanName = clampString(rawName || defaultName, 80) || defaultName;
   const rawPhone = (
     profile.phone ||
     fallbackPhone ||
     auth.currentUser.phoneNumber ||
-    (isBypass ? '+923001234567' : '')
+    ''
   ).trim();
   const cleanPhone = rawPhone ? clampString(rawPhone, 30) : '';
   const cleanArea = (profile.address || '').trim()
@@ -1429,9 +1407,9 @@ export async function backfillPendingWorkerDocIfMissing(
     name: cleanName,
     specialty: 'General Handyman',
     area: cleanArea,
-    active: isBypass,
-    verified: isBypass,
-    status: isBypass ? 'Verified & Active' : 'Pending Verification',
+    active: false,
+    verified: false,
+    status: 'Pending Verification',
     rejectReason: '',
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
@@ -1447,7 +1425,6 @@ export async function backfillPendingWorkerDocIfMissing(
       databaseId: firestoreDatabaseId,
       uid: cleanUid,
       phone: cleanPhone || null,
-      isTestBypass: isBypass,
     });
   } catch (writeErr) {
     const code = (writeErr as { code?: string })?.code || 'unknown';
@@ -1470,9 +1447,9 @@ export async function backfillPendingWorkerDocIfMissing(
     phone: cleanPhone || undefined,
     specialty: 'General Handyman',
     area: cleanArea,
-    active: isBypass,
-    verified: isBypass,
-    status: isBypass ? 'Verified & Active' : 'Pending Verification',
+    active: false,
+    verified: false,
+    status: 'Pending Verification',
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

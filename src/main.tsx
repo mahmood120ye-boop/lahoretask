@@ -5,10 +5,25 @@ import { ErrorBoundary } from './components/ErrorBoundary.tsx';
 import './index.css';
 
 if ('serviceWorker' in navigator) {
-  const APP_VERSION = '2.9';
+  const APP_VERSION = '3.1';
   const VERSION_STORAGE_KEY = 'lahoretask_app_version';
+  const SW_RELOAD_GUARD_KEY = 'lahoretask_sw_reloaded_v3_1';
   const hadController = Boolean(navigator.serviceWorker.controller);
   let refreshing = false;
+
+  const triggerCleanReloadOnce = () => {
+    if (refreshing) return;
+    try {
+      if (window.sessionStorage.getItem(SW_RELOAD_GUARD_KEY) === '1') {
+        return;
+      }
+      window.sessionStorage.setItem(SW_RELOAD_GUARD_KEY, '1');
+    } catch {
+      // Proceed if sessionStorage is restricted
+    }
+    refreshing = true;
+    window.location.reload();
+  };
 
   try {
     if (window.localStorage.getItem(VERSION_STORAGE_KEY) !== APP_VERSION) {
@@ -27,23 +42,20 @@ if ('serviceWorker' in navigator) {
     // Ignore storage restrictions
   }
 
-  const safeUpdateSW = async (registration: ServiceWorkerRegistration) => {
-    try {
-      await registration.update();
-    } catch {
-      // Ignore transient service worker script fetch errors during preview restarts or offline state
-    }
-  };
+  if (hadController) {
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      triggerCleanReloadOnce();
+    });
+  }
 
-  registerSW({
-    immediate: false,
+  const updateSW = registerSW({
+    immediate: true,
     onRegisteredSW(_swUrl, registration) {
       if (!registration || !import.meta.env.PROD) return;
-
-      void safeUpdateSW(registration);
+      void registration.update().catch(() => undefined);
     },
     onNeedRefresh() {
-      // Do not force-reload active screens (prevents OTP / form interruption)
+      void updateSW(true);
     },
     onRegisterError() {
       // Non-fatal in preview/restricted iframes

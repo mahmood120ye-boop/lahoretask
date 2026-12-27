@@ -1076,7 +1076,7 @@ export async function createServiceJobRequest(input: {
   if (!authUser?.uid || !isVerifiedCustomerAuthUser(authUser)) {
     console.error('[LahoreTask][JobPost] Unverified or missing Firebase Auth session.');
     throw new Error(
-      'Please sign in with your Phone Number (OTP 123456) or Google account before posting a job.'
+      'Please sign in with Google or your LahoreTask account before posting a job.'
     );
   }
   if (isTimeSlotPassedForDate(input.preferredDate, input.preferredTime)) {
@@ -1102,7 +1102,7 @@ export async function createServiceJobRequest(input: {
   if (isSyntheticTestEmail(authUser.email) && !normalizedPhone) {
     throw new CodedFirestoreError(
       'failed-precondition',
-      'Phone number missing from active session. Please sign in with Phone + OTP 123456.'
+      'Mobile number missing from your profile. Please complete your profile before posting a job.'
     );
   }
 

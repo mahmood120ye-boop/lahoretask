@@ -6,6 +6,7 @@ import { AdminLoginScreen } from './components/AdminLoginScreen';
 import { BookingSheet } from './components/BookingSheet';
 import { BookingsView } from './components/BookingsView';
 import { BrandLogo } from './components/BrandLogo';
+import { CompleteYourProfileScreen } from './components/CompleteYourProfileScreen';
 import { PendingHandymanJobDraft } from './components/HandymanFolderView';
 import { HomeView } from './components/HomeView';
 import { LoginScreen } from './components/LoginScreen';
@@ -101,14 +102,12 @@ import { isWorkerProfileApproved, ServiceJobRequest } from './types/jobs';
 import {
   ActiveSessionRole,
   clearStoredActiveRole,
-  clearVerifiedTestOtpPhone,
   extractPhoneFromSyntheticEmail,
   getAuthenticatedCustomerPhone,
   getStoredActiveRole,
-  getVerifiedTestOtpPhone,
+  hasValidSavedMobile,
   isSyntheticTestEmail,
-  isTestPartnerBypassUser,
-  recordVerifiedTestOtpPhone,
+  normalizePkPhoneTo03,
   setStoredActiveRole,
 } from './utils/authSession';
 import { isJobTimeExpired } from './utils/handymanAutoDetect';
@@ -201,6 +200,7 @@ function isSameBasePage(a: NavSnapshot, b: NavSnapshot): boolean {
 
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
+  const [isAuthTransitioning, setIsAuthTransitioning] = useState(false);
   const [language, setLanguage] = useState<LanguageMode>(() => getStoredLanguage());
   const [user, setUser] = useState<UserProfile | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -211,7 +211,6 @@ export default function App() {
   const [firestoreBannerError, setFirestoreBannerError] = useState<string>('');
   const pendingLoginOriginRef = useRef<'customer' | 'partner' | null>(null);
   const pendingPostLoginTabRef = useRef<AppTab | null>(null);
-  const pendingTestOtpPhoneRef = useRef<string | null>(null);
   const pendingSignupMetaRef = useRef<{ fullName: string; phone: string } | null>(null);
   const pendingHandymanDraftRef = useRef<PendingHandymanJobDraft | null>(null);
   const lastAuthUidRef = useRef<string | null>(null);
@@ -522,21 +521,20 @@ export default function App() {
       return;
     }
 
+    if (prev.isAuthPromptOpen && !currentSnapshot.isAuthPromptOpen) {
+      window.history.replaceState(currentSnapshot, '', targetUrl);
+      return;
+    }
+
     if (
       prevHadModal &&
       !nextHasModal &&
       isSameBasePage(prev, currentSnapshot) &&
       isNavSnapshot(window.history.state) &&
       (window.history.state.isProviderModalOpen ||
-        window.history.state.isBookingOpen ||
-        window.history.state.isAuthPromptOpen)
+        window.history.state.isBookingOpen)
     ) {
       window.history.back();
-      return;
-    }
-
-    if (prev.isAuthPromptOpen && !currentSnapshot.isAuthPromptOpen) {
-      window.history.replaceState(currentSnapshot, '', targetUrl);
       return;
     }
 
@@ -660,31 +658,27 @@ export default function App() {
         setAdminBookingsLoading(false);
         setWorkerBookingsLoading(false);
         setActiveTab('home');
+        setIsAuthTransitioning(false);
         setAuthReady(true);
         return;
       }
 
-      // Never let a stale background anonymous session bypass Phone/OTP or Google login
-      let verifiedTestPhone: string | null = extractPhoneFromSyntheticEmail(firebaseUser.email);
+      // Never allow an unverified anonymous Firebase Auth session
       if (firebaseUser.isAnonymous) {
-        verifiedTestPhone =
-          pendingTestOtpPhoneRef.current || getVerifiedTestOtpPhone(firebaseUser.uid);
-        if (!verifiedTestPhone) {
-          console.info(
-            '[LahoreTask][Auth] Signing out unverified background anonymous session',
-            { uid: firebaseUser.uid }
-          );
-          await signOut(auth).catch(() => undefined);
-          setUser(null);
-          setAuthReady(true);
-          return;
-        }
-        recordVerifiedTestOtpPhone(firebaseUser.uid, verifiedTestPhone);
-        pendingTestOtpPhoneRef.current = null;
-      } else if (verifiedTestPhone) {
-        recordVerifiedTestOtpPhone(firebaseUser.uid, verifiedTestPhone);
-        pendingTestOtpPhoneRef.current = null;
+        console.info(
+          '[LahoreTask][Auth] Signing out unverified anonymous session',
+          { uid: firebaseUser.uid }
+        );
+        await signOut(auth).catch(() => undefined);
+        setUser(null);
+        setIsAuthTransitioning(false);
+        setAuthReady(true);
+        return;
       }
+      setIsAuthTransitioning(true);
+      const verifiedAccountPhone: string | null =
+        normalizePkPhoneTo03(firebaseUser.phoneNumber) ||
+        extractPhoneFromSyntheticEmail(firebaseUser.email);
 
       setFirestoreBannerError('');
       const emailIsVerifiedOwner = isVerifiedOwnerAdmin(firebaseUser);
@@ -711,7 +705,7 @@ export default function App() {
             id: firebaseUser.uid,
             fullName: firebaseUser.displayName || '',
             email: syntheticEmailUser ? '' : firebaseUser.email || '',
-            phone: firebaseUser.phoneNumber || verifiedTestPhone || '',
+            phone: firebaseUser.phoneNumber || verifiedAccountPhone || '',
             address: '',
             preferredContact: 'WhatsApp',
             authMethod: syntheticEmailUser || !firebaseUser.email ? 'phone' : 'google',
@@ -723,8 +717,17 @@ export default function App() {
         if (syntheticEmailUser && isSyntheticTestEmail(profile.email)) {
           profile = { ...profile, email: '', authMethod: 'phone' };
         }
-        if (verifiedTestPhone && !profile.phone) {
-          profile = { ...profile, phone: verifiedTestPhone, authMethod: 'phone' };
+        if (verifiedAccountPhone && !profile.phone) {
+          profile = { ...profile, phone: verifiedAccountPhone, authMethod: 'phone' };
+        }
+        if (!syntheticEmailUser && firebaseUser.email && !profile.email) {
+          profile = { ...profile, email: firebaseUser.email };
+        }
+        if (!profile.fullName && firebaseUser.displayName) {
+          profile = { ...profile, fullName: firebaseUser.displayName };
+        }
+        if (!profile.avatarUrl && firebaseUser.photoURL) {
+          profile = { ...profile, avatarUrl: firebaseUser.photoURL };
         }
         const signupMeta = pendingSignupMetaRef.current;
         pendingSignupMetaRef.current = null;
@@ -767,6 +770,19 @@ export default function App() {
               cnicBackUrl: draft.cnicBackUrl || uploadedCnic.cnicBackUrl,
               selfieUrl: draft.selfieUrl || uploadedCnic.selfieUrl,
             });
+            const normalizedDraftPhone = normalizePkPhoneTo03(draft.phone);
+            if (!hasValidSavedMobile(profile.phone) && normalizedDraftPhone) {
+              profile = await saveUserProfile({
+                ...profile,
+                fullName: profile.fullName || draft.name || firebaseUser.displayName || '',
+                phone: normalizedDraftPhone,
+                email: profile.email || (syntheticEmailUser ? '' : firebaseUser.email || ''),
+                avatarUrl: profile.avatarUrl || firebaseUser.photoURL || '',
+              }).catch(() => ({
+                ...profile,
+                phone: normalizedDraftPhone,
+              }));
+            }
             setPreservedProviderDraft(null);
             setSubmittedProviderRecord(application);
           } catch (uploadErr) {
@@ -815,7 +831,6 @@ export default function App() {
         pendingPostLoginTabRef.current = null;
 
         const storedRole = getStoredActiveRole();
-        const isBypassPartner = isTestPartnerBypassUser(firebaseUser, verifiedTestPhone);
         const hashLower =
           typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
         const effectiveRole: ActiveSessionRole | null =
@@ -826,15 +841,13 @@ export default function App() {
 
         const isPartnerEntry =
           effectiveRole === 'partner' ||
-          (!pendingOrigin && !storedRole && isBypassPartner) ||
           (effectiveRole !== 'customer' && hashLower.startsWith('#worker'));
 
-        if (!application && isPartnerEntry && !adminFlag) {
+        if (!application && isPartnerEntry && !adminFlag && hasValidSavedMobile(profile.phone)) {
           application = await backfillPendingWorkerDocIfMissing(
             firebaseUser.uid,
             profile,
-            verifiedTestPhone,
-            { isTestBypass: isBypassPartner }
+            verifiedAccountPhone
           ).catch((backfillErr) => {
             const readable = extractFirestoreErrorMessage(backfillErr);
             console.error('[App] backfillPendingWorkerDocIfMissing failed:', backfillErr);
@@ -848,25 +861,9 @@ export default function App() {
         setUser(profile);
         setIsAdmin(adminFlag);
         const firestoreApproved = isWorkerProfileApproved(application);
-        const effectiveWorkerApplication: WorkerProfile | null =
-          firestoreApproved && application
-            ? application
-            : isBypassPartner
-            ? {
-                ...(application || {}),
-                uid: firebaseUser.uid,
-                name: application?.name || profile.fullName || 'Verified Test Partner',
-                phone: application?.phone || verifiedTestPhone || '+923001234567',
-                specialty: application?.specialty || 'General Handyman',
-                area: application?.area || 'Lahore',
-                active: true,
-                verified: true,
-                status: 'Verified & Active',
-                createdAt: application?.createdAt || new Date().toISOString(),
-              }
-            : application;
+        const effectiveWorkerApplication: WorkerProfile | null = application;
         const isApprovedWorker = isWorkerProfileApproved(effectiveWorkerApplication);
-        setIsFirestoreWorkerApproved(firestoreApproved || Boolean(isBypassPartner));
+        setIsFirestoreWorkerApproved(firestoreApproved);
         setWorkerApplication(effectiveWorkerApplication);
         setWorkerProfile(isApprovedWorker ? effectiveWorkerApplication : null);
 
@@ -907,7 +904,7 @@ export default function App() {
           setActiveTab('home');
           setSelectedCategoryId(pendingHandymanDraft.categoryId || 'handyman');
         } else {
-          // Strict Customer flow: NEVER auto-open Partner Dashboard when role is Customer
+          // Strict Customer flow: go straight to Home (unless specific postLoginTab like Bookings was clicked)
           setStoredActiveRole('customer');
           if (
             hashLower.startsWith('#worker') ||
@@ -932,9 +929,8 @@ export default function App() {
           setPublicPage('home');
           if (postLoginTab && !pendingBooking && !draft) {
             setActiveTab(postLoginTab);
-          } else if (pendingOrigin === 'customer' && !pendingBooking && !draft) {
-            // Point 7: After customer login/sign up, open Customer My Jobs directly
-            setActiveTab('bookings');
+          } else if (!pendingBooking && !draft) {
+            setActiveTab('home');
           }
         }
       } catch (err) {
@@ -942,6 +938,7 @@ export default function App() {
           `Firestore error during authentication setup: ${extractFirestoreErrorMessage(err)}`
         );
       } finally {
+        setIsAuthTransitioning(false);
         setAuthReady(true);
       }
     });
@@ -1376,9 +1373,6 @@ export default function App() {
   }) => {
     pendingLoginOriginRef.current = role;
     setStoredActiveRole(role);
-    if (phone) {
-      pendingTestOtpPhoneRef.current = phone;
-    }
     if (fullName || phone) {
       pendingSignupMetaRef.current = {
         fullName: fullName || '',
@@ -1387,23 +1381,82 @@ export default function App() {
     }
   };
 
-  const handleTestOtpAuthenticated = ({
+  const handleCompleteProfileSave = async ({
+    fullName,
     phone,
-    isPartnerLogin,
   }: {
+    fullName: string;
     phone: string;
-    isPartnerLogin: boolean;
-  }) => {
-    const role: ActiveSessionRole = isPartnerLogin ? 'partner' : 'customer';
-    pendingTestOtpPhoneRef.current = phone;
-    pendingLoginOriginRef.current = role;
-    setStoredActiveRole(role);
+  }): Promise<void> => {
+    if (!user) return;
+    const fbUser = auth.currentUser;
+    const mergedEmail = (
+      fbUser?.email && !isSyntheticTestEmail(fbUser.email)
+        ? fbUser.email
+        : user.email || ''
+    ).trim();
+    const mergedAvatar = (
+      user.avatarUrl && user.avatarUrl.startsWith('data:image/')
+        ? user.avatarUrl
+        : fbUser?.photoURL || user.avatarUrl || ''
+    ).trim();
+
+    const saved = await saveUserProfile({
+      ...user,
+      fullName: fullName.trim(),
+      phone: normalizePkPhoneTo03(phone) || phone.trim(),
+      email: mergedEmail,
+      avatarUrl: mergedAvatar,
+    });
+    setUser(saved);
+    setFirestoreBannerError('');
+
+    const activeRole = getStoredActiveRole();
+    const isPartnerRole =
+      activeRole === 'partner' || isWorkerRoute || isRentalPartnerRoute;
+
+    if (isPartnerRole && !isAdmin) {
+      let appRecord = workerApplication;
+      if (!appRecord) {
+        appRecord = await backfillPendingWorkerDocIfMissing(
+          saved.id,
+          saved,
+          saved.phone
+        ).catch((backfillErr) => {
+          const readable = extractFirestoreErrorMessage(backfillErr);
+          setFirestoreBannerError(
+            `Partner profile backfill failed (workers/${saved.id}): ${readable}`
+          );
+          return null;
+        });
+      }
+      if (appRecord) {
+        setWorkerApplication(appRecord);
+        const approved = isWorkerProfileApproved(appRecord);
+        setIsFirestoreWorkerApproved(approved);
+        setWorkerProfile(approved ? appRecord : null);
+      }
+      setStoredActiveRole('partner');
+      if (!isRentalPartnerRoute) {
+        window.location.hash = '#worker';
+        setIsAdminRoute(false);
+        setIsRentalPartnerRoute(false);
+        setIsWorkerRoute(true);
+      }
+    } else {
+      setStoredActiveRole('customer');
+      if (isWorkerRoute || isRentalPartnerRoute) {
+        exitSpecialRoute();
+      }
+      setSelectedCategoryId(null);
+      setPublicPage('home');
+      setActiveTab('home');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   };
 
   const handleSignOut = async () => {
     clearStoredActiveRole();
-    clearVerifiedTestOtpPhone(auth.currentUser?.uid || user?.id);
-    pendingTestOtpPhoneRef.current = null;
     pendingLoginOriginRef.current = null;
     pendingPostLoginTabRef.current = null;
     pendingSignupMetaRef.current = null;
@@ -1747,14 +1800,14 @@ export default function App() {
       />
     ) : null;
 
-  if (!authReady && (isAdminRoute || isWorkerRoute || isRentalPartnerRoute)) {
+  if (!authReady || isAuthTransitioning) {
     return (
       <div className="min-h-screen bg-[#06070A] flex flex-col items-center justify-center p-6 text-white">
         <BrandLogo size="xl" className="mb-4 shadow-lg" />
         <p className="font-display text-xl tracking-wide text-white">LahoreTask</p>
-        <div className="mt-3 flex items-center gap-2 text-xs text-[#E5C76B]">
+        <div className="mt-3 flex items-center gap-2 text-sm font-medium text-[#E5C76B]">
           <Loader2 className="w-4 h-4 animate-spin" />
-          <span>{language === 'ur' ? 'Khul raha hai...' : 'Loading...'}</span>
+          <span>Please wait...</span>
         </div>
       </div>
     );
@@ -1958,6 +2011,34 @@ export default function App() {
     />
   );
 
+  if (
+    user &&
+    !isAdminRoute &&
+    !(isAdmin && isWorkerRoute) &&
+    !hasValidSavedMobile(user.phone)
+  ) {
+    const activeRole: ActiveSessionRole =
+      isWorkerRoute || isRentalPartnerRoute || getStoredActiveRole() === 'partner'
+        ? 'partner'
+        : 'customer';
+    return (
+      <>
+        {globalSystemErrorBanner}
+        <CompleteYourProfileScreen
+          user={user}
+          googleDisplayName={auth.currentUser?.displayName || ''}
+          googleEmail={auth.currentUser?.email || ''}
+          googlePhotoUrl={auth.currentUser?.photoURL || ''}
+          role={activeRole}
+          language={language}
+          onSave={handleCompleteProfileSave}
+          onSignOut={handleSignOut}
+        />
+        {queryErrorToastNode}
+      </>
+    );
+  }
+
   if (isWorkerRoute) {
     if (!user) {
       if (isPrivacyOpen) {
@@ -1975,7 +2056,6 @@ export default function App() {
             loginOrigin="partner"
             initialMode="partner-login"
             onRoleAuthenticated={handleRoleAuthenticated}
-            onTestOtpAuthenticated={handleTestOtpAuthenticated}
             onTriggerAdminLogin={enterAdminRoute}
             onBackToHome={exitSpecialRoute}
             onOpenPrivacyPolicy={openPrivacyPolicy}
@@ -2049,7 +2129,6 @@ export default function App() {
             loginOrigin="partner"
             initialMode="partner-login"
             onRoleAuthenticated={handleRoleAuthenticated}
-            onTestOtpAuthenticated={handleTestOtpAuthenticated}
             onTriggerAdminLogin={enterAdminRoute}
             onBackToHome={exitSpecialRoute}
             onOpenPrivacyPolicy={openPrivacyPolicy}
@@ -2102,7 +2181,6 @@ export default function App() {
           initialMode={authPromptInitialMode}
           openSignal={authPromptOpenSignal}
           onRoleAuthenticated={handleRoleAuthenticated}
-          onTestOtpAuthenticated={handleTestOtpAuthenticated}
           onTriggerAdminLogin={enterAdminRoute}
           onOpenPrivacyPolicy={openPrivacyPolicy}
           bookingPromptLabel={pendingBookingLabel}

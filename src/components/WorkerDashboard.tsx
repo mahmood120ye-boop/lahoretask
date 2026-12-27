@@ -333,8 +333,8 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   ? 'Tasveerein Dobara Upload Karein'
                   : 'Re-upload Needed'
                 : isUr
-                ? 'Partner Tasdeeq Baqi Hai'
-                : 'Partner Verification Pending'}
+                ? 'Manzoori Baqi Hai (Approval Pending)'
+                : 'Approval Pending'}
             </h1>
             {isRejected ? (
               <div className="rounded-xl bg-red-950/50 border border-red-500/45 p-3.5 text-left space-y-1">

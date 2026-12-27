@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ConfirmationResult } from 'firebase/auth';
+import { signInWithPopup } from 'firebase/auth';
 import {
   AlertCircle,
   AlertTriangle,
@@ -21,12 +21,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatAreaOptionLabel, LAHORE_AREA_OPTIONS } from '../data/services';
-import { auth } from '../firebase';
-import {
-  normalizeToE164,
-  parsePhoneAuthError,
-  PhoneAuthRecaptchaSession,
-} from '../services/phoneAuth';
+import { auth, firebaseProjectId, googleProvider } from '../firebase';
 import {
   checkCnicAspectRatio,
   getSelfieNoFaceError,
@@ -39,6 +34,7 @@ import {
   WorkerPhotoKind,
 } from '../services/storageService';
 import { LanguageMode, ProviderSpecialty, UserProfile, WorkerProfile } from '../types';
+import { setStoredActiveRole } from '../utils/authSession';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import { playErrorBeep } from '../utils/sound';
 
@@ -60,7 +56,7 @@ export interface ProviderDraft {
   selfieFile: File | null;
 }
 
-export type ProviderAuthStep = 'form' | 'otp';
+export type ProviderAuthStep = 'form';
 
 interface ProviderRegistrationModalProps {
   isOpen: boolean;
@@ -171,15 +167,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const mobileFormatError = isUr
     ? 'Number 11 hindson ka hona chahiye aur 03 se shuru ho'
     : 'Number must be 11 digits starting with 03';
-  const otpShortError = isUr
-    ? '6 hindson ka code likhein'
-    : 'Please enter the 6-digit code';
-  const otpInvalidError = isUr
-    ? 'Ghalat OTP, dobara koshish karein'
-    : 'Invalid OTP, please try again';
-  const phoneBlockedOrInvalidError = isUr
-    ? 'Ghalat number ya zyada koshishein'
-    : 'Invalid number or too many attempts';
 
   // All fields start EMPTY for new applicants — never pre-fill user name or fake numbers
   const [name, setName] = useState(existingApplication?.name || '');
@@ -246,7 +233,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const [fieldErrors, setFieldErrors] = useState<
     Partial<
       Record<
-        'name' | 'phone' | 'cnicNumber' | 'payoutWallet' | 'specialty' | 'area' | 'front' | 'back' | 'selfie' | 'otp',
+        'name' | 'phone' | 'cnicNumber' | 'payoutWallet' | 'specialty' | 'area' | 'front' | 'back' | 'selfie',
         string
       >
     >
@@ -257,8 +244,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     initialSubmittedRecord
   );
   const [authStep, setAuthStep] = useState<ProviderAuthStep>(externalAuthStep || 'form');
-  const [otpInput, setOtpInput] = useState('');
-  const [confirmationResult, setConfirmationResult] = useState<ConfirmationResult | null>(null);
 
   const [pickerSlot, setPickerSlot] = useState<WorkerPhotoKind | null>(null);
   const [cameraSlot, setCameraSlot] = useState<WorkerPhotoKind | null>(null);
@@ -269,10 +254,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const [capturedCameraFile, setCapturedCameraFile] = useState<File | null>(null);
   const [capturedCameraPreview, setCapturedCameraPreview] = useState<string>('');
 
-  const recaptchaSessionRef = useRef<PhoneAuthRecaptchaSession>(
-    new PhoneAuthRecaptchaSession()
-  );
-  const recaptchaDivRef = useRef<HTMLDivElement | null>(null);
   const objectUrlsRef = useRef<string[]>([]);
   const prevOpenRef = useRef<boolean>(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -298,13 +279,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     }
     setCameraStream(null);
   };
-
-  useEffect(() => {
-    recaptchaSessionRef.current.attach(recaptchaDivRef.current);
-    return () => {
-      recaptchaSessionRef.current.clear();
-    };
-  }, [isOpen]);
 
   useEffect(() => {
     return () => {
@@ -351,8 +325,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     setErrorMsg(externalError || '');
     setSetupHint('');
     setAuthStep(externalAuthStep || 'form');
-    setOtpInput('');
-    setConfirmationResult(null);
     setUploadingSlot({ front: false, back: false, selfie: false });
     setValidatingSlot({ front: false, back: false, selfie: false });
     setSlotError({ front: '', back: '', selfie: '' });
@@ -460,25 +432,13 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     externalAuthStep,
   ]);
 
-  // Sync browser Back button / history navigation changes back to form without losing data
   useEffect(() => {
     if (!isOpen || !externalAuthStep) return;
-    if (externalAuthStep === 'form' && authStep !== 'form') {
-      recaptchaSessionRef.current.clear();
-      onCancelUnauthenticatedSubmit?.();
-      setIsSaving(false);
-      setErrorMsg('');
-      setSetupHint('');
-      setFieldErrors((prev) => ({ ...prev, otp: undefined }));
-      setOtpInput('');
-      setConfirmationResult(null);
-      setAuthStep('form');
-    } else if (externalAuthStep !== authStep) {
+    if (externalAuthStep !== authStep) {
       setAuthStep(externalAuthStep);
     }
-  }, [isOpen, externalAuthStep]);
+  }, [isOpen, externalAuthStep, authStep]);
 
-  // Sync external submission record & error from App.tsx after OTP completion
   useEffect(() => {
     if (initialSubmittedRecord) {
       setSubmittedRecord(initialSubmittedRecord);
@@ -509,18 +469,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
         }
         if (pickerSlot) {
           setPickerSlot(null);
-          return;
-        }
-        if (authStep !== 'form' && !submittedRecord) {
-          recaptchaSessionRef.current.clear();
-          onCancelUnauthenticatedSubmit?.();
-          setIsSaving(false);
-          setErrorMsg('');
-          setSetupHint('');
-          setFieldErrors((prev) => ({ ...prev, otp: undefined }));
-          setOtpInput('');
-          setConfirmationResult(null);
-          updateAuthStep('form');
           return;
         }
         if (!isSaving) {
@@ -982,18 +930,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     selfieFile,
   });
 
-  const handleBackToForm = () => {
-    recaptchaSessionRef.current.clear();
-    onCancelUnauthenticatedSubmit?.();
-    setIsSaving(false);
-    setErrorMsg('');
-    setSetupHint('');
-    setFieldErrors((prev) => ({ ...prev, otp: undefined }));
-    setOtpInput('');
-    setConfirmationResult(null);
-    updateAuthStep('form');
-  };
-
   const handleCloseModal = () => {
     if (
       !submittedRecord &&
@@ -1004,114 +940,78 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     onClose();
   };
 
-  const handlePhoneVerifyAndSubmit = async (e: React.FormEvent) => {
+  const handleSubmitApplicationForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!validateFields()) return;
 
     const draft = buildDraft();
-    onPreserveDraft?.(draft);
-    onPrepareUnauthenticatedSubmit?.(draft);
     setErrorMsg('');
     setSetupHint('');
-    setIsSaving(true);
-    try {
-      recaptchaSessionRef.current.attach(recaptchaDivRef.current);
-      const e164 = normalizeToE164(phone, '+92');
-      const result = await recaptchaSessionRef.current.sendVerificationCode(e164, language);
-      setConfirmationResult(result);
-      setOtpInput('');
-      updateAuthStep('otp');
-    } catch (err: unknown) {
-      recaptchaSessionRef.current.clear();
-      onCancelUnauthenticatedSubmit?.();
-      const code = (err as { code?: string })?.code || '';
-      const parsed = parsePhoneAuthError(err, language);
-      if (
-        code === 'auth/invalid-phone-number' ||
-        code === 'auth/missing-phone-number' ||
-        code === 'auth/too-many-requests' ||
-        code === 'auth/quota-exceeded' ||
-        code === 'auth/operation-not-allowed' ||
-        code === 'auth/user-disabled'
-      ) {
-        setFieldErrors((prev) => ({ ...prev, phone: phoneBlockedOrInvalidError }));
-        setErrorMsg('');
-        playErrorBeep();
-      } else {
-        setErrorMsg(parsed.message);
-      }
-      setSetupHint(parsed.hint || '');
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
-  const handleConfirmOtp = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!confirmationResult) {
-      setErrorMsg(
-        isUr
-          ? 'Tasdeeq ka waqt khatam ho gaya. Wapis form par ja kar dobara code bhejein.'
-          : 'Verification expired. Please go back to the form and send code again.'
-      );
-      return;
-    }
-    if (otpInput.trim().length !== 6) {
-      setFieldErrors((prev) => ({ ...prev, otp: otpShortError }));
-      playErrorBeep();
-      return;
-    }
-    setFieldErrors((prev) => ({ ...prev, otp: undefined }));
-
-    const draft = buildDraft();
-    onPreserveDraft?.(draft);
-    onPrepareUnauthenticatedSubmit?.(draft);
-    setErrorMsg('');
-    setSetupHint('');
-    setIsSaving(true);
-    const prevUid = auth.currentUser?.uid || null;
-    try {
-      const cred = await confirmationResult.confirm(otpInput.trim());
-      if (prevUid && cred.user?.uid === prevUid && onSubmitApplication) {
-        onCancelUnauthenticatedSubmit?.();
+    if (user && onSubmitApplication) {
+      setIsSaving(true);
+      try {
         const saved = await onSubmitApplication(draft);
         onPreserveDraft?.(null);
-        updateAuthStep('form');
         setSubmittedRecord(saved);
+      } catch (err: unknown) {
+        setErrorMsg(
+          err instanceof Error && err.message
+            ? err.message
+            : isUr
+            ? 'Darkhwast jama nahi ho saki. Dobara koshish karein.'
+            : 'Unable to submit partner application right now. Please try again.'
+        );
+        playErrorBeep();
+      } finally {
         setIsSaving(false);
       }
+      return;
+    }
+
+    onPreserveDraft?.(draft);
+    onPrepareUnauthenticatedSubmit?.(draft);
+    setStoredActiveRole('partner');
+    setIsSaving(true);
+    try {
+      googleProvider.setCustomParameters({ prompt: 'select_account' });
+      await signInWithPopup(auth, googleProvider);
+      updateAuthStep('form');
     } catch (err: unknown) {
+      onCancelUnauthenticatedSubmit?.();
       const code = (err as { code?: string })?.code || '';
-      if (
-        code === 'auth/too-many-requests' ||
-        code === 'auth/quota-exceeded' ||
-        code === 'auth/invalid-phone-number' ||
-        code === 'auth/operation-not-allowed' ||
-        code === 'auth/user-disabled'
-      ) {
-        setFieldErrors((prev) => ({ ...prev, otp: phoneBlockedOrInvalidError }));
-        setErrorMsg('');
-      } else if (code === 'auth/code-expired' || code === 'auth/session-expired') {
-        setFieldErrors((prev) => ({
-          ...prev,
-          otp: isUr
-            ? 'Code khatam ho gaya, wapis ja kar naya code mangwayein'
-            : 'Code expired. Please go back and request a new one.',
-        }));
-        setErrorMsg('');
-      } else if (code === 'auth/network-request-failed') {
-        setFieldErrors((prev) => ({
-          ...prev,
-          otp: isUr
-            ? 'Internet ka masla hai. Apna internet check kar ke dobara koshish karein'
-            : 'Network error. Check your internet and try again.',
-        }));
-        setErrorMsg('');
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        setErrorMsg(
+          isUr
+            ? 'Login mukammal hone se pehle Google window band ho gayi.'
+            : 'Google sign-in window was closed before finishing.'
+        );
+      } else if (code === 'auth/popup-blocked') {
+        setErrorMsg(
+          isUr
+            ? 'Browser ne popup rok diya hai. Popups ki ijazat dein aur dobara koshish karein.'
+            : 'Popup blocked by browser. Allow popups for this site and try again.'
+        );
+      } else if (code === 'auth/operation-not-allowed' || code === 'auth/unauthorized-domain') {
+        setErrorMsg(
+          isUr
+            ? 'Firebase Console mein Google Login ya yeh domain abhi chalu nahi hai.'
+            : 'Google Login or this domain is not enabled in Firebase Console yet.'
+        );
+        setSetupHint(
+          `Firebase Console (${firebaseProjectId}): Enable Google sign-in method and add "${window.location.hostname}" under Authorized domains.`
+        );
       } else {
-        setFieldErrors((prev) => ({ ...prev, otp: otpInvalidError }));
-        setErrorMsg('');
+        setErrorMsg(
+          err instanceof Error && err.message
+            ? err.message
+            : isUr
+            ? 'Google se login nahi ho saka. Dobara koshish karein.'
+            : 'Unable to sign in with Google right now. Please try again.'
+        );
       }
       playErrorBeep();
+    } finally {
       setIsSaving(false);
     }
   };
@@ -1273,33 +1173,16 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       aria-modal="true"
       aria-labelledby="provider-reg-title"
     >
-      <div id="provider-recaptcha-container" ref={recaptchaDivRef} />
-
-      {/* Full-Page Top Navigation */}
       <header className="sticky top-0 z-30 bg-[#0B0D13]/95 backdrop-blur-md border-b border-[#D4AF37]/25">
         <div className="max-w-4xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
           <button
             type="button"
-            disabled={isUploadingExternal || (authStep === 'form' && busy)}
-            onClick={() => {
-              if (!submittedRecord && authStep !== 'form') {
-                handleBackToForm();
-              } else {
-                handleCloseModal();
-              }
-            }}
+            disabled={isUploadingExternal || busy}
+            onClick={handleCloseModal}
             className="min-h-[42px] px-3 py-2 rounded-xl border border-[#D4AF37]/35 hover:bg-white/5 text-xs sm:text-sm font-bold text-[#F4E4B0] inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
           >
             <ArrowLeft className="w-4 h-4 text-[#D4AF37]" />
-            <span>
-              {!submittedRecord && authStep !== 'form'
-                ? isUr
-                  ? 'Form Par Wapis Jayein'
-                  : 'Back to Form'
-                : isUr
-                ? 'Wapis Jayein'
-                : 'Back'}
-            </span>
+            <span>{isUr ? 'Wapis Jayein' : 'Back'}</span>
           </button>
 
           <div className="text-right">
@@ -1455,115 +1338,9 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 {isUr ? 'Home Par Jayein' : 'Back to Home'}
               </button>
             </div>
-          ) : authStep === 'otp' ? (
-            <form onSubmit={handleConfirmOtp} noValidate className="p-6 sm:p-8 space-y-5">
-              <button
-                type="button"
-                onClick={handleBackToForm}
-                disabled={isUploadingExternal}
-                className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-bold text-[#D4AF37] hover:text-[#F4E4B0] cursor-pointer disabled:opacity-50"
-              >
-                <ArrowLeft className="w-4 h-4" />
-                <span>{isUr ? 'Form Par Wapis Jayein' : 'Back to Form'}</span>
-              </button>
-
-              <div>
-                <h2 className="font-display text-2xl font-bold text-white">
-                  {isUr ? 'Apne Mobile Number Ki Tasdeeq Karein (OTP)' : 'Verify Your Mobile Number (OTP)'}
-                </h2>
-                <p className="mt-1.5 text-sm text-slate-300 leading-relaxed">
-                  {isUr
-                    ? 'Humne 6 hindson ka SMS code is number par bheja hai: '
-                    : 'We sent a 6-digit SMS code to '}
-                  <span className="font-bold text-[#F4E4B0] tabular-nums">
-                    {normalizeToE164(phone, '+92')}
-                  </span>
-                  {isUr ? '. Code likh kar jama karein.' : '. Enter the code below to submit.'}
-                </p>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="provider-otp"
-                  className="block text-xs font-bold text-[#F4E4B0] mb-1.5"
-                >
-                  {isUr ? '6 Hindson Ka SMS OTP Code *' : '6-Digit SMS OTP Code *'}
-                </label>
-                <input
-                  id="provider-otp"
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={6}
-                  placeholder="000000"
-                  value={otpInput}
-                  onChange={(e) => {
-                    const nextOtp = e.target.value.replace(/\D/g, '').slice(0, 6);
-                    setOtpInput(nextOtp);
-                    setErrorMsg('');
-                    if (nextOtp.length > 0 && nextOtp.length < 6) {
-                      setFieldErrors((prev) => ({ ...prev, otp: otpShortError }));
-                    } else {
-                      setFieldErrors((prev) => ({ ...prev, otp: undefined }));
-                    }
-                  }}
-                  onBlur={() => {
-                    if (otpInput.trim().length > 0 && otpInput.trim().length < 6) {
-                      setFieldErrors((prev) => ({ ...prev, otp: otpShortError }));
-                    }
-                  }}
-                  className={`w-full min-h-[50px] px-4 py-3 rounded-xl border bg-[#131620] text-center text-xl font-bold tracking-[0.35em] text-white tabular-nums focus:outline-none transition-colors ${
-                    fieldErrors.otp
-                      ? 'border-red-500 ring-1 ring-red-500/60 focus:border-red-500'
-                      : 'border-white/20 focus:border-[#D4AF37]'
-                  }`}
-                  required
-                />
-                {fieldErrors.otp && (
-                  <p role="alert" className="mt-1.5 text-xs font-bold text-red-400">
-                    {fieldErrors.otp}
-                  </p>
-                )}
-              </div>
-
-              {shownError && (
-                <div className="text-sm font-medium text-red-200 bg-red-950/60 border border-red-500/40 rounded-xl px-4 py-3 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                  <span>{shownError}</span>
-                </div>
-              )}
-
-              <div className="space-y-3">
-                <button
-                  type="submit"
-                  disabled={busy || otpInput.trim().length !== 6}
-                  className="w-full min-h-[52px] px-6 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-base font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-                >
-                  {busy && <Loader2 className="w-5 h-5 animate-spin" />}
-                  <span>
-                    {busy
-                      ? isUr
-                        ? 'Tasveerein Upload Ho Rahi Hain...'
-                        : 'Uploading Photos...'
-                      : isUr
-                      ? 'OTP Tasdeeq Karein aur Jama Karein'
-                      : 'Confirm OTP & Submit'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleBackToForm}
-                  disabled={isUploadingExternal}
-                  className="w-full min-h-[48px] px-5 py-2.5 rounded-xl border border-[#D4AF37]/45 bg-[#131620] hover:bg-[#D4AF37]/15 text-sm font-bold text-[#F4E4B0] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-                >
-                  <ArrowLeft className="w-4 h-4 text-[#D4AF37]" />
-                  <span>{isUr ? 'Form Par Wapis Jayein' : 'Back to Form'}</span>
-                </button>
-              </div>
-            </form>
           ) : (
             <form
-              onSubmit={handlePhoneVerifyAndSubmit}
+              onSubmit={handleSubmitApplicationForm}
               className="p-6 sm:p-8 space-y-6"
               noValidate
             >
@@ -1630,7 +1407,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   >
                     <Phone className="w-4 h-4 text-[#D4AF37]" />
                     <span>
-                      {isUr ? 'Mobile Number (OTP Tasdeeq) *' : 'Mobile Number (OTP Verify) *'}
+                      {isUr ? 'Mobile Number *' : 'Mobile Number *'}
                     </span>
                   </label>
                   <input
@@ -1643,11 +1420,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     onChange={(e) => {
                       const formatted = formatPkMobileInput(e.target.value);
                       setPhone(formatted);
-                      if (
-                        fieldErrors.phone &&
-                        (fieldErrors.phone === phoneBlockedOrInvalidError ||
-                          isValidPkMobileDigits(formatted))
-                      ) {
+                      if (fieldErrors.phone && isValidPkMobileDigits(formatted)) {
                         setFieldErrors((prev) => ({ ...prev, phone: undefined }));
                       }
                     }}
@@ -1951,11 +1724,13 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               </div>
 
               <div className="pt-4 flex flex-col gap-3 border-t border-white/10">
-                <p className="text-xs text-slate-300 text-center sm:text-left">
-                  {isUr
-                    ? 'Apna mobile number SMS OTP se tasdeeq kar ke partner form jama karein:'
-                    : 'Verify your mobile number via SMS OTP to submit your partner application:'}
-                </p>
+                {!user && (
+                  <p className="text-xs text-slate-300 text-center sm:text-left">
+                    {isUr
+                      ? 'Partner darkhwast jama karne ke liye Google se login karein:'
+                      : 'Continue with Google to submit your partner application:'}
+                  </p>
+                )}
                 <button
                   type="submit"
                   disabled={busy}
@@ -1964,7 +1739,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   {busy ? (
                     <Loader2 className="w-5 h-5 animate-spin" />
                   ) : (
-                    <Phone className="w-5 h-5" />
+                    <CheckCircle2 className="w-5 h-5" />
                   )}
                   <span>
                     {anySlotUploading
@@ -1973,11 +1748,15 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                         : 'Uploading Photo...'
                       : busy
                       ? isUr
-                        ? 'Code Bheja Ja Raha Hai...'
-                        : 'Sending OTP...'
+                        ? 'Darkhwast Jama Ho Rahi Hai...'
+                        : 'Submitting...'
+                      : user
+                      ? isUr
+                        ? 'Darkhwast Jama Karein'
+                        : 'Submit Partner Application'
                       : isUr
-                      ? 'Phone OTP Tasdeeq Karein aur Jama Karein'
-                      : 'Verify Phone OTP & Submit'}
+                      ? 'Continue with Google & Submit'
+                      : 'Continue with Google & Submit'}
                   </span>
                 </button>
                 <button

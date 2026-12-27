@@ -472,11 +472,6 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                         <span className="font-semibold">{window.location.hostname}</span> wa{' '}
                         <span className="font-semibold">lahoretask.com</span> ko Authorized domains mein shamil karein.
                       </p>
-                      <p>
-                        2. <span className="font-semibold text-white">Pakistan (+92) SMS OTP:</span>{' '}
-                        <span className="font-semibold">Phone</span> chalu karein aur SMS ilaqay mein{' '}
-                        <span className="font-semibold">Pakistan (+92)</span> ki ijazat dein.
-                      </p>
                     </>
                   ) : (
                     <>
@@ -486,12 +481,6 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                         and add <span className="font-semibold">{window.location.hostname}</span> &amp;{' '}
                         <span className="font-semibold">lahoretask.com</span> under Settings -&gt;
                         Authorized domains.
-                      </p>
-                      <p>
-                        2. <span className="font-semibold text-white">Pakistan (+92) SMS OTP:</span>{' '}
-                        Authentication -&gt; Sign-in method -&gt; Enable{' '}
-                        <span className="font-semibold">Phone</span>, and under Settings -&gt; SMS region
-                        policy allow <span className="font-semibold">Pakistan (+92)</span>.
                       </p>
                     </>
                   )}
@@ -512,7 +501,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                   : 'Hide Firebase Console setup instructions'
                 : isUr
                 ? 'Firebase Setup Hidayat Dekhein'
-                : 'Firebase Console Setup Instructions (Google & Pakistan SMS)'}
+                : 'Firebase Console Setup Instructions (Google Login)'}
             </button>
           </div>
         </div>
