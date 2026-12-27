@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   Loader2,
@@ -17,9 +17,11 @@ import {
 } from '../../services/jobsService';
 import { LanguageMode, ServiceCategory, UserProfile } from '../../types';
 import {
+  CUSTOM_BOOKING_AREA_MAX_LENGTH,
   HANDYMAN_ADDRESS_AREA_OPTIONS,
   MAX_JOB_REQUEST_PHOTOS,
   ServiceJobRequest,
+  validateCustomBookingArea,
 } from '../../types/jobs';
 import {
   detectServiceSubCategoryForCategory,
@@ -94,6 +96,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
   const [issueDescription, setIssueDescription] = useState('');
   const [houseStreet, setHouseStreet] = useState('');
   const [lahoreArea, setLahoreArea] = useState<string>('');
+  const [customArea, setCustomArea] = useState<string>('');
   const [preferredDate, setPreferredDate] = useState(() => {
     const todayIso = getKarachiDateOffset(0);
     return getFirstValidModalSlot(todayIso) ? todayIso : getKarachiDateOffset(1);
@@ -109,6 +112,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [lightboxCaption, setLightboxCaption] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [errorMsg, setErrorMsg] = useState('');
 
   useEffect(() => {
@@ -248,13 +252,23 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
       return;
     }
 
+    if (submittingRef.current) return;
     const trimmedStreet = houseStreet.trim();
-    const trimmedArea = lahoreArea.trim();
-    if (!trimmedStreet || !trimmedArea) {
+    const isOtherArea = lahoreArea === 'Other';
+    let resolvedArea = lahoreArea.trim();
+    if (!trimmedStreet || !resolvedArea) {
       setErrorMsg('Please enter your complete address so partners can reach you.');
       return;
     }
-    const combinedAddress = `${trimmedStreet}, ${trimmedArea}`;
+    if (isOtherArea) {
+      const check = validateCustomBookingArea(customArea);
+      if (!check.valid) {
+        setErrorMsg(isUr ? check.errorUr : check.errorEn);
+        return;
+      }
+      resolvedArea = check.value;
+    }
+    const combinedAddress = `${trimmedStreet}, ${resolvedArea}`;
     if (combinedAddress.length > 200) {
       setErrorMsg(
         `Address is too long (${combinedAddress.length}/200 characters). Please shorten it to 200 characters or fewer.`
@@ -285,6 +299,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
     const resolvedSubCatId = detected.wasAutoDetected ? detected.id : selectedSubCat.id;
     const resolvedSubCatTitle = detected.wasAutoDetected ? detected.titleEn : selectedSubCat.name;
 
+    submittingRef.current = true;
     setSubmitting(true);
     try {
       const created = await createServiceJobRequest({
@@ -296,7 +311,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
         subCategoryTitle: resolvedSubCatTitle,
         issueTitle,
         issueDescription,
-        lahoreArea: trimmedArea,
+        lahoreArea: resolvedArea,
         fullAddress: combinedAddress,
         preferredDate,
         preferredTime,
@@ -309,6 +324,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
       setIssueDescription('');
       setHouseStreet('');
       setLahoreArea('');
+      setCustomArea('');
       setCustomerName(getInitialCustomerName(currentUser?.fullName));
       setPhotoFiles([]);
       setPrecompressedPhotos([]);
@@ -330,6 +346,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
           : raw
       );
     } finally {
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -450,8 +467,12 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                 <select
                   value={lahoreArea}
                   onChange={(e) => {
+                    const nextVal = e.target.value;
                     setErrorMsg('');
-                    setLahoreArea(e.target.value);
+                    setLahoreArea(nextVal);
+                    if (nextVal !== 'Other') {
+                      setCustomArea('');
+                    }
                   }}
                   required
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm text-white"
@@ -465,11 +486,45 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                 </select>
               </div>
             </div>
-            {houseStreet.trim() && lahoreArea.trim() && `${houseStreet.trim()}, ${lahoreArea.trim()}`.length > 200 && (
-              <p className="text-[11px] font-semibold text-red-300">
-                Address is too long ({`${houseStreet.trim()}, ${lahoreArea.trim()}`.length}/200 characters). Please shorten it to 200 characters or fewer.
-              </p>
+            {lahoreArea === 'Other' && (
+              <div>
+                <label
+                  htmlFor="modal-custom-area"
+                  className="block text-[11px] font-bold text-[#F4E4B0] mb-1"
+                >
+                  Apna Area Likhein *
+                </label>
+                <input
+                  id="modal-custom-area"
+                  type="text"
+                  value={customArea}
+                  maxLength={CUSTOM_BOOKING_AREA_MAX_LENGTH}
+                  onChange={(e) => {
+                    setErrorMsg('');
+                    setCustomArea(e.target.value);
+                  }}
+                  placeholder="e.g. Mughalpura, Baghbanpura"
+                  required
+                  className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-sm text-white placeholder:text-slate-500"
+                />
+                {/\d/.test(customArea) ? (
+                  <p className="mt-1 text-[11px] font-semibold text-red-300">
+                    Area ke naam mein numbers ya phone number na likhein.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Sirf area ka naam likhein (max {CUSTOM_BOOKING_AREA_MAX_LENGTH} harf, number na likhein).
+                  </p>
+                )}
+              </div>
             )}
+            {houseStreet.trim() &&
+              (lahoreArea === 'Other' ? customArea.trim() : lahoreArea.trim()) &&
+              `${houseStreet.trim()}, ${lahoreArea === 'Other' ? customArea.trim() : lahoreArea.trim()}`.length > 200 && (
+                <p className="text-[11px] font-semibold text-red-300">
+                  Address is too long ({`${houseStreet.trim()}, ${lahoreArea === 'Other' ? customArea.trim() : lahoreArea.trim()}`.length}/200 characters). Please shorten it to 200 characters or fewer.
+                </p>
+              )}
           </div>
 
           <div>

@@ -212,8 +212,107 @@ export const HANDYMAN_ADDRESS_AREA_OPTIONS = [
   'Valencia',
   'Wapda Town',
   'Cantt',
+  'Ichhra',
+  'Faisal Town',
+  'Garden Town',
+  'Allama Iqbal Town',
+  'Samanabad',
+  'Township',
+  'Shadman',
+  'Shadbagh',
+  'Gulshan-e-Ravi',
+  'Askari',
+  'Cavalry Ground',
+  'Liberty',
+  'Mozang',
+  'Anarkali',
+  'Islampura',
+  'Garhi Shahu',
+  'Mughalpura',
+  'Baghbanpura',
+  'Shalimar',
+  'Dharampura',
+  'Harbanspura',
+  'Shahdara',
+  'Ravi Road',
+  'Sabzazar',
+  'Mustafa Town',
+  'Green Town',
+  'Kot Lakhpat',
+  'Walton',
+  'Nishtar Colony',
+  'Chungi Amar Sidhu',
+  'Thokar Niaz Baig',
+  'Canal Road',
+  'Raiwind Road',
+  'Lake City',
+  'Paragon City',
+  'Bahria Orchard',
+  'LDA Avenue',
+  'Jubilee Town',
+  'Engineers Town',
+  'PIA Housing Society',
+  'NFC Housing Society',
+  'State Life',
+  'Sui Gas Society',
+  'Pak Arab Society',
+  'Central Park',
+  'Tajpura',
+  'Al-Rehman Garden',
   'Other',
 ] as const;
+
+export const CUSTOM_BOOKING_AREA_MAX_LENGTH = 60;
+
+export function validateCustomBookingArea(raw: string): {
+  valid: boolean;
+  value: string;
+  errorEn: string;
+  errorUr: string;
+} {
+  const cleaned = (raw || '').trim().replace(/\s+/g, ' ');
+  if (!cleaned) {
+    return {
+      valid: false,
+      value: '',
+      errorEn: 'Please type your area name.',
+      errorUr: 'Meharbani kar ke apna area likhein.',
+    };
+  }
+  if (cleaned.length < 2) {
+    return {
+      valid: false,
+      value: cleaned,
+      errorEn: 'Area name must be at least 2 characters.',
+      errorUr: 'Area ka naam kam az kam 2 harf ka hona chahiye.',
+    };
+  }
+  if (cleaned.length > CUSTOM_BOOKING_AREA_MAX_LENGTH) {
+    return {
+      valid: false,
+      value: cleaned,
+      errorEn: `Area name must be ${CUSTOM_BOOKING_AREA_MAX_LENGTH} characters or fewer.`,
+      errorUr: `Area ka naam ${CUSTOM_BOOKING_AREA_MAX_LENGTH} harf ya us se kam hona chahiye.`,
+    };
+  }
+  if (/\d/.test(cleaned)) {
+    return {
+      valid: false,
+      value: cleaned,
+      errorEn: 'Please do not enter numbers or phone numbers in the area name.',
+      errorUr: 'Area ke naam mein numbers ya phone number na likhein.',
+    };
+  }
+  if (cleaned.toLowerCase() === 'other') {
+    return {
+      valid: false,
+      value: cleaned,
+      errorEn: 'Please type your actual area name (not "Other").',
+      errorUr: 'Apna asli area likhein ("Other" na likhein).',
+    };
+  }
+  return { valid: true, value: cleaned, errorEn: '', errorUr: '' };
+}
 
 /**
  * Private escrow-unlocked details stored at:

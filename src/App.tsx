@@ -7,7 +7,12 @@ import { BookingSheet } from './components/BookingSheet';
 import { BookingsView } from './components/BookingsView';
 import { BrandLogo } from './components/BrandLogo';
 import { CompleteYourProfileScreen } from './components/CompleteYourProfileScreen';
-import { PendingHandymanJobDraft } from './components/HandymanFolderView';
+import {
+  clearPendingLoginBookingDraft,
+  PendingHandymanJobDraft,
+  readPendingLoginBookingDraft,
+  writePendingLoginBookingDraft,
+} from './components/HandymanFolderView';
 import { HomeView } from './components/HomeView';
 import { LoginScreen } from './components/LoginScreen';
 import { BottomTabBar, PublicPage, PublicSectionTarget, TopBar } from './components/Navigation';
@@ -817,12 +822,6 @@ export default function App() {
           });
         }
 
-        const pendingHandymanDraft = pendingHandymanDraftRef.current;
-        if (pendingHandymanDraft) {
-          pendingHandymanDraftRef.current = null;
-          setRestoredHandymanDraft(pendingHandymanDraft);
-        }
-
         const signedInFromLoginPrompt = isAuthPromptOpenRef.current;
         const pendingOrigin = pendingLoginOriginRef.current;
         const postLoginTab = pendingPostLoginTabRef.current;
@@ -837,6 +836,18 @@ export default function App() {
           (hashLower.startsWith('#worker')
             ? 'partner'
             : storedRole);
+
+        const isCustomerFlowForDraft =
+          effectiveRole !== 'partner' &&
+          !hashLower.startsWith('#admin') &&
+          !hashLower.startsWith('#/admin');
+        const pendingHandymanDraft =
+          pendingHandymanDraftRef.current ||
+          (isCustomerFlowForDraft ? readPendingLoginBookingDraft() : null);
+        if (pendingHandymanDraft) {
+          pendingHandymanDraftRef.current = null;
+          setRestoredHandymanDraft(pendingHandymanDraft);
+        }
 
         setIsAuthPromptOpen(false);
         setUser(profile);
@@ -1414,7 +1425,17 @@ export default function App() {
       if (isWorkerRoute || isRentalPartnerRoute) {
         exitSpecialRoute();
       }
-      setSelectedCategoryId(null);
+      const pendingDraft =
+        restoredHandymanDraft ||
+        pendingHandymanDraftRef.current ||
+        readPendingLoginBookingDraft();
+      if (pendingDraft) {
+        pendingHandymanDraftRef.current = null;
+        setRestoredHandymanDraft(pendingDraft);
+        setSelectedCategoryId(pendingDraft.categoryId || 'handyman');
+      } else {
+        setSelectedCategoryId(null);
+      }
       setPublicPage('home');
       setActiveTab('home');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1423,6 +1444,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     clearStoredActiveRole();
+    clearPendingLoginBookingDraft();
     pendingLoginOriginRef.current = null;
     pendingPostLoginTabRef.current = null;
     pendingSignupMetaRef.current = null;
@@ -2276,6 +2298,7 @@ export default function App() {
                 onRequireSignIn={(draft?: PendingHandymanJobDraft) => {
                   if (draft) {
                     pendingHandymanDraftRef.current = draft;
+                    writePendingLoginBookingDraft(draft);
                   }
                   handleOpenSignIn();
                 }}

@@ -51,9 +51,11 @@ import {
   UserProfile,
 } from '../types';
 import {
+  CUSTOM_BOOKING_AREA_MAX_LENGTH,
   HANDYMAN_ADDRESS_AREA_OPTIONS,
   MAX_JOB_REQUEST_PHOTOS,
   ServiceJobRequest,
+  validateCustomBookingArea,
 } from '../types/jobs';
 import {
   detectServiceSubCategoryForCategory,
@@ -73,10 +75,12 @@ export interface PendingHandymanJobDraft {
   customerName?: string;
   problemText: string;
   area: string;
+  customArea?: string;
   houseStreet?: string;
   dateChoice: 'today' | 'tomorrow' | 'custom';
   customDate: string;
   timeSlot: string;
+  pendingConfirm?: boolean;
   photos?: Array<{
     id: string;
     compressedDataUrl?: string;
@@ -112,6 +116,27 @@ interface PhotoPreviewItem {
 
 const HANDYMAN_FORM_DRAFT_KEY = 'lahoretask_handyman_form_draft_v1';
 const HANDYMAN_DRAFT_PHOTOS_KEY = 'lahoretask_handyman_draft_photos_v1';
+export const PENDING_LOGIN_BOOKING_DRAFT_KEY = 'lahoretask_pending_login_booking_v1';
+
+const HANDYMAN_AREA_SET = new Set<string>(HANDYMAN_ADDRESS_AREA_OPTIONS as readonly string[]);
+
+function splitSavedBookingArea(rawArea?: string, rawCustomArea?: string): {
+  area: string;
+  customArea: string;
+} {
+  const areaVal = typeof rawArea === 'string' ? rawArea.trim() : '';
+  const customVal = typeof rawCustomArea === 'string' ? rawCustomArea : '';
+  if (!areaVal) {
+    return { area: '', customArea: '' };
+  }
+  if (areaVal === 'Other') {
+    return { area: 'Other', customArea: customVal };
+  }
+  if (HANDYMAN_AREA_SET.has(areaVal)) {
+    return { area: areaVal, customArea: '' };
+  }
+  return { area: 'Other', customArea: customVal.trim() ? customVal : areaVal };
+}
 
 function getServiceDraftKeys(categoryId: CategoryId = 'handyman') {
   if (categoryId === 'handyman') {
@@ -136,6 +161,7 @@ interface StoredHandymanFormDraft {
   customerName?: string;
   problemText: string;
   area: string;
+  customArea?: string;
   houseStreet: string;
   dateChoice: DateChoice;
   customDate: string;
@@ -286,6 +312,7 @@ function readStoredHandymanFormDraft(
       customerName: typeof parsed.customerName === 'string' ? parsed.customerName : '',
       problemText: typeof parsed.problemText === 'string' ? parsed.problemText : '',
       area: typeof parsed.area === 'string' ? parsed.area : '',
+      customArea: typeof parsed.customArea === 'string' ? parsed.customArea : '',
       houseStreet: typeof parsed.houseStreet === 'string' ? parsed.houseStreet : '',
       dateChoice:
         parsed.dateChoice === 'today' || parsed.dateChoice === 'tomorrow' || parsed.dateChoice === 'custom'
@@ -316,6 +343,7 @@ function writeStoredHandymanFormDraft(
     customerName: draft.customerName,
     problemText: draft.problemText,
     area: draft.area,
+    customArea: draft.customArea || '',
     houseStreet: draft.houseStreet,
     dateChoice: draft.dateChoice,
     customDate: draft.customDate,
@@ -334,6 +362,80 @@ function writeStoredHandymanFormDraft(
     }
   } catch (err) {
     console.error('[LahoreTask][Draft] Failed to write handyman draft to localStorage:', err);
+  }
+}
+
+export function writePendingLoginBookingDraft(draft: PendingHandymanJobDraft): void {
+  if (typeof window === 'undefined') return;
+  const sanitizedPhotos = Array.isArray(draft.photos) ? toStoredDraftPhotos(draft.photos) : [];
+  const payload: PendingHandymanJobDraft = {
+    categoryId: draft.categoryId || 'handyman',
+    customerName: draft.customerName || '',
+    problemText: draft.problemText || '',
+    area: draft.area || '',
+    customArea: draft.customArea || '',
+    houseStreet: draft.houseStreet || '',
+    dateChoice: draft.dateChoice,
+    customDate: draft.customDate,
+    timeSlot: draft.timeSlot,
+    pendingConfirm: Boolean(draft.pendingConfirm),
+    photos: sanitizedPhotos,
+  };
+  try {
+    const serialized = JSON.stringify({ ...payload, photos: [] });
+    window.sessionStorage.setItem(PENDING_LOGIN_BOOKING_DRAFT_KEY, serialized);
+    window.localStorage.setItem(PENDING_LOGIN_BOOKING_DRAFT_KEY, serialized);
+    if (sanitizedPhotos.length > 0) {
+      writeStoredHandymanDraftPhotos(sanitizedPhotos, payload.categoryId);
+    }
+  } catch (err) {
+    console.warn('[LahoreTask][Draft] Failed to write pending login booking draft:', err);
+  }
+}
+
+export function readPendingLoginBookingDraft(): PendingHandymanJobDraft | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw =
+      window.sessionStorage.getItem(PENDING_LOGIN_BOOKING_DRAFT_KEY) ||
+      window.localStorage.getItem(PENDING_LOGIN_BOOKING_DRAFT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<PendingHandymanJobDraft>;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const categoryId = (parsed.categoryId || 'handyman') as CategoryId;
+    const storedPhotos = readStoredHandymanDraftPhotos(categoryId);
+    return {
+      categoryId,
+      customerName: typeof parsed.customerName === 'string' ? parsed.customerName : '',
+      problemText: typeof parsed.problemText === 'string' ? parsed.problemText : '',
+      area: typeof parsed.area === 'string' ? parsed.area : '',
+      customArea: typeof parsed.customArea === 'string' ? parsed.customArea : '',
+      houseStreet: typeof parsed.houseStreet === 'string' ? parsed.houseStreet : '',
+      dateChoice:
+        parsed.dateChoice === 'today' || parsed.dateChoice === 'tomorrow' || parsed.dateChoice === 'custom'
+          ? parsed.dateChoice
+          : 'tomorrow',
+      customDate: typeof parsed.customDate === 'string' ? parsed.customDate : '',
+      timeSlot: typeof parsed.timeSlot === 'string' ? parsed.timeSlot : '',
+      pendingConfirm: Boolean(parsed.pendingConfirm),
+      photos: storedPhotos,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function clearPendingLoginBookingDraft(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.removeItem(PENDING_LOGIN_BOOKING_DRAFT_KEY);
+  } catch {
+    // ignore
+  }
+  try {
+    window.localStorage.removeItem(PENDING_LOGIN_BOOKING_DRAFT_KEY);
+  } catch {
+    // ignore
   }
 }
 
@@ -427,17 +529,18 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     !isTimeSlotPassedForDate(initialDraftDateIso, initialStoredDraft.timeSlot, 'booking');
 
   // Quick "Seedha Masla Likho" state (backed up in localStorage so sign-in/reloads NEVER wipe photos)
+  const initialAreaSplit = splitSavedBookingArea(
+    initialStoredDraft?.area,
+    initialStoredDraft?.customArea
+  );
   const [customerName, setCustomerName] = useState(
     initialStoredDraft?.customerName || getInitialCustomerName(currentUser?.fullName)
   );
   const [problemText, setProblemText] = useState(initialStoredDraft?.problemText || '');
   const [houseStreet, setHouseStreet] = useState(initialStoredDraft?.houseStreet || '');
-  const [area, setArea] = useState<string>(
-    initialStoredDraft?.area &&
-      (HANDYMAN_ADDRESS_AREA_OPTIONS as readonly string[]).includes(initialStoredDraft.area)
-      ? initialStoredDraft.area
-      : ''
-  );
+  const [area, setArea] = useState<string>(initialAreaSplit.area);
+  const [customArea, setCustomArea] = useState<string>(initialAreaSplit.customArea);
+  const [showPendingConfirmSummary, setShowPendingConfirmSummary] = useState(false);
   const [dateChoice, setDateChoice] = useState<DateChoice>(
     initialStoredDraft && (initialStoredDraft.dateChoice !== 'today' || initialTodayValidSlot)
       ? initialStoredDraft.dateChoice
@@ -467,6 +570,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     (ServiceJobRequest & { photoSaveFailed?: boolean }) | null
   >(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const isSubmittingRef = useRef(false);
   const [isPreparingPhotos, setIsPreparingPhotos] = useState(false);
 
   // Voice Note recording state (free browser MediaRecorder)
@@ -515,14 +619,11 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     setSubmitError('');
     setPhotoSaveNotice('');
     const nextDraft = readStoredHandymanFormDraft(category.id);
+    const nextAreaSplit = splitSavedBookingArea(nextDraft?.area, nextDraft?.customArea);
     setProblemText(nextDraft?.problemText || '');
     setHouseStreet(nextDraft?.houseStreet || '');
-    setArea(
-      nextDraft?.area &&
-        (HANDYMAN_ADDRESS_AREA_OPTIONS as readonly string[]).includes(nextDraft.area)
-        ? nextDraft.area
-        : ''
-    );
+    setArea(nextAreaSplit.area);
+    setCustomArea(nextAreaSplit.customArea);
     const nextPhotos = (nextDraft?.photos || []).map((p) => ({
       id: p.id,
       url: p.compressedDataUrl,
@@ -541,6 +642,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       problemText.trim().length > 0 ||
       houseStreet.trim().length > 0 ||
       area.trim().length > 0 ||
+      customArea.trim().length > 0 ||
       compressedItems.length > 0
     ) {
       writeStoredHandymanFormDraft(
@@ -548,6 +650,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
           customerName,
           problemText,
           area,
+          customArea,
           houseStreet,
           dateChoice,
           customDate,
@@ -557,7 +660,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         category.id
       );
     }
-  }, [category.id, customerName, problemText, area, houseStreet, dateChoice, customDate, timeSlot, photos]);
+  }, [category.id, customerName, problemText, area, customArea, houseStreet, dateChoice, customDate, timeSlot, photos]);
 
   // Recover saved draft photos after auth settles if component state is empty (never clears photos)
   useEffect(() => {
@@ -594,12 +697,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     if (typeof restoredDraft.houseStreet === 'string') {
       setHouseStreet(restoredDraft.houseStreet);
     }
-    setArea(
-      restoredDraft.area &&
-        (HANDYMAN_ADDRESS_AREA_OPTIONS as readonly string[]).includes(restoredDraft.area)
-        ? restoredDraft.area
-        : ''
+    const restoredAreaSplit = splitSavedBookingArea(
+      restoredDraft.area,
+      restoredDraft.customArea
     );
+    setArea(restoredAreaSplit.area);
+    setCustomArea(restoredAreaSplit.customArea);
     const nowMs = Date.now();
     const todayIso = getKarachiDateOffset(0, nowMs);
     const tomorrowIso = getKarachiDateOffset(1, nowMs);
@@ -645,8 +748,27 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       photosRef.current = restoredItems;
       setPhotos(restoredItems);
     }
+
+    const restoredResolvedArea =
+      restoredAreaSplit.area === 'Other'
+        ? validateCustomBookingArea(restoredAreaSplit.customArea).valid
+          ? validateCustomBookingArea(restoredAreaSplit.customArea).value
+          : ''
+        : restoredAreaSplit.area.trim();
+    const hasCompletePendingBooking =
+      Boolean(restoredDraft.pendingConfirm) &&
+      Boolean(currentUser) &&
+      (restoredDraft.problemText || '').trim().length >= 3 &&
+      ((restoredDraft.customerName || '').trim().length >= 2 ||
+        getInitialCustomerName(currentUser?.fullName).length >= 2) &&
+      (restoredDraft.houseStreet || '').trim().length > 0 &&
+      restoredResolvedArea.length >= 2;
+
+    if (hasCompletePendingBooking) {
+      setShowPendingConfirmSummary(true);
+    }
     onClearRestoredDraft?.();
-  }, [restoredDraft, authReady, onClearRestoredDraft, isUr, category.id]);
+  }, [restoredDraft, authReady, currentUser, onClearRestoredDraft, isUr, category.id]);
 
   const todayIsoPkt = getKarachiDateOffset(0, pktNowMs);
   const tomorrowIsoPkt = getKarachiDateOffset(1, pktNowMs);
@@ -986,6 +1108,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   const handleQuickPostSubmit = async (e?: React.SyntheticEvent) => {
     e?.preventDefault();
     e?.stopPropagation();
+    if (isSubmittingRef.current) return;
     setSubmitError('');
     setSubmitSuccess('');
 
@@ -997,82 +1120,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       userId: currentUser?.id || null,
       authUid: auth.currentUser?.uid || null,
       area,
+      customArea: area === 'Other' ? customArea : '',
       dateChoice,
       timeSlot,
       photosCount: photos.length,
       problemLen: problemText.trim().length,
     });
-
-    const statePhotos = toStoredDraftPhotos(photosRef.current);
-    const storedPhotosForDraft =
-      statePhotos.length > 0 ? statePhotos : readStoredHandymanDraftPhotos(category.id);
-    const buildPendingLoginDraft = (): PendingHandymanJobDraft => ({
-      categoryId: category.id,
-      customerName,
-      problemText,
-      area,
-      houseStreet,
-      dateChoice,
-      customDate,
-      timeSlot,
-      photos: storedPhotosForDraft,
-    });
-
-    if (!currentUser) {
-      const draft = buildPendingLoginDraft();
-      if (storedPhotosForDraft.length > 0) {
-        writeStoredHandymanDraftPhotos(storedPhotosForDraft, category.id);
-      }
-      writeStoredHandymanFormDraft(
-        {
-          customerName,
-          problemText,
-          area,
-          houseStreet,
-          dateChoice,
-          customDate,
-          timeSlot,
-          photos: storedPhotosForDraft.length > 0 ? storedPhotosForDraft : undefined,
-        },
-        category.id
-      );
-      onRequireLogin?.(draft);
-      return;
-    }
-
-    if (typeof auth.authStateReady === 'function') {
-      await auth.authStateReady();
-    }
-    if (!auth.currentUser?.uid || auth.currentUser.uid !== currentUser.id) {
-      console.error('[LahoreTask][JobPost] auth.currentUser missing or mismatched.', {
-        authUid: auth.currentUser?.uid || null,
-        currentUserId: currentUser.id,
-      });
-      showSubmitError(
-        isUr
-          ? 'Login session tayyar nahi hua ya account tabdeel hua hai. Dobara Google se login karein.'
-          : 'Your sign-in session is not ready or changed. Please sign in again.'
-      );
-      const draft = buildPendingLoginDraft();
-      if (storedPhotosForDraft.length > 0) {
-        writeStoredHandymanDraftPhotos(storedPhotosForDraft, category.id);
-      }
-      writeStoredHandymanFormDraft(
-        {
-          customerName,
-          problemText,
-          area,
-          houseStreet,
-          dateChoice,
-          customDate,
-          timeSlot,
-          photos: storedPhotosForDraft.length > 0 ? storedPhotosForDraft : undefined,
-        },
-        category.id
-      );
-      onRequireLogin?.(draft);
-      return;
-    }
 
     const trimmed = problemText.trim();
     if (trimmed.length < 3 && !voiceBlob) {
@@ -1101,16 +1154,102 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     }
 
     const trimmedStreet = houseStreet.trim();
-    const trimmedArea = area.trim();
-    if (!trimmedStreet || !trimmedArea) {
+    const isOtherArea = area === 'Other';
+    let resolvedArea = area.trim();
+    if (!trimmedStreet || !resolvedArea) {
       showSubmitError('Please enter your complete address so partners can reach you.');
       return;
     }
-    const combinedAddress = `${trimmedStreet}, ${trimmedArea}`;
+    if (isOtherArea) {
+      const areaCheck = validateCustomBookingArea(customArea);
+      if (!areaCheck.valid) {
+        showSubmitError(isUr ? areaCheck.errorUr : areaCheck.errorEn);
+        return;
+      }
+      resolvedArea = areaCheck.value;
+    }
+    const combinedAddress = `${trimmedStreet}, ${resolvedArea}`;
     if (combinedAddress.length > 200) {
       showSubmitError(
         `Address is too long (${combinedAddress.length}/200 characters). Please shorten it to 200 characters or fewer.`
       );
+      return;
+    }
+
+    const statePhotos = toStoredDraftPhotos(photosRef.current);
+    const storedPhotosForDraft =
+      statePhotos.length > 0 ? statePhotos : readStoredHandymanDraftPhotos(category.id);
+    const buildPendingLoginDraft = (pendingConfirm: boolean): PendingHandymanJobDraft => ({
+      categoryId: category.id,
+      customerName: trimmedCustomerName,
+      problemText,
+      area,
+      customArea: isOtherArea ? resolvedArea : '',
+      houseStreet,
+      dateChoice,
+      customDate,
+      timeSlot,
+      pendingConfirm,
+      photos: storedPhotosForDraft,
+    });
+
+    if (!currentUser) {
+      const draft = buildPendingLoginDraft(true);
+      writePendingLoginBookingDraft(draft);
+      if (storedPhotosForDraft.length > 0) {
+        writeStoredHandymanDraftPhotos(storedPhotosForDraft, category.id);
+      }
+      writeStoredHandymanFormDraft(
+        {
+          customerName: trimmedCustomerName,
+          problemText,
+          area,
+          customArea: isOtherArea ? resolvedArea : '',
+          houseStreet,
+          dateChoice,
+          customDate,
+          timeSlot,
+          photos: storedPhotosForDraft.length > 0 ? storedPhotosForDraft : undefined,
+        },
+        category.id
+      );
+      onRequireLogin?.(draft);
+      return;
+    }
+
+    if (typeof auth.authStateReady === 'function') {
+      await auth.authStateReady();
+    }
+    if (!auth.currentUser?.uid || auth.currentUser.uid !== currentUser.id) {
+      console.error('[LahoreTask][JobPost] auth.currentUser missing or mismatched.', {
+        authUid: auth.currentUser?.uid || null,
+        currentUserId: currentUser.id,
+      });
+      showSubmitError(
+        isUr
+          ? 'Login session tayyar nahi hua ya account tabdeel hua hai. Dobara Google se login karein.'
+          : 'Your sign-in session is not ready or changed. Please sign in again.'
+      );
+      const draft = buildPendingLoginDraft(true);
+      writePendingLoginBookingDraft(draft);
+      if (storedPhotosForDraft.length > 0) {
+        writeStoredHandymanDraftPhotos(storedPhotosForDraft, category.id);
+      }
+      writeStoredHandymanFormDraft(
+        {
+          customerName: trimmedCustomerName,
+          problemText,
+          area,
+          customArea: isOtherArea ? resolvedArea : '',
+          houseStreet,
+          dateChoice,
+          customDate,
+          timeSlot,
+          photos: storedPhotosForDraft.length > 0 ? storedPhotosForDraft : undefined,
+        },
+        category.id
+      );
+      onRequireLogin?.(draft);
       return;
     }
 
@@ -1172,6 +1311,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         ? 'Customer ne awaz (voice note) mein masla bataya hai. Sun kar rate dein.'
         : 'Customer explained the issue via voice note. Listen and submit your bid.';
 
+    isSubmittingRef.current = true;
     setIsSubmitting(true);
     setPhotoSaveNotice('');
     try {
@@ -1185,7 +1325,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         subCategoryTitle: detected.titleEn,
         issueTitle,
         issueDescription,
-        lahoreArea: trimmedArea,
+        lahoreArea: resolvedArea,
         fullAddress: combinedAddress,
         preferredDate: resolvedDate,
         preferredTime: timeSlot,
@@ -1214,8 +1354,11 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       setProblemText('');
       setHouseStreet('');
       setArea('');
+      setCustomArea('');
+      setShowPendingConfirmSummary(false);
       setCustomerName(getInitialCustomerName(currentUser?.fullName));
       clearStoredHandymanFormDraft(category.id);
+      clearPendingLoginBookingDraft();
       handleClearVoiceNote();
 
       if (created.photoSaveFailed) {
@@ -1243,6 +1386,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       console.error('[LahoreTask][JobPost] UI caught submit error:', err);
       showSubmitError(`Firestore error posting job: ${readable}`);
     } finally {
+      isSubmittingRef.current = false;
       setIsSubmitting(false);
     }
   };
@@ -1593,7 +1737,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                     : 'Photo could not be saved, but your job is posted.'}
                 </p>
               )}
-              <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+              <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                <div className="flex-1 flex flex-col gap-1">
                   <button
                     type="button"
                     onClick={() => {
@@ -1602,17 +1747,26 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                         onOpenBookings();
                       }
                     }}
-                    className="flex-1 min-h-[48px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold cursor-pointer transition-colors"
+                    className="w-full min-h-[48px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold cursor-pointer transition-colors"
                   >
-                    {isUr ? 'Booking Dekhein' : 'View Booking'}
+                    Partners Ke Rates Dekhein
                   </button>
-                <button
-                  type="button"
-                  onClick={() => setPostedSuccessJob(null)}
-                  className="min-h-[48px] px-5 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 text-slate-200 text-sm font-bold cursor-pointer transition-colors"
-                >
-                  {isUr ? 'Band Karein' : 'Close'}
-                </button>
+                  <p className="text-[11px] text-[#F4E4B0]/85 text-center leading-tight">
+                    Verified partners ke rates yahan ayen ge
+                  </p>
+                </div>
+                <div className="flex flex-col gap-1 sm:w-[44%]">
+                  <button
+                    type="button"
+                    onClick={() => setPostedSuccessJob(null)}
+                    className="w-full min-h-[48px] px-4 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 text-slate-200 text-sm font-bold cursor-pointer transition-colors"
+                  >
+                    Baad Mein Dekhoon Ga
+                  </button>
+                  <p className="text-[11px] text-slate-400 text-center leading-tight">
+                    Booking My Bookings mein save hai
+                  </p>
+                </div>
               </div>
             </div>
           </div>
@@ -1984,8 +2138,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 <select
                   value={area}
                   onChange={(e) => {
+                    const nextVal = e.target.value;
                     setSubmitError('');
-                    setArea(e.target.value);
+                    setArea(nextVal);
+                    if (nextVal !== 'Other') {
+                      setCustomArea('');
+                    }
                   }}
                   required
                   className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm font-semibold text-white focus:outline-none focus:border-[#D4AF37]"
@@ -1999,11 +2157,45 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 </select>
               </div>
             </div>
-            {houseStreet.trim() && area.trim() && `${houseStreet.trim()}, ${area.trim()}`.length > 200 && (
-              <p className="text-xs font-semibold text-red-300">
-                Address is too long ({`${houseStreet.trim()}, ${area.trim()}`.length}/200 characters). Please shorten it to 200 characters or fewer.
-              </p>
+            {area === 'Other' && (
+              <div>
+                <label
+                  htmlFor="handyman-custom-area"
+                  className="block text-xs font-bold text-[#F4E4B0] mb-1.5"
+                >
+                  Apna Area Likhein *
+                </label>
+                <input
+                  id="handyman-custom-area"
+                  type="text"
+                  value={customArea}
+                  maxLength={CUSTOM_BOOKING_AREA_MAX_LENGTH}
+                  onChange={(e) => {
+                    setSubmitError('');
+                    setCustomArea(e.target.value);
+                  }}
+                  placeholder="e.g. Mughalpura, Baghbanpura"
+                  required
+                  className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-sm font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
+                />
+                {/\d/.test(customArea) ? (
+                  <p className="mt-1 text-xs font-semibold text-red-300">
+                    Area ke naam mein numbers ya phone number na likhein.
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs text-slate-400">
+                    Sirf area ka naam likhein (max {CUSTOM_BOOKING_AREA_MAX_LENGTH} harf, number na likhein).
+                  </p>
+                )}
+              </div>
             )}
+            {houseStreet.trim() &&
+              (area === 'Other' ? customArea.trim() : area.trim()) &&
+              `${houseStreet.trim()}, ${area === 'Other' ? customArea.trim() : area.trim()}`.length > 200 && (
+                <p className="text-xs font-semibold text-red-300">
+                  Address is too long ({`${houseStreet.trim()}, ${area === 'Other' ? customArea.trim() : area.trim()}`.length}/200 characters). Please shorten it to 200 characters or fewer.
+                </p>
+              )}
           </div>
 
           {submitError && (
@@ -2245,6 +2437,112 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         onClose={() => setLightbox(null)}
       />
 
+      {showPendingConfirmSummary && currentUser && !postedSuccessJob && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="handyman-confirm-summary-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-[#0B0D13] border-2 border-[#D4AF37]/60 shadow-2xl p-6 space-y-4">
+            <div className="text-center space-y-1.5">
+              <div className="w-12 h-12 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/45 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-6 h-6 text-[#D4AF37]" />
+              </div>
+              <h2
+                id="handyman-confirm-summary-title"
+                className="font-display text-xl sm:text-2xl font-extrabold text-white"
+              >
+                Aap ki booking tayyar hai
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-300">
+                Tafseel check karein aur Confirm Booking dabayein.
+              </p>
+            </div>
+
+            <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 text-left space-y-2 text-xs sm:text-sm">
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-slate-400 shrink-0">Service</span>
+                <span className="font-bold text-white text-right">
+                  {isUr ? category.romanTitle : category.name}
+                </span>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-slate-400 shrink-0">Name</span>
+                <span className="font-semibold text-white text-right">{customerName.trim()}</span>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-slate-400 shrink-0">Area</span>
+                <span className="font-bold text-[#F4E4B0] text-right">
+                  {area === 'Other' ? customArea.trim() : area.trim()}
+                </span>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-slate-400 shrink-0">Address</span>
+                <span className="font-semibold text-white text-right break-words">
+                  {houseStreet.trim()}, {area === 'Other' ? customArea.trim() : area.trim()}
+                </span>
+              </div>
+              <div className="flex items-start justify-between gap-3">
+                <span className="text-slate-400 shrink-0">Slot</span>
+                <span className="font-semibold text-slate-200 text-right tabular-nums">
+                  {dateChoice === 'today'
+                    ? 'Today'
+                    : dateChoice === 'tomorrow'
+                    ? 'Tomorrow'
+                    : customDate}{' '}
+                  · {timeSlot}
+                </span>
+              </div>
+              <div className="pt-1.5 border-t border-white/10">
+                <span className="text-slate-400 block mb-0.5">Issue</span>
+                <p className="font-medium text-white break-words line-clamp-3">
+                  {problemText.trim()}
+                </p>
+              </div>
+              {photos.length > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-400">Photos</span>
+                  <span className="font-bold text-emerald-300 tabular-nums">{photos.length}</span>
+                </div>
+              )}
+            </div>
+
+            {submitError && (
+              <p
+                role="alert"
+                className="rounded-xl bg-red-950/75 border border-red-500/60 px-3.5 py-2.5 text-xs font-semibold text-red-100"
+              >
+                {submitError}
+              </p>
+            )}
+
+            <div className="flex flex-col gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => void handleQuickPostSubmit()}
+                disabled={isSubmitting}
+                className="w-full min-h-[50px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] disabled:opacity-60 text-[#09090B] text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{isSubmitting ? 'Booking Ban Rahi Hai...' : 'Confirm Booking'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={() => {
+                  clearPendingLoginBookingDraft();
+                  setShowPendingConfirmSummary(false);
+                }}
+                className="w-full min-h-[44px] px-4 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 disabled:opacity-50 text-slate-200 text-xs sm:text-sm font-bold cursor-pointer transition-colors"
+              >
+                {isUr ? 'Tafseel Tabdeel Karein' : 'Edit Details'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {postedSuccessJob && (
         <div
           role="dialog"
@@ -2314,24 +2612,34 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   : 'Photo could not be saved, but your job is posted.'}
               </p>
             )}
-            <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setPostedSuccessJob(null);
-                  onOpenBookings?.();
-                }}
-                className="flex-1 min-h-[48px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold cursor-pointer transition-colors"
-              >
-                {isUr ? 'Booking Dekhein' : 'View Booking'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setPostedSuccessJob(null)}
-                className="min-h-[48px] px-5 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 text-slate-200 text-sm font-bold cursor-pointer transition-colors"
-              >
-                {isUr ? 'Band Karein' : 'Close'}
-              </button>
+            <div className="flex flex-col sm:flex-row gap-3 pt-1">
+              <div className="flex-1 flex flex-col gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPostedSuccessJob(null);
+                    onOpenBookings?.();
+                  }}
+                  className="w-full min-h-[48px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold cursor-pointer transition-colors"
+                >
+                  Partners Ke Rates Dekhein
+                </button>
+                <p className="text-[11px] text-[#F4E4B0]/85 text-center leading-tight">
+                  Verified partners ke rates yahan ayen ge
+                </p>
+              </div>
+              <div className="flex flex-col gap-1 sm:w-[44%]">
+                <button
+                  type="button"
+                  onClick={() => setPostedSuccessJob(null)}
+                  className="w-full min-h-[48px] px-4 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 text-slate-200 text-sm font-bold cursor-pointer transition-colors"
+                >
+                  Baad Mein Dekhoon Ga
+                </button>
+                <p className="text-[11px] text-slate-400 text-center leading-tight">
+                  Booking My Bookings mein save hai
+                </p>
+              </div>
             </div>
           </div>
         </div>
