@@ -204,22 +204,40 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     [allPartnerJobs, myBidsByJob, partnerUid, isVerified, workerProfile?.specialty]
   );
 
-  const rateSentJobs = useMemo(
-    () =>
-      allPartnerJobs
-        .filter(
-          (j) =>
-            isRateSentStatus(j.status) &&
-            (j.partnerId === partnerUid ||
-              j.workerId === partnerUid ||
-              (myBidsByJob[j.jobId]?.length || 0) > 0)
-        )
-        .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)),
-    [allPartnerJobs, myBidsByJob, partnerUid]
-  );
+  const isSettledOrConfirmedStatus = (job?: ServiceJobRequest): boolean => {
+    if (!job) return false;
+    const norm = (job.status || '').trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
+    if (
+      norm === 'confirmed' ||
+      norm === 'escrow confirmed' ||
+      norm === 'bid accepted awaiting escrow' ||
+      norm === 'payment waiting' ||
+      norm === 'in progress' ||
+      norm === 'completed' ||
+      norm === 'completed awaiting release' ||
+      norm === 'released' ||
+      norm === 'cancelled' ||
+      norm === 'disputed'
+    ) {
+      return true;
+    }
+    if (
+      job.escrowStatus === 'held_in_escrow' ||
+      job.escrowStatus === 'released' ||
+      job.escrowStatus === 'disputed' ||
+      job.escrowStatus === 'awaiting_verification'
+    ) {
+      return true;
+    }
+    return (
+      isConfirmedActiveServiceJob(job.status) ||
+      isCompletedServiceJob(job.status) ||
+      ACTIVE_ASSIGNED_STATUSES.includes(job.status as (typeof ACTIVE_ASSIGNED_STATUSES)[number])
+    );
+  };
 
   const myAcceptedJobsList = useMemo(() => {
-    const byId = new Map<string, ServiceJobRequest>();
+    const byKey = new Map<string, ServiceJobRequest>();
     const isAllowedAssignedStatus = (j: ServiceJobRequest): boolean => {
       const norm = (j.status || '').trim().toLowerCase();
       if (norm === 'cancelled') return false;
@@ -230,17 +248,68 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       );
     };
 
+    const insertUnique = (j: ServiceJobRequest) => {
+      const dedupeKey = j.referenceCode || j.jobId;
+      if (!byKey.has(dedupeKey)) {
+        byKey.set(dedupeKey, j);
+      } else {
+        const prev = byKey.get(dedupeKey)!;
+        if (j.updatedAt > prev.updatedAt) {
+          byKey.set(dedupeKey, j);
+        }
+      }
+    };
+
     allPartnerJobs
       .filter((j) => doesJobMatchWorker(j, workerMatchCtx) && isAllowedAssignedStatus(j))
-      .forEach((j) => byId.set(j.jobId, j));
+      .forEach(insertUnique);
     acceptedJobs
       .filter((j) => doesJobMatchWorker(j, workerMatchCtx) && isAllowedAssignedStatus(j))
-      .forEach((j) => byId.set(j.jobId, j));
+      .forEach(insertUnique);
 
-    return Array.from(byId.values()).sort((a, b) =>
+    return Array.from(byKey.values()).sort((a, b) =>
       b.updatedAt > a.updatedAt ? 1 : -1
     );
   }, [allPartnerJobs, acceptedJobs, workerMatchCtx]);
+
+  const myAcceptedJobIds = useMemo(
+    () => new Set(myAcceptedJobsList.map((j) => j.jobId)),
+    [myAcceptedJobsList]
+  );
+
+  const myAcceptedRefs = useMemo(
+    () => new Set(myAcceptedJobsList.map((j) => j.referenceCode).filter(Boolean)),
+    [myAcceptedJobsList]
+  );
+
+  const rateSentJobs = useMemo(
+    () =>
+      allPartnerJobs
+        .filter((j) => {
+          if (myAcceptedJobIds.has(j.jobId) || (j.referenceCode && myAcceptedRefs.has(j.referenceCode))) {
+            return false;
+          }
+          if (isSettledOrConfirmedStatus(j)) return false;
+          if (!isRateSentStatus(j.status)) return false;
+          const bids = myBidsByJob[j.jobId] || [];
+          const hasAcceptedOrRejected = bids.some(
+            (b) => b.status === 'accepted' || b.status === 'rejected'
+          );
+          if (hasAcceptedOrRejected) return false;
+          return (
+            j.partnerId === partnerUid ||
+            j.workerId === partnerUid ||
+            bids.some((b) => b.status === 'pending')
+          );
+        })
+        .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)),
+    [allPartnerJobs, myBidsByJob, partnerUid, myAcceptedJobIds, myAcceptedRefs]
+  );
+
+  const rateSentJobIds = useMemo(
+    () => new Set(rateSentJobs.map((j) => j.jobId)),
+    [rateSentJobs]
+  );
 
   // Synchronize & repair LTJ-11037 assignment + auto-confirm if customer already accepted & paid
   useEffect(() => {
@@ -558,14 +627,27 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     allPartnerJobs.forEach((j) => jobMap.set(j.jobId, j));
     acceptedJobs.forEach((j) => jobMap.set(j.jobId, j));
 
-    const flattened: { bid: ServiceJobBid; job?: ServiceJobRequest }[] = [];
-    Object.values(myBidsByJob).forEach((bids) => {
-      bids.forEach((bid) => {
-        flattened.push({ bid, job: jobMap.get(bid.jobId) });
-      });
+    // Only keep waiting (pending) offers on non-accepted/non-confirmed jobs, deduped to 1 card per booking
+    const latestPendingByJob = new Map<string, { bid: ServiceJobBid; job?: ServiceJobRequest }>();
+    Object.entries(myBidsByJob).forEach(([jobId, bids]) => {
+      if (myAcceptedJobIds.has(jobId) || rateSentJobIds.has(jobId)) return;
+      const job = jobMap.get(jobId);
+      if (job && job.referenceCode && myAcceptedRefs.has(job.referenceCode)) return;
+      if (isSettledOrConfirmedStatus(job)) return;
+      // If any bid on this job is already accepted or rejected, do NOT show in Rate Sent
+      if (bids.some((b) => b.status === 'accepted' || b.status === 'rejected')) return;
+
+      const pendingBids = bids
+        .filter((b) => b.status === 'pending')
+        .sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+      if (pendingBids.length > 0) {
+        latestPendingByJob.set(jobId, { bid: pendingBids[0], job });
+      }
     });
-    return flattened.sort((a, b) => (b.bid.createdAt > a.bid.createdAt ? 1 : -1));
-  }, [myBidsByJob, allPartnerJobs, acceptedJobs]);
+    return Array.from(latestPendingByJob.values()).sort((a, b) =>
+      b.bid.createdAt > a.bid.createdAt ? 1 : -1
+    );
+  }, [myBidsByJob, allPartnerJobs, acceptedJobs, myAcceptedJobIds, myAcceptedRefs, rateSentJobIds]);
 
   const confirmedSummary = useMemo(() => {
     let activeCount = 0;
@@ -2244,6 +2326,34 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           workerProfile={workerProfile}
           language={language}
           onClose={() => setChatJob(null)}
+          onOfferSent={(sentJob, amount, offerId) => {
+            setInfoMsg('Offer sent');
+            setToastAlert(`Offer sent (Rs. ${amount.toLocaleString()})`);
+            setMyBidsByJob((prev) => {
+              const existing = prev[sentJob.jobId] || [];
+              if (existing.some((b) => b.status === 'pending' || b.status === 'accepted')) {
+                return prev;
+              }
+              const nowIso = new Date().toISOString();
+              const optimisticBid: ServiceJobBid = {
+                bidId: offerId,
+                jobId: sentJob.jobId,
+                partnerUid,
+                partnerFirstName: (workerProfile?.name || 'Partner').split(' ')[0],
+                partnerDisplayName: workerProfile?.name || 'Partner',
+                partnerVerified: isVerified,
+                partnerRating: 5,
+                partnerReviewsCount: 0,
+                bidAmount: amount,
+                visitTime: `${workerProfile?.specialty || sentJob.subCategoryTitle} · ${workerProfile?.area || sentJob.lahoreArea}`,
+                note: `Official Offer: Rs. ${amount.toLocaleString()}`,
+                status: 'pending',
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              };
+              return { ...prev, [sentJob.jobId]: [optimisticBid, ...existing] };
+            });
+          }}
         />
       )}
 

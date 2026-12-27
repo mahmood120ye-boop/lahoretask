@@ -57,6 +57,7 @@ interface MaskedJobChatModalProps {
   onClose: () => void;
   onOpenPayment?: (job: ServiceJobRequest) => void;
   onJobUpdated?: (updatedJob: ServiceJobRequest) => void;
+  onOfferSent?: (job: ServiceJobRequest, amount: number, offerId: string) => void;
 }
 
 export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
@@ -70,6 +71,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   onClose,
   onOpenPayment,
   onJobUpdated,
+  onOfferSent,
 }) => {
   const isUr = language === 'ur';
   const [messages, setMessages] = useState<ServiceJobChatMessage[]>([]);
@@ -84,7 +86,13 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   const [isOfferModalOpen, setIsOfferModalOpen] = useState(false);
   const [offerAmountInput, setOfferAmountInput] = useState('');
   const [offerNoteInput, setOfferNoteInput] = useState('');
+  const [pendingConfirmOffer, setPendingConfirmOffer] = useState<{
+    amount: number;
+    note?: string;
+  } | null>(null);
   const [submittingOffer, setSubmittingOffer] = useState(false);
+  const submittingOfferRef = useRef(false);
+  const [offerSentInSession, setOfferSentInSession] = useState(false);
 
   // Customer selected worker thread (when multiple workers have messaged/offered)
   const [selectedPartnerThreadUid, setSelectedPartnerThreadUid] = useState<string | null>(null);
@@ -215,24 +223,62 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
     }
   };
 
+  const hasActiveOfferForPartner = useMemo(() => {
+    if (currentUserRole !== 'partner') return false;
+    if (offerSentInSession) return true;
+    return messages.some(
+      (m) =>
+        m.type === 'offer' &&
+        (m.partnerUid === currentUserUid || m.senderUid === currentUserUid) &&
+        (m.offerStatus === 'pending' || m.offerStatus === 'accepted')
+    );
+  }, [currentUserRole, offerSentInSession, messages, currentUserUid]);
+
   const handleOpenSendOffer = () => {
     setErrorMsg('');
     setWarning(null);
+    if (hasActiveOfferForPartner) {
+      setErrorMsg('Offer already sent');
+      return;
+    }
     setOfferAmountInput(job.agreedAmount || job.partnerRate ? String(job.agreedAmount || job.partnerRate) : '');
     setOfferNoteInput('');
+    setPendingConfirmOffer(null);
     setIsOfferModalOpen(true);
   };
 
-  const handleSubmitOffer = async () => {
+  const handleSubmitOffer = () => {
+    if (submittingOfferRef.current) return;
+    if (hasActiveOfferForPartner) {
+      setErrorMsg('Offer already sent');
+      return;
+    }
     const amountNum = Math.round(Number(offerAmountInput) || 0);
     if (!amountNum || amountNum < 1) {
       setErrorMsg('Please enter a valid final offer amount in Rs.');
       return;
     }
+    setErrorMsg('');
+    setPendingConfirmOffer({
+      amount: amountNum,
+      note: offerNoteInput.trim() || undefined,
+    });
+  };
+
+  const handleConfirmSendOffer = async () => {
+    if (!pendingConfirmOffer) return;
+    if (submittingOfferRef.current) return;
+    if (hasActiveOfferForPartner) {
+      setPendingConfirmOffer(null);
+      setErrorMsg('Offer already sent');
+      return;
+    }
+    submittingOfferRef.current = true;
     setSubmittingOffer(true);
     setErrorMsg('');
+    const { amount: amountNum, note } = pendingConfirmOffer;
     try {
-      await sendJobChatOffer({
+      const offerId = await sendJobChatOffer({
         jobId: job.jobId,
         partnerUid: currentUserUid,
         partnerName: workerProfile?.name || currentUserDisplayName || 'Verified Partner',
@@ -241,14 +287,23 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
         partnerArea: workerProfile?.area || job.lahoreArea,
         partnerRating: '5.0',
         amount: amountNum,
-        note: offerNoteInput.trim() || undefined,
+        note,
       });
+      setOfferSentInSession(true);
+      setPendingConfirmOffer(null);
       setIsOfferModalOpen(false);
-      setSuccessMsg(`Offer of ${formatPKR(amountNum)} sent to customer!`);
-      window.setTimeout(() => setSuccessMsg(''), 4000);
+      setSuccessMsg('Offer sent');
+      onOfferSent?.(job, amountNum, offerId);
+      window.setTimeout(() => setSuccessMsg(''), 5000);
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to submit offer.');
+      const msg = err instanceof Error ? err.message : 'Unable to submit offer.';
+      setPendingConfirmOffer(null);
+      if (msg === 'Offer already sent') {
+        setOfferSentInSession(true);
+      }
+      setErrorMsg(msg);
     } finally {
+      submittingOfferRef.current = false;
       setSubmittingOffer(false);
     }
   };
@@ -779,13 +834,26 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
           <div className="px-3 py-2 bg-[#121622] border-t border-[#D4AF37]/25 flex items-center justify-between gap-2 shrink-0">
             <button
               type="button"
+              disabled={submittingOffer}
               onClick={handleOpenSendOffer}
-              className="w-full min-h-[52px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 shadow-md cursor-pointer active:scale-[0.99] transition-all"
+              className={`w-full min-h-[52px] px-4 rounded-xl font-extrabold text-sm sm:text-base inline-flex items-center justify-center gap-2 shadow-md transition-all ${
+                hasActiveOfferForPartner
+                  ? 'bg-[#1A2030] border border-[#D4AF37]/40 text-[#F4E4B0] cursor-pointer'
+                  : 'bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] cursor-pointer active:scale-[0.99]'
+              }`}
             >
-              <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-black/15 text-black text-xs font-extrabold leading-none">
+              <span className="inline-flex items-center justify-center px-1.5 py-0.5 rounded bg-black/15 text-xs font-extrabold leading-none">
                 Rs.
               </span>
-              <span>{isUr ? 'Send Offer (Rate Bhejein)' : 'Send Offer'}</span>
+              <span>
+                {hasActiveOfferForPartner
+                  ? isUr
+                    ? 'Offer already sent'
+                    : 'Offer already sent'
+                  : isUr
+                  ? 'Send Offer (Rate Bhejein)'
+                  : 'Send Offer'}
+              </span>
             </button>
           </div>
         )}
@@ -898,8 +966,8 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
 
               <button
                 type="button"
-                disabled={submittingOffer}
-                onClick={() => void handleSubmitOffer()}
+                disabled={submittingOffer || hasActiveOfferForPartner}
+                onClick={handleSubmitOffer}
                 className="w-full min-h-[52px] px-5 rounded-2xl bg-[#D4AF37] hover:bg-[#E5C76B] disabled:opacity-50 text-[#09090B] font-extrabold text-base inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-[0.99] transition-all"
               >
                 {submittingOffer ? (
@@ -907,7 +975,58 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                 ) : (
                   <Check className="w-5 h-5" />
                 )}
-                <span>{isUr ? 'Offer Card Send Karein' : 'Send Offer Card'}</span>
+                <span>
+                  {hasActiveOfferForPartner
+                    ? 'Offer already sent'
+                    : isUr
+                    ? 'Offer Card Send Karein'
+                    : 'Send Offer Card'}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Confirmation Popup before sending offer */}
+      {isOfferModalOpen && pendingConfirmOffer && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm Send Offer"
+          className="fixed inset-0 z-70 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-sm rounded-3xl bg-[#0C0F17] border-2 border-[#D4AF37] p-6 shadow-2xl space-y-4 text-center">
+            <h4 className="text-lg font-extrabold text-white">
+              {`Send offer Rs. ${pendingConfirmOffer.amount.toLocaleString()}?`}
+            </h4>
+            {pendingConfirmOffer.note && (
+              <p className="text-xs text-slate-300 bg-[#141926] border border-white/10 rounded-xl p-2.5">
+                {pendingConfirmOffer.note}
+              </p>
+            )}
+            <p className="text-xs text-slate-400">
+              {isUr
+                ? 'Confirm dabane par offer customer ko bhej di jayegi.'
+                : 'Your offer will be sent to the customer after you tap Confirm.'}
+            </p>
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <button
+                type="button"
+                disabled={submittingOffer}
+                onClick={() => setPendingConfirmOffer(null)}
+                className="min-h-[48px] px-4 rounded-xl bg-[#141926] border border-white/20 hover:bg-[#1E2538] disabled:opacity-50 text-white font-bold text-sm cursor-pointer transition-colors"
+              >
+                {isUr ? 'Cancel' : 'Cancel'}
+              </button>
+              <button
+                type="button"
+                disabled={submittingOffer}
+                onClick={() => void handleConfirmSendOffer()}
+                className="min-h-[48px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] disabled:opacity-60 text-[#09090B] font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+              >
+                {submittingOffer && <Loader2 className="w-4 h-4 animate-spin" />}
+                <span>{submittingOffer ? 'Sending...' : 'Confirm'}</span>
               </button>
             </div>
           </div>

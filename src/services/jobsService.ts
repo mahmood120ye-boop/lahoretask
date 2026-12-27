@@ -3260,6 +3260,8 @@ function isPermissionDeniedError(err: unknown): boolean {
  * project database, persists the offer card in service_job_requests/{jobId}/bids/{id}
  * so the offer appears in chat immediately and can be read/accepted by the customer.
  */
+const inFlightOfferKeys = new Set<string>();
+
 export async function sendJobChatOffer(input: {
   jobId: string;
   partnerUid: string;
@@ -3287,16 +3289,64 @@ export async function sendJobChatOffer(input: {
   const safeNote = rawNote ? filterMaskedChatMessage(rawNote).sanitizedText.slice(0, 200) : '';
 
   const effectivePartnerUid = auth.currentUser?.uid || input.partnerUid;
-  const messageId = `off-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  const msgPath = `service_job_requests/${input.jobId}/chat_messages/${messageId}`;
-  const msgRef = doc(db, 'service_job_requests', input.jobId, 'chat_messages', messageId);
-  const offerText = (
-    safeNote
-      ? `Offer: ${formatPKR(cleanAmount)} · ${safeNote}`
-      : `Official Offer: ${formatPKR(cleanAmount)}`
-  ).slice(0, 600);
+  const offerKey = `${input.jobId}:${effectivePartnerUid}`;
+  if (inFlightOfferKeys.has(offerKey)) {
+    throw new Error('Offer already sent');
+  }
+  inFlightOfferKeys.add(offerKey);
 
-  let saved = false;
+  try {
+    // Check Firestore for any existing active (pending or accepted) offer by this partner on this booking
+    try {
+      const existingBidsSnap = await getDocs(
+        query(
+          collection(db, 'service_job_requests', input.jobId, 'bids'),
+          where('partnerUid', '==', effectivePartnerUid)
+        )
+      );
+      const hasActiveBid = existingBidsSnap.docs.some((d) => {
+        const st = String((d.data() as Record<string, unknown>).status || 'pending').toLowerCase();
+        return st === 'pending' || st === 'accepted';
+      });
+      if (hasActiveBid) {
+        throw new Error('Offer already sent');
+      }
+    } catch (chkErr) {
+      if (chkErr instanceof Error && chkErr.message === 'Offer already sent') throw chkErr;
+      // Ignore read errors and fall through to best-effort chat check
+    }
+
+    try {
+      const existingMsgsSnap = await getDocs(
+        query(
+          collection(db, 'service_job_requests', input.jobId, 'chat_messages'),
+          where('partnerUid', '==', effectivePartnerUid)
+        )
+      );
+      const hasActiveMsgOffer = existingMsgsSnap.docs.some((d) => {
+        const data = d.data() as Record<string, unknown>;
+        if (data.type !== 'offer') return false;
+        const st = String(data.offerStatus || 'pending').toLowerCase();
+        return st === 'pending' || st === 'accepted';
+      });
+      if (hasActiveMsgOffer) {
+        throw new Error('Offer already sent');
+      }
+    } catch (msgChkErr) {
+      if (msgChkErr instanceof Error && msgChkErr.message === 'Offer already sent') throw msgChkErr;
+      // Ignore permission denied on chat_messages list
+    }
+
+    const messageId = `off-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const msgPath = `service_job_requests/${input.jobId}/chat_messages/${messageId}`;
+    const msgRef = doc(db, 'service_job_requests', input.jobId, 'chat_messages', messageId);
+    const offerText = (
+      safeNote
+        ? `Offer: ${formatPKR(cleanAmount)} · ${safeNote}`
+        : `Official Offer: ${formatPKR(cleanAmount)}`
+    ).slice(0, 600);
+
+    let saved = false;
   try {
     await setDoc(msgRef, {
       messageId,
@@ -3368,6 +3418,9 @@ export async function sendJobChatOffer(input: {
     console.warn('[sendJobChatOffer] bidsCount update skipped:', counterErr);
   }
   return messageId;
+  } finally {
+    inFlightOfferKeys.delete(offerKey);
+  }
 }
 
 /**
