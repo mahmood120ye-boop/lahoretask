@@ -828,7 +828,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
             const effectiveBidsCount = Math.max(
               bids.length,
               job.bidsCount || 0,
-              chatSummary.pendingOffersCount || 0
+              chatSummary.pendingOffersCount || 0,
+              hasPartnerRateOffer ? 1 : 0
             );
             const partnerNameDisplay = (
               job.workerName ||
@@ -1029,10 +1030,36 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             </p>
                           )}
                           {job.agreedAmount ? (
-                            <p className="text-emerald-300 tabular-nums">
-                              20% Escrow: {formatPKR(escrowSplit.advance20Online)} · 80% after work:{' '}
-                              {formatPKR(escrowSplit.remaining80AfterWork)}
-                            </p>
+                            <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-300 font-semibold">Total Rate:</span>
+                                <span className="text-white font-extrabold">
+                                  {formatPKR(escrowSplit.totalAmount)}
+                                </span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-[#F4E4B0] font-bold">
+                                  Abhi advance dein:
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    (20%, booking pakki karne ke liye)
+                                  </span>
+                                </span>
+                                <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                                  {formatPKR(escrowSplit.advance20Online)}
+                                </span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-emerald-300 font-bold">
+                                  Kaam ke baad dein:
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    (80%, partner ko kaam khatam honay par)
+                                  </span>
+                                </span>
+                                <span className="text-emerald-400 font-extrabold shrink-0">
+                                  {formatPKR(escrowSplit.remaining80AfterWork)}
+                                </span>
+                              </div>
+                            </div>
                           ) : null}
                           {job.voiceNoteUrl && (
                             <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-2 flex flex-wrap items-center gap-2">
@@ -1153,76 +1180,111 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 })()}
 
                 {/* Direct Partner Rate Offer: Accept or Reject */}
-                {hasPartnerRateOffer && (
-                  <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/55 p-4 flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                      <p className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
-                        Partner Rate: Rs. {job.partnerRate}
-                      </p>
-                      {job.partnerName && (
-                        <p className="text-xs text-slate-300 mt-0.5">
-                          {isUr ? 'Partner:' : 'Partner:'} {job.partnerName}
+                {hasPartnerRateOffer && (() => {
+                  const directOfferAdv = computeHandymanEscrowAdvance(job.partnerRate || 0);
+                  return (
+                  <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/55 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                          Partner Rate: Rs. {job.partnerRate}
                         </p>
-                      )}
+                        {job.partnerName && (
+                          <p className="text-xs text-slate-300 mt-0.5">
+                            Partner: {job.partnerName}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={actionBusyId === `${job.jobId}-accept-rate`}
+                          onClick={() =>
+                            void runHandymanAction(
+                              `${job.jobId}-accept-rate`,
+                              async () => {
+                                const updated = await customerAcceptPartnerRate(job);
+                                setLocalHandymanJobs((prev) =>
+                                  prev.map((item) =>
+                                    item.jobId === updated.jobId ? updated : item
+                                  )
+                                );
+                                onHandymanJobUpdated?.(updated);
+                              },
+                              isUr
+                                ? 'Aap ne offer accept kar liya hai! Booking confirm karne ke liye neeche 20% Escrow payment jama karein.'
+                                : 'Aap ne offer accept kar liya hai! Please complete the 20% Escrow payment below.'
+                            )
+                          }
+                          className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          {actionBusyId === `${job.jobId}-accept-rate` && (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          )}
+                          <span>Accept</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={actionBusyId === `${job.jobId}-reject-rate`}
+                          onClick={() =>
+                            void runHandymanAction(
+                              `${job.jobId}-reject-rate`,
+                              async () => {
+                                const updated = await customerRejectPartnerRate(job.jobId);
+                                setLocalHandymanJobs((prev) =>
+                                  prev.map((item) =>
+                                    item.jobId === updated.jobId ? updated : item
+                                  )
+                                );
+                                onHandymanJobUpdated?.(updated);
+                              },
+                              isUr
+                                ? 'Rate mustarad kar diya gaya. Booking wapas Pending par chali gayi.'
+                                : 'Partner rate rejected. Booking returned to Pending.'
+                            )
+                          }
+                          className="min-h-[42px] px-4 py-2 rounded-xl bg-red-600/20 border border-red-500/50 hover:bg-red-600/35 text-red-200 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                        >
+                          {actionBusyId === `${job.jobId}-reject-rate` && (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          )}
+                          <span>Reject</span>
+                        </button>
+                      </div>
                     </div>
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        disabled={actionBusyId === `${job.jobId}-accept-rate`}
-                        onClick={() =>
-                          void runHandymanAction(
-                            `${job.jobId}-accept-rate`,
-                            async () => {
-                              const updated = await customerAcceptPartnerRate(job);
-                              setLocalHandymanJobs((prev) =>
-                                prev.map((item) =>
-                                  item.jobId === updated.jobId ? updated : item
-                                )
-                              );
-                              onHandymanJobUpdated?.(updated);
-                            },
-                            isUr
-                              ? 'Rate manzoor ho gaya! Booking confirm karne ke liye neeche 20% Escrow payment jama karein.'
-                              : 'Rate accepted! Please complete the 20% Escrow payment below to confirm your booking.'
-                          )
-                        }
-                        className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                      >
-                        {actionBusyId === `${job.jobId}-accept-rate` && (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        )}
-                        <span>Accept</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={actionBusyId === `${job.jobId}-reject-rate`}
-                        onClick={() =>
-                          void runHandymanAction(
-                            `${job.jobId}-reject-rate`,
-                            async () => {
-                              const updated = await customerRejectPartnerRate(job.jobId);
-                              setLocalHandymanJobs((prev) =>
-                                prev.map((item) =>
-                                  item.jobId === updated.jobId ? updated : item
-                                )
-                              );
-                              onHandymanJobUpdated?.(updated);
-                            },
-                            isUr
-                              ? 'Rate mustarad kar diya gaya. Booking wapas Pending par chali gayi.'
-                              : 'Partner rate rejected. Booking returned to Pending.'
-                          )
-                        }
-                        className="min-h-[42px] px-4 py-2 rounded-xl bg-red-600/20 border border-red-500/50 hover:bg-red-600/35 text-red-200 text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                      >
-                        {actionBusyId === `${job.jobId}-reject-rate` && (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                        )}
-                        <span>Reject</span>
-                      </button>
+                    <div className="rounded-xl bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-300 font-semibold">Total Rate:</span>
+                        <span className="text-white font-extrabold">
+                          {formatPKR(directOfferAdv.totalAmount)}
+                        </span>
+                      </div>
+                      <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                        <span className="text-[#F4E4B0] font-bold">
+                          Abhi advance dein:
+                          <span className="block text-[10px] font-normal text-slate-400">
+                            (20%, booking pakki karne ke liye)
+                          </span>
+                        </span>
+                        <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                          {formatPKR(directOfferAdv.advance20Online)}
+                        </span>
+                      </div>
+                      <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                        <span className="text-emerald-300 font-bold">
+                          Kaam ke baad dein:
+                          <span className="block text-[10px] font-normal text-slate-400">
+                            (80%, partner ko kaam khatam honay par)
+                          </span>
+                        </span>
+                        <span className="text-emerald-400 font-extrabold shrink-0">
+                          {formatPKR(directOfferAdv.remaining80AfterWork)}
+                        </span>
+                      </div>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {/* Chat & Offers Bar (Shown only once at least 1 bid/offer/partner exists) */}
                 {job.status !== 'cancelled' &&
@@ -1297,58 +1359,93 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         </p>
                       )
                     ) : (
-                      bids.map((bid) => (
+                      bids.map((bid) => {
+                        const bidAdv = computeHandymanEscrowAdvance(bid.bidAmount || 0);
+                        return (
                         <div
                           key={bid.bidId}
-                          className="rounded-xl bg-[#131620] border border-white/10 p-2.5 sm:p-3 flex flex-wrap items-center justify-between gap-2.5"
+                          className="rounded-xl bg-[#131620] border border-white/10 p-2.5 sm:p-3 space-y-2.5"
                         >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-xs sm:text-sm font-bold text-white">
-                                {bid.partnerDisplayName}
+                          <div className="flex flex-wrap items-center justify-between gap-2.5">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs sm:text-sm font-bold text-white">
+                                  {bid.partnerDisplayName}
+                                </span>
+                                {bid.partnerVerified && <VerifiedBadge language={language} />}
+                                <span className="text-[11px] text-amber-300 font-semibold tabular-nums">
+                                  ★ {bid.partnerRating.toFixed(1)}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2.5 shrink-0">
+                              <span className="text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                                {formatPKR(bid.bidAmount)}
                               </span>
-                              {bid.partnerVerified && <VerifiedBadge language={language} />}
-                              <span className="text-[11px] text-amber-300 font-semibold tabular-nums">
-                                ★ {bid.partnerRating.toFixed(1)}
-                              </span>
+                              {bid.status === 'accepted' ? (
+                                <span className="px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-xs font-bold">
+                                  Accepted
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={actionBusyId === bid.bidId}
+                                  onClick={() =>
+                                    void runHandymanAction(
+                                      bid.bidId,
+                                      () => customerAcceptBid(job, bid),
+                                      isUr
+                                        ? 'Aap ne offer accept kar liya hai! Ab 20% advance payment submit karein.'
+                                        : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
+                                      job.jobId
+                                    )
+                                  }
+                                  className="min-h-[36px] px-3.5 py-1 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                                >
+                                  {actionBusyId === bid.bidId
+                                    ? isUr
+                                      ? 'Confirm ho raha hai...'
+                                      : 'Accepting...'
+                                    : isUr
+                                    ? 'Bid Qubool Karein'
+                                    : 'Accept Bid'}
+                                </button>
+                              )}
                             </div>
                           </div>
-                          <div className="flex items-center gap-2.5 shrink-0">
-                            <span className="text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums">
-                              {formatPKR(bid.bidAmount)}
-                            </span>
-                            {bid.status === 'accepted' ? (
-                              <span className="px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-xs font-bold">
-                                Accepted
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={actionBusyId === bid.bidId}
-                                onClick={() =>
-                                  void runHandymanAction(
-                                    bid.bidId,
-                                    () => customerAcceptBid(job, bid),
-                                    isUr
-                                      ? 'Aap ne offer accept kar liya hai! Ab 20% advance payment submit karein.'
-                                      : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
-                                    job.jobId
-                                  )
-                                }
-                                className="min-h-[36px] px-3.5 py-1 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-60"
-                              >
-                                {actionBusyId === bid.bidId
-                                  ? isUr
-                                    ? 'Confirm ho raha hai...'
-                                    : 'Accepting...'
-                                  : isUr
-                                  ? 'Bid Qubool Karein'
-                                  : 'Accept Bid'}
-                              </button>
-                            )}
-                          </div>
+                          {bid.status !== 'accepted' && (
+                            <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-300 font-semibold">Total Rate:</span>
+                                <span className="text-white font-extrabold">{formatPKR(bidAdv.totalAmount)}</span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-[#F4E4B0] font-bold">
+                                  Abhi advance dein:
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    (20%, booking pakki karne ke liye)
+                                  </span>
+                                </span>
+                                <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                                  {formatPKR(bidAdv.advance20Online)}
+                                </span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-emerald-300 font-bold">
+                                  Kaam ke baad dein:
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    (80%, partner ko kaam khatam honay par)
+                                  </span>
+                                </span>
+                                <span className="text-emerald-400 font-extrabold shrink-0">
+                                  {formatPKR(bidAdv.remaining80AfterWork)}
+                                </span>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -1512,7 +1609,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               ? isUr
                                 ? 'Submit ho raha hai...'
                                 : 'Submitting...'
-                              : `Submit Payment TXN (${formatPKR(escrowSplit.advance20Online)})`}
+                              : 'Advance Bhej Dein'}
                           </span>
                         </button>
                       </div>
@@ -2301,10 +2398,22 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
         const detailStatus = mapJobStatusToBookingStatus(detailJob);
         const detailExpired = detailStatus === 'Expired';
         const detailBids = bidsByJob[detailJob.jobId] || [];
+        const detailHasPartnerRateValue =
+          typeof detailJob.partnerRate === 'number' &&
+          detailJob.partnerRate > 0 &&
+          detailJob.status !== 'bid_accepted_awaiting_escrow' &&
+          detailJob.status !== 'escrow_confirmed' &&
+          detailJob.status !== 'in_progress' &&
+          detailJob.status !== 'completed_awaiting_release' &&
+          detailJob.status !== 'disputed' &&
+          detailJob.status !== 'Confirmed' &&
+          detailJob.status !== 'cancelled' &&
+          detailJob.status !== 'released';
         const detailEffectiveBidsCount = Math.max(
           detailBids.length,
           detailJob.bidsCount || 0,
-          chatUnreadByJob[detailJob.jobId]?.pendingOffersCount || 0
+          chatUnreadByJob[detailJob.jobId]?.pendingOffersCount || 0,
+          detailHasPartnerRateValue ? 1 : 0
         );
         const detailCategory = getJobCategoryDisplayName(
           detailJob.subCategoryId,
@@ -2503,6 +2612,78 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                   </div>
                 </div>
 
+                {/* Payment Breakdown on Booking Details page after acceptance */}
+                {(() => {
+                  const detailAgreedAmt =
+                    detailJob.agreedAmount || detailJob.partnerRate || detailJob.baseBidAmount || 0;
+                  const isDetailAcceptedStage =
+                    detailAgreedAmt > 0 &&
+                    !isOpenForBidsStatus(detailJob.status) &&
+                    detailJob.status !== 'Rate Sent' &&
+                    detailJob.status !== 'cancelled';
+                  if (!isDetailAcceptedStage) return null;
+                  const detailEscrowSplit = computeHandymanEscrowAdvance(detailAgreedAmt);
+                  return (
+                    <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/40 p-4 space-y-2.5 text-xs sm:text-sm tabular-nums">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold uppercase tracking-wide text-[#F4E4B0]">
+                          {isUr ? 'Adaigi Ki Tafseel' : 'Payment Breakdown'}
+                        </span>
+                        <span className="text-[11px] font-extrabold text-amber-200">
+                          {detailStatusText}
+                        </span>
+                      </div>
+                      <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-300 font-semibold">Total Rate:</span>
+                          <span className="text-white font-extrabold">
+                            {formatPKR(detailEscrowSplit.totalAmount)}
+                          </span>
+                        </div>
+                        <div className="flex items-start justify-between gap-2 pt-1.5 border-t border-white/10">
+                          <span className="text-[#F4E4B0] font-bold">
+                            Abhi advance dein:
+                            <span className="block text-[11px] font-normal text-slate-400">
+                              (20%, booking pakki karne ke liye)
+                            </span>
+                          </span>
+                          <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                            {formatPKR(detailEscrowSplit.advance20Online)}
+                          </span>
+                        </div>
+                        <div className="flex items-start justify-between gap-2 pt-1.5 border-t border-white/10">
+                          <span className="text-emerald-300 font-bold">
+                            Kaam ke baad dein:
+                            <span className="block text-[11px] font-normal text-slate-400">
+                              (80%, partner ko kaam khatam honay par)
+                            </span>
+                          </span>
+                          <span className="text-emerald-400 font-extrabold shrink-0">
+                            {formatPKR(detailEscrowSplit.remaining80AfterWork)}
+                          </span>
+                        </div>
+                      </div>
+                      {detailJob.status === 'bid_accepted_awaiting_escrow' &&
+                        detailJob.escrowStatus !== 'awaiting_verification' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedDetailJobId(null);
+                              window.setTimeout(() => {
+                                document
+                                  .getElementById(`customer-job-card-${detailJob.jobId}`)
+                                  ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                              }, 100);
+                            }}
+                            className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer transition-colors"
+                          >
+                            Advance Bhej Dein
+                          </button>
+                        )}
+                    </div>
+                  );
+                })()}
+
                 {/* Description */}
                 <div className="space-y-1.5">
                   <h3 className="text-xs font-bold uppercase tracking-wide text-[#F4E4B0]">
@@ -2647,77 +2828,110 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     </div>
                   )}
 
-                  {detailHasPartnerRate && (
-                    <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/55 p-4 flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <p className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
-                          Partner Rate: Rs. {detailJob.partnerRate}
-                        </p>
-                        {detailJob.partnerName && (
-                          <p className="text-xs text-slate-300 mt-0.5">
-                            Partner: {detailJob.partnerName}
+                  {detailHasPartnerRate && (() => {
+                    const detailDirectAdv = computeHandymanEscrowAdvance(detailJob.partnerRate || 0);
+                    return (
+                    <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/55 p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                            Partner Rate: Rs. {detailJob.partnerRate}
                           </p>
-                        )}
+                          {detailJob.partnerName && (
+                            <p className="text-xs text-slate-300 mt-0.5">
+                              Partner: {detailJob.partnerName}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={actionBusyId === `${detailJob.jobId}-accept-rate`}
+                            onClick={() =>
+                              void runHandymanAction(
+                                `${detailJob.jobId}-accept-rate`,
+                                async () => {
+                                  const updated = await customerAcceptPartnerRate(detailJob);
+                                  setLocalHandymanJobs((prev) =>
+                                    prev.map((item) =>
+                                      item.jobId === updated.jobId ? updated : item
+                                    )
+                                  );
+                                  onHandymanJobUpdated?.(updated);
+                                },
+                                isUr
+                                  ? 'Aap ne offer accept kar liya hai! Booking confirm karne ke liye 20% Escrow payment jama karein.'
+                                  : 'Aap ne offer accept kar liya hai! Please complete the 20% Escrow payment.',
+                                detailJob.jobId
+                              )
+                            }
+                            className="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          >
+                            {actionBusyId === `${detailJob.jobId}-accept-rate` && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            <span>Accept</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={actionBusyId === `${detailJob.jobId}-reject-rate`}
+                            onClick={() =>
+                              void runHandymanAction(
+                                `${detailJob.jobId}-reject-rate`,
+                                async () => {
+                                  const updated = await customerRejectPartnerRate(detailJob.jobId);
+                                  setLocalHandymanJobs((prev) =>
+                                    prev.map((item) =>
+                                      item.jobId === updated.jobId ? updated : item
+                                    )
+                                  );
+                                  onHandymanJobUpdated?.(updated);
+                                },
+                                isUr
+                                  ? 'Rate mustarad kar diya gaya. Booking wapas Pending par chali gayi.'
+                                  : 'Partner rate rejected. Booking returned to Pending.'
+                              )
+                            }
+                            className="min-h-[40px] px-4 py-1.5 rounded-xl bg-red-600/20 border border-red-500/50 hover:bg-red-600/35 text-red-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                          >
+                            {actionBusyId === `${detailJob.jobId}-reject-rate` && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            <span>Reject</span>
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          disabled={actionBusyId === `${detailJob.jobId}-accept-rate`}
-                          onClick={() =>
-                            void runHandymanAction(
-                              `${detailJob.jobId}-accept-rate`,
-                              async () => {
-                                const updated = await customerAcceptPartnerRate(detailJob);
-                                setLocalHandymanJobs((prev) =>
-                                  prev.map((item) =>
-                                    item.jobId === updated.jobId ? updated : item
-                                  )
-                                );
-                                onHandymanJobUpdated?.(updated);
-                              },
-                              isUr
-                                ? 'Rate manzoor ho gaya! Booking confirm karne ke liye 20% Escrow payment jama karein.'
-                                : 'Rate accepted! Please complete the 20% Escrow payment to confirm your booking.',
-                              detailJob.jobId
-                            )
-                          }
-                          className="min-h-[40px] px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                        >
-                          {actionBusyId === `${detailJob.jobId}-accept-rate` && (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          )}
-                          <span>Accept</span>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={actionBusyId === `${detailJob.jobId}-reject-rate`}
-                          onClick={() =>
-                            void runHandymanAction(
-                              `${detailJob.jobId}-reject-rate`,
-                              async () => {
-                                const updated = await customerRejectPartnerRate(detailJob.jobId);
-                                setLocalHandymanJobs((prev) =>
-                                  prev.map((item) =>
-                                    item.jobId === updated.jobId ? updated : item
-                                  )
-                                );
-                                onHandymanJobUpdated?.(updated);
-                              },
-                              isUr
-                                ? 'Rate mustarad kar diya gaya. Booking wapas Pending par chali gayi.'
-                                : 'Partner rate rejected. Booking returned to Pending.'
-                            )
-                          }
-                          className="min-h-[40px] px-4 py-1.5 rounded-xl bg-red-600/20 border border-red-500/50 hover:bg-red-600/35 text-red-200 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
-                        >
-                          {actionBusyId === `${detailJob.jobId}-reject-rate` && (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          )}
-                          <span>Reject</span>
-                        </button>
+                      <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-300 font-semibold">Total Rate:</span>
+                          <span className="text-white font-extrabold">{formatPKR(detailDirectAdv.totalAmount)}</span>
+                        </div>
+                        <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                          <span className="text-[#F4E4B0] font-bold">
+                            Abhi advance dein:
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              (20%, booking pakki karne ke liye)
+                            </span>
+                          </span>
+                          <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                            {formatPKR(detailDirectAdv.advance20Online)}
+                          </span>
+                        </div>
+                        <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                          <span className="text-emerald-300 font-bold">
+                            Kaam ke baad dein:
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              (80%, partner ko kaam khatam honay par)
+                            </span>
+                          </span>
+                          <span className="text-emerald-400 font-extrabold shrink-0">
+                            {formatPKR(detailDirectAdv.remaining80AfterWork)}
+                          </span>
+                        </div>
                       </div>
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {detailBids.length === 0 ? (
                     detailEffectiveBidsCount > 0 ? (
@@ -2745,59 +2959,94 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     ) : null
                   ) : (
                     <div className="space-y-2.5">
-                      {detailBids.map((bid) => (
+                      {detailBids.map((bid) => {
+                        const detailBidAdv = computeHandymanEscrowAdvance(bid.bidAmount || 0);
+                        return (
                         <div
                           key={bid.bidId}
-                          className="rounded-xl bg-[#131620] border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-3"
+                          className="rounded-xl bg-[#131620] border border-white/10 p-3.5 space-y-2.5"
                         >
-                          <div className="space-y-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-bold text-white">
-                                {bid.partnerDisplayName}
-                              </span>
-                              {bid.partnerVerified && <VerifiedBadge language={language} />}
-                              <span className="text-xs text-amber-300 font-semibold tabular-nums">
-                                ★ {bid.partnerRating.toFixed(1)} ({bid.partnerReviewsCount})
-                              </span>
+                          <div className="flex flex-wrap items-center justify-between gap-3">
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-sm font-bold text-white">
+                                  {bid.partnerDisplayName}
+                                </span>
+                                {bid.partnerVerified && <VerifiedBadge language={language} />}
+                                <span className="text-xs text-amber-300 font-semibold tabular-nums">
+                                  ★ {bid.partnerRating.toFixed(1)} ({bid.partnerReviewsCount})
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-300">
+                                {isUr ? 'Visit waqt' : 'Visit'}: {bid.visitTime}
+                                {bid.note ? ` · "${bid.note}"` : ''}
+                              </p>
                             </div>
-                            <p className="text-xs text-slate-300">
-                              {isUr ? 'Visit waqt' : 'Visit'}: {bid.visitTime}
-                              {bid.note ? ` · "${bid.note}"` : ''}
-                            </p>
+                            <div className="flex items-center gap-3">
+                              <span className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                                {formatPKR(bid.bidAmount)}
+                              </span>
+                              {(detailJob.status === 'open_for_bids' ||
+                                detailJob.status === 'Pending') && (
+                                <button
+                                  type="button"
+                                  disabled={actionBusyId === bid.bidId}
+                                  onClick={() =>
+                                    void runHandymanAction(
+                                      bid.bidId,
+                                      () => customerAcceptBid(detailJob, bid),
+                                      isUr
+                                        ? 'Aap ne offer accept kar liya hai! Ab 20% advance payment submit karein.'
+                                        : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
+                                      detailJob.jobId
+                                    )
+                                  }
+                                  className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                                >
+                                  {actionBusyId === bid.bidId
+                                    ? isUr
+                                      ? 'Confirm ho raha hai...'
+                                      : 'Accepting...'
+                                    : isUr
+                                    ? 'Bid Qubool Karein'
+                                    : 'Accept Bid'}
+                                </button>
+                              )}
+                            </div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <span className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
-                              {formatPKR(bid.bidAmount)}
-                            </span>
-                            {(detailJob.status === 'open_for_bids' ||
-                              detailJob.status === 'Pending') && (
-                              <button
-                                type="button"
-                                disabled={actionBusyId === bid.bidId}
-                                onClick={() =>
-                                  void runHandymanAction(
-                                    bid.bidId,
-                                    () => customerAcceptBid(detailJob, bid),
-                                    isUr
-                                      ? 'Aap ne offer accept kar liya hai! Ab 20% advance payment submit karein.'
-                                      : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
-                                    detailJob.jobId
-                                  )
-                                }
-                                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-60"
-                              >
-                                {actionBusyId === bid.bidId
-                                  ? isUr
-                                    ? 'Confirm ho raha hai...'
-                                    : 'Accepting...'
-                                  : isUr
-                                  ? 'Bid Qubool Karein'
-                                  : 'Accept Bid'}
-                              </button>
-                            )}
-                          </div>
+                          {bid.status !== 'accepted' && (
+                            <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-300 font-semibold">Total Rate:</span>
+                                <span className="text-white font-extrabold">{formatPKR(detailBidAdv.totalAmount)}</span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-[#F4E4B0] font-bold">
+                                  Abhi advance dein:
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    (20%, booking pakki karne ke liye)
+                                  </span>
+                                </span>
+                                <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                                  {formatPKR(detailBidAdv.advance20Online)}
+                                </span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-emerald-300 font-bold">
+                                  Kaam ke baad dein:
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    (80%, partner ko kaam khatam honay par)
+                                  </span>
+                                </span>
+                                <span className="text-emerald-400 font-extrabold shrink-0">
+                                  {formatPKR(detailBidAdv.remaining80AfterWork)}
+                                </span>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>

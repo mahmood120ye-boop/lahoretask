@@ -140,7 +140,20 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
     (j) =>
       j.status === 'bid_accepted_awaiting_escrow' || j.status === 'completed_awaiting_release'
   );
-  const jobsSubKey = jobs
+  const displayedJobs = useMemo(() => {
+    const byKey = new Map<string, ServiceJobRequest>();
+    // Merge listener results + server-confirmed newly posted jobs (never unconfirmed drafts)
+    [...jobs, ...recentJobs].forEach((j) => {
+      const dedupKey = j.referenceCode || j.jobId;
+      const existing = byKey.get(dedupKey);
+      if (!existing || (existing.photos.length === 0 && j.photos.length > 0)) {
+        byKey.set(dedupKey, j);
+      }
+    });
+    return Array.from(byKey.values()).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+  }, [jobs, recentJobs]);
+
+  const jobsSubKey = displayedJobs
     .map((j) => `${j.jobId}:${j.status}:${j.escrowStatus}`)
     .sort()
     .join('|');
@@ -165,7 +178,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
       'disputed',
     ]);
 
-    jobs.forEach((job) => {
+    displayedJobs.forEach((job) => {
       unsubs.push(
         subscribeBidsForJob(job.jobId, (bids) => {
           setBidsByJob((prev) => {
@@ -251,19 +264,6 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
     return () => unsubs.forEach((u) => u());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobsSubKey, currentUser?.id]);
-
-  const displayedJobs = useMemo(() => {
-    const byKey = new Map<string, ServiceJobRequest>();
-    // Merge listener results + server-confirmed newly posted jobs (never unconfirmed drafts)
-    [...jobs, ...recentJobs].forEach((j) => {
-      const dedupKey = j.referenceCode || j.jobId;
-      const existing = byKey.get(dedupKey);
-      if (!existing || (existing.photos.length === 0 && j.photos.length > 0)) {
-        byKey.set(dedupKey, j);
-      }
-    });
-    return Array.from(byKey.values()).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
-  }, [jobs, recentJobs]);
 
   const runAction = async (
     id: string,
@@ -374,10 +374,22 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
               pendingOffersCount: 0,
               totalMessagesCount: 0,
             };
+            const hasPartnerRateOffer =
+              typeof job.partnerRate === 'number' &&
+              job.partnerRate > 0 &&
+              job.status !== 'bid_accepted_awaiting_escrow' &&
+              job.status !== 'escrow_confirmed' &&
+              job.status !== 'in_progress' &&
+              job.status !== 'completed_awaiting_release' &&
+              job.status !== 'disputed' &&
+              job.status !== 'Confirmed' &&
+              job.status !== 'cancelled' &&
+              job.status !== 'released';
             const effectiveBidsCount = Math.max(
               bids.length,
               job.bidsCount || 0,
-              chatSummary.pendingOffersCount || 0
+              chatSummary.pendingOffersCount || 0,
+              hasPartnerRateOffer ? 1 : 0
             );
             const partnerNameDisplay =
               (job.workerName || job.acceptedPartnerName || job.partnerName || '').trim();
@@ -481,13 +493,36 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                       </p>
                     )}
                     {job.agreedAmount !== undefined && (
-                      <p className="text-[11px] text-slate-300 tabular-nums">
-                        Total: {formatPKR(escrowSplit.totalAmount)} · 20% Escrow:{' '}
-                        <span className="text-emerald-300 font-semibold">
-                          {formatPKR(escrowSplit.advance20Online)}
-                        </span>{' '}
-                        · 80% after work: {formatPKR(escrowSplit.remaining80AfterWork)}
-                      </p>
+                      <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-[11px] tabular-nums">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-300 font-semibold">Total Rate:</span>
+                          <span className="text-white font-extrabold">
+                            {formatPKR(escrowSplit.totalAmount)}
+                          </span>
+                        </div>
+                        <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                          <span className="text-[#F4E4B0] font-bold">
+                            Abhi advance dein:
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              (20%, booking pakki karne ke liye)
+                            </span>
+                          </span>
+                          <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                            {formatPKR(escrowSplit.advance20Online)}
+                          </span>
+                        </div>
+                        <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                          <span className="text-emerald-300 font-bold">
+                            Kaam ke baad dein:
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              (80%, partner ko kaam khatam honay par)
+                            </span>
+                          </span>
+                          <span className="text-emerald-400 font-extrabold shrink-0">
+                            {formatPKR(escrowSplit.remaining80AfterWork)}
+                          </span>
+                        </div>
+                      </div>
                     )}
                     {job.voiceNoteUrl && (
                       <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 p-2 flex flex-wrap items-center gap-2">
@@ -726,62 +761,97 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         </p>
                       )
                     ) : (
-                      bids.map((bid) => (
+                      bids.map((bid) => {
+                        const bidAdv = computeHandymanEscrowAdvance(bid.bidAmount || 0);
+                        return (
                         <div
                           key={bid.bidId}
-                          className="rounded-xl bg-[#131620] border border-white/10 p-2.5 flex flex-wrap items-center justify-between gap-2"
+                          className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-2"
                         >
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-xs font-bold text-white">
-                                {bid.partnerDisplayName}
-                              </span>
-                              {bid.partnerVerified && <VerifiedBadge language={language} />}
-                              <span className="text-[11px] text-amber-300 font-semibold tabular-nums">
-                                ★ {bid.partnerRating.toFixed(1)} ({bid.partnerReviewsCount})
-                              </span>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="text-xs font-bold text-white">
+                                  {bid.partnerDisplayName}
+                                </span>
+                                {bid.partnerVerified && <VerifiedBadge language={language} />}
+                                <span className="text-[11px] text-amber-300 font-semibold tabular-nums">
+                                  ★ {bid.partnerRating.toFixed(1)} ({bid.partnerReviewsCount})
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-300 truncate">
+                                {isUr ? 'Visit' : 'Visit'}: {bid.visitTime}
+                                {bid.note ? ` · "${bid.note}"` : ''}
+                              </p>
                             </div>
-                            <p className="text-[11px] text-slate-300 truncate">
-                              {isUr ? 'Visit' : 'Visit'}: {bid.visitTime}
-                              {bid.note ? ` · "${bid.note}"` : ''}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-2 shrink-0">
-                            <span className="text-sm font-extrabold text-[#F4E4B0] tabular-nums">
-                              {formatPKR(bid.bidAmount)}
-                            </span>
-                            {bid.status === 'accepted' ? (
-                              <span className="px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[11px] font-extrabold">
-                                Accepted
+                            <div className="flex items-center gap-2 shrink-0">
+                              <span className="text-sm font-extrabold text-[#F4E4B0] tabular-nums">
+                                {formatPKR(bid.bidAmount)}
                               </span>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={busyId === bid.bidId}
-                                onClick={() =>
-                                  void runAction(
-                                    bid.bidId,
-                                    () => customerAcceptBid(job, bid),
-                                    isUr
-                                      ? 'Aap ne offer accept kar liya hai! Ab 20% advance payment submit karein.'
-                                      : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
-                                    job.jobId
-                                  )
-                                }
-                                className="min-h-[34px] px-3 py-1 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-60"
-                              >
-                                {busyId === bid.bidId
-                                  ? isUr
-                                    ? 'Accept ho raha hai...'
-                                    : 'Accepting...'
-                                  : isUr
-                                    ? 'Bid Qubool Karein'
-                                    : 'Accept Bid'}
-                              </button>
-                            )}
+                              {bid.status === 'accepted' ? (
+                                <span className="px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[11px] font-extrabold">
+                                  Accepted
+                                </span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyId === bid.bidId}
+                                  onClick={() =>
+                                    void runAction(
+                                      bid.bidId,
+                                      () => customerAcceptBid(job, bid),
+                                      isUr
+                                        ? 'Aap ne offer accept kar liya hai! Ab 20% advance payment submit karein.'
+                                        : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
+                                      job.jobId
+                                    )
+                                  }
+                                  className="min-h-[34px] px-3 py-1 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-60"
+                                >
+                                  {busyId === bid.bidId
+                                    ? isUr
+                                      ? 'Accept ho raha hai...'
+                                      : 'Accepting...'
+                                    : isUr
+                                      ? 'Bid Qubool Karein'
+                                      : 'Accept Bid'}
+                                </button>
+                              )}
+                            </div>
                           </div>
+                          {bid.status !== 'accepted' && (
+                            <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-[11px] tabular-nums">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-300 font-semibold">Total Rate:</span>
+                                <span className="text-white font-extrabold">{formatPKR(bidAdv.totalAmount)}</span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-[#F4E4B0] font-bold">
+                                  Abhi advance dein:
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    (20%, booking pakki karne ke liye)
+                                  </span>
+                                </span>
+                                <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                                  {formatPKR(bidAdv.advance20Online)}
+                                </span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-emerald-300 font-bold">
+                                  Kaam ke baad dein:
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    (80%, partner ko kaam khatam honay par)
+                                  </span>
+                                </span>
+                                <span className="text-emerald-400 font-extrabold shrink-0">
+                                  {formatPKR(bidAdv.remaining80AfterWork)}
+                                </span>
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 )}
@@ -944,7 +1014,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                               ? isUr
                                 ? 'Submit ho raha hai...'
                                 : 'Submitting...'
-                              : `Submit Payment TXN (${formatPKR(escrowSplit.advance20Online)})`}
+                              : 'Advance Bhej Dein'}
                           </span>
                         </button>
                       </div>

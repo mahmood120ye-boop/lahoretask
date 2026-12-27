@@ -133,9 +133,9 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
       <div className="space-y-2.5 rounded-xl bg-[#131620] border border-white/10 p-3.5 text-sm">
         <div className="flex items-center justify-between gap-3">
           <span className="text-slate-300 font-semibold">
-            {totalPriceLabel && totalPriceLabel !== 'Kul Qeemat' && totalPriceLabel !== 'Total Price'
-              ? `Total Rate (${totalPriceLabel})`
-              : 'Total Rate'}
+            {totalPriceLabel && totalPriceLabel !== 'Kul Qeemat' && totalPriceLabel !== 'Total Price' && totalPriceLabel !== 'Accepted Partner Rate' && totalPriceLabel !== 'Manzoor Shuda Rate'
+              ? `Total Rate (${totalPriceLabel}):`
+              : 'Total Rate:'}
           </span>
           <span className="text-base font-extrabold text-white tabular-nums">
             {totalPriceDisplay}
@@ -155,7 +155,7 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
         <div className="flex items-start justify-between gap-3 pt-2 border-t border-white/10">
           <div>
             <span className="block font-bold text-[#D4AF37]">
-              Abhi advance dein
+              Abhi advance dein:
             </span>
             <span className="block text-[11px] text-slate-400">
               (20%, booking pakki karne ke liye)
@@ -169,7 +169,7 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
         <div className="flex items-start justify-between gap-3 pt-2 border-t border-white/10">
           <div>
             <span className="block font-bold text-emerald-300">
-              Kaam ke baad dein
+              Kaam ke baad dein:
             </span>
             <span className="block text-[11px] text-slate-400">
               (80%, partner ko kaam khatam honay par)

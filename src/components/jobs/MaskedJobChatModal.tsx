@@ -672,6 +672,43 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                         </p>
                       </div>
 
+                      {/* Payment Breakdown BEFORE customer accepts */}
+                      {isPending && (() => {
+                        const pendingAdv = computeHandymanEscrowAdvance(msg.offerAmount || 0);
+                        return (
+                          <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-300 font-semibold">Total Rate:</span>
+                              <span className="text-white font-extrabold">
+                                {formatPKR(pendingAdv.totalAmount)}
+                              </span>
+                            </div>
+                            <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                              <span className="text-[#F4E4B0] font-bold">
+                                Abhi advance dein:
+                                <span className="block text-[10px] font-normal text-slate-400">
+                                  (20%, booking pakki karne ke liye)
+                                </span>
+                              </span>
+                              <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                                {formatPKR(pendingAdv.advance20Online)}
+                              </span>
+                            </div>
+                            <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                              <span className="text-emerald-300 font-bold">
+                                Kaam ke baad dein:
+                                <span className="block text-[10px] font-normal text-slate-400">
+                                  (80%, partner ko kaam khatam honay par)
+                                </span>
+                              </span>
+                              <span className="text-emerald-400 font-extrabold shrink-0">
+                                {formatPKR(pendingAdv.remaining80AfterWork)}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })()}
+
                       {/* Customer Action Buttons on Offer */}
                       {currentUserRole === 'customer' && isPending && (
                         <div className="space-y-2 pt-1">
@@ -834,9 +871,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                         ? isUr
                                           ? 'Submit ho raha hai...'
                                           : 'Submitting...'
-                                        : isUr
-                                        ? 'TXN ID Submit Karein'
-                                        : 'Submit Payment TXN'}
+                                        : 'Advance Bhej Dein'}
                                     </span>
                                   </button>
                                   {onOpenPayment && (
