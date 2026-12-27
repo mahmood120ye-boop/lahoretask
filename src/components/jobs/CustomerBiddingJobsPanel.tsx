@@ -557,26 +557,34 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
 
                 {/* Compact Action Row: Chat & Offers + View Details + Cancel/Delete */}
                 <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                  {job.status !== 'cancelled' && job.status !== 'released' && !isExpired && (
-                    <button
-                      type="button"
-                      onClick={() => setChatJob(job)}
-                      className="min-h-[38px] px-3.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      <MessageCircle className="w-4 h-4" />
-                      <span>{isUr ? 'Chat & Offers Kholein' : 'Chat & Offers'}</span>
-                      {chatSummary.pendingOffersCount > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold tabular-nums">
-                          {chatSummary.pendingOffersCount}
-                        </span>
-                      )}
-                      {chatSummary.unreadCount > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
-                          {chatSummary.unreadCount}
-                        </span>
-                      )}
-                    </button>
-                  )}
+                  {job.status !== 'cancelled' &&
+                    job.status !== 'released' &&
+                    !isExpired &&
+                    (bids.length > 0 ||
+                      (job.bidsCount || 0) > 0 ||
+                      Boolean(job.partnerRate && job.partnerRate > 0) ||
+                      Boolean(job.workerId || job.acceptedPartnerUid) ||
+                      chatSummary.pendingOffersCount > 0 ||
+                      chatSummary.unreadCount > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => setChatJob(job)}
+                        className="min-h-[38px] px-3.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>{isUr ? 'Chat & Offers Kholein' : 'Chat & Offers'}</span>
+                        {chatSummary.pendingOffersCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold tabular-nums">
+                            {chatSummary.pendingOffersCount}
+                          </span>
+                        )}
+                        {chatSummary.unreadCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
+                            {chatSummary.unreadCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
 
                   {hasExpandableDetails && (
                     <button
@@ -604,44 +612,49 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                   )}
 
                   {canCancelOrDelete && (
-                    <div className="flex items-center gap-1.5 ml-auto">
-                      <button
-                        type="button"
-                        disabled={busyId === job.jobId}
-                        onClick={() =>
-                          void runAction(
-                            job.jobId,
-                            () => customerCancelOpenJob(job.jobId),
-                            isUr ? 'Job cancel kar di gayi.' : 'Job cancelled.',
-                            job.jobId
-                          )
-                        }
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg border border-amber-400/50 text-amber-200 hover:bg-amber-950/50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyId === job.jobId}
-                        onClick={() =>
-                          void runAction(
-                            job.jobId,
-                            async () => {
-                              const res = await customerDeleteOpenJob(job.jobId);
-                              if (res === 'deleted') {
-                                setJobs((prev) =>
-                                  prev.filter((j) => j.jobId !== job.jobId)
-                                );
-                              }
-                            },
-                            isUr ? 'Job delete kar di gayi.' : 'Job deleted.',
-                            job.jobId
-                          )
-                        }
-                        className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-500/60 text-red-200 hover:bg-red-950/60 text-[11px] font-bold cursor-pointer disabled:opacity-50"
-                      >
-                        Delete
-                      </button>
+                    <div className="ml-auto space-y-1">
+                      <div className="flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyId === job.jobId}
+                          onClick={() =>
+                            void runAction(
+                              job.jobId,
+                              () => customerCancelOpenJob(job.jobId),
+                              isUr ? 'Job cancel kar di gayi.' : 'Job cancelled.',
+                              job.jobId
+                            )
+                          }
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg border border-amber-400/50 text-amber-200 hover:bg-amber-950/50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busyId === job.jobId}
+                          onClick={() =>
+                            void runAction(
+                              job.jobId,
+                              async () => {
+                                const res = await customerDeleteOpenJob(job.jobId);
+                                if (res === 'deleted') {
+                                  setJobs((prev) =>
+                                    prev.filter((j) => j.jobId !== job.jobId)
+                                  );
+                                }
+                              },
+                              isUr ? 'Job delete kar di gayi.' : 'Job deleted.',
+                              job.jobId
+                            )
+                          }
+                          className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-500/60 text-red-200 hover:bg-red-950/60 text-[11px] font-bold cursor-pointer disabled:opacity-50"
+                        >
+                          Delete
+                        </button>
+                      </div>
+                      <p className="text-[10px] text-slate-400 text-right leading-snug">
+                        Cancel: record rahega · Delete: hamesha ke liye hat jayegi
+                      </p>
                     </div>
                   )}
                 </div>

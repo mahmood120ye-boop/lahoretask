@@ -1071,28 +1071,35 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             </button>
                           </div>
                         ) : (
-                          <div className="flex flex-wrap items-center justify-end gap-2">
-                            {canCancelJob && (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              {canCancelJob && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setPendingJobActionId({ jobId: job.jobId, action: 'cancel' })
+                                  }
+                                  className="min-h-[32px] px-2.5 py-1 rounded-lg border border-amber-400/45 text-amber-200 hover:bg-amber-950/50 text-xs font-semibold cursor-pointer transition-colors"
+                                >
+                                  {isUr ? 'Cancel' : 'Cancel'}
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setPendingJobActionId({ jobId: job.jobId, action: 'cancel' })
+                                  setPendingJobActionId({ jobId: job.jobId, action: 'delete' })
                                 }
-                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-amber-400/45 text-amber-200 hover:bg-amber-950/50 text-xs font-semibold cursor-pointer transition-colors"
+                                className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-500/55 text-red-200 hover:bg-red-950/55 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
                               >
-                                {isUr ? 'Cancel' : 'Cancel'}
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>{isUr ? 'Delete' : 'Delete'}</span>
                               </button>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingJobActionId({ jobId: job.jobId, action: 'delete' })
-                              }
-                              className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-500/55 text-red-200 hover:bg-red-950/55 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>{isUr ? 'Delete' : 'Delete'}</span>
-                            </button>
+                            </div>
+                            <p className="text-[10.5px] text-slate-400 text-right leading-snug">
+                              {canCancelJob
+                                ? 'Cancel: booking band hogi (record rahega) · Delete: hamesha ke liye hat jayegi'
+                                : 'Delete: booking hamesha ke liye list se hat jayegi'}
+                            </p>
                           </div>
                         )
                       )}
@@ -1172,10 +1179,16 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                   </div>
                 )}
 
-                {/* Chat & Offers Bar (Stays open on Pending, Rate Sent, and Confirmed) */}
+                {/* Chat & Offers Bar (Shown only once at least 1 bid/offer/partner exists) */}
                 {job.status !== 'cancelled' &&
                   job.status !== 'released' &&
-                  !isExpired && (
+                  !isExpired &&
+                  (bids.length > 0 ||
+                    (job.bidsCount || 0) > 0 ||
+                    hasPartnerRateOffer ||
+                    Boolean(job.workerId || job.acceptedPartnerUid) ||
+                    chatSummary.pendingOffersCount > 0 ||
+                    chatSummary.unreadCount > 0) && (
                     <div className="pt-2 border-t border-white/10">
                       <button
                         type="button"
@@ -2485,29 +2498,36 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 {/* In-App Chat & Offers + Post-Payment Call/WhatsApp inside Detail Modal */}
                 {detailJob.status !== 'cancelled' && !detailExpired && (
                   <div className="space-y-2.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedDetailJobId(null);
-                        setChatJob(detailJob);
-                      }}
-                      className="w-full min-h-[52px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
-                    >
-                      <MessageCircle className="w-5 h-5" />
-                      <span>
-                        {isUr ? 'Chat & Offers Kholein' : 'Open Chat & Offers'}
-                      </span>
-                      {(chatUnreadByJob[detailJob.jobId]?.pendingOffersCount || 0) > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold tabular-nums">
-                          {chatUnreadByJob[detailJob.jobId]?.pendingOffersCount} Offers
+                    {((bidsByJob[detailJob.jobId] || []).length > 0 ||
+                      (detailJob.bidsCount || 0) > 0 ||
+                      Boolean(detailJob.partnerRate && detailJob.partnerRate > 0) ||
+                      Boolean(detailJob.workerId || detailJob.acceptedPartnerUid) ||
+                      (chatUnreadByJob[detailJob.jobId]?.pendingOffersCount || 0) > 0 ||
+                      (chatUnreadByJob[detailJob.jobId]?.unreadCount || 0) > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedDetailJobId(null);
+                          setChatJob(detailJob);
+                        }}
+                        className="w-full min-h-[52px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-md"
+                      >
+                        <MessageCircle className="w-5 h-5" />
+                        <span>
+                          {isUr ? 'Chat & Offers Kholein' : 'Open Chat & Offers'}
                         </span>
-                      )}
-                      {(chatUnreadByJob[detailJob.jobId]?.unreadCount || 0) > 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-extrabold tabular-nums">
-                          {chatUnreadByJob[detailJob.jobId]?.unreadCount} New
-                        </span>
-                      )}
-                    </button>
+                        {(chatUnreadByJob[detailJob.jobId]?.pendingOffersCount || 0) > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold tabular-nums">
+                            {chatUnreadByJob[detailJob.jobId]?.pendingOffersCount} Offers
+                          </span>
+                        )}
+                        {(chatUnreadByJob[detailJob.jobId]?.unreadCount || 0) > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-extrabold tabular-nums">
+                            {chatUnreadByJob[detailJob.jobId]?.unreadCount} New
+                          </span>
+                        )}
+                      </button>
+                    )}
 
                     {(detailJob.escrowStatus === 'held_in_escrow' ||
                       detailJob.escrowStatus === 'released' ||

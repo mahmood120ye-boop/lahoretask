@@ -3,6 +3,7 @@ import {
   Camera,
   Loader2,
   MapPin,
+  Search,
   ShieldCheck,
   X,
 } from 'lucide-react';
@@ -97,6 +98,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
   const [houseStreet, setHouseStreet] = useState('');
   const [lahoreArea, setLahoreArea] = useState<string>('');
   const [customArea, setCustomArea] = useState<string>('');
+  const [areaSearchQuery, setAreaSearchQuery] = useState<string>('');
   const [preferredDate, setPreferredDate] = useState(() => {
     const todayIso = getKarachiDateOffset(0);
     return getFirstValidModalSlot(todayIso) ? todayIso : getKarachiDateOffset(1);
@@ -268,7 +270,14 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
       }
       resolvedArea = check.value;
     }
-    const combinedAddress = `${trimmedStreet}, ${resolvedArea}`;
+    const streetLower = trimmedStreet.toLowerCase();
+    const areaLower = resolvedArea.toLowerCase();
+    const combinedAddress =
+      streetLower === areaLower
+        ? resolvedArea
+        : streetLower.endsWith(`, ${areaLower}`)
+        ? trimmedStreet
+        : `${trimmedStreet}, ${resolvedArea}`;
     if (combinedAddress.length > 200) {
       setErrorMsg(
         `Address is too long (${combinedAddress.length}/200 characters). Please shorten it to 200 characters or fewer.`
@@ -325,6 +334,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
       setHouseStreet('');
       setLahoreArea('');
       setCustomArea('');
+      setAreaSearchQuery('');
       setCustomerName(getInitialCustomerName(currentUser?.fullName));
       setPhotoFiles([]);
       setPrecompressedPhotos([]);
@@ -464,6 +474,68 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                 <label className="block text-[11px] font-semibold text-slate-300 mb-1">
                   Area / Society *
                 </label>
+                <div className="relative mb-1.5">
+                  <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={areaSearchQuery}
+                    onChange={(e) => setAreaSearchQuery(e.target.value)}
+                    placeholder="Area search karein..."
+                    aria-label="Search area"
+                    className="w-full min-h-[36px] pl-8 pr-8 rounded-xl bg-[#0B0D13] border border-[#D4AF37]/25 text-xs text-white placeholder:text-slate-500"
+                  />
+                  {areaSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setAreaSearchQuery('')}
+                      aria-label="Clear area search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                {(() => {
+                  const q = areaSearchQuery.trim().toLowerCase();
+                  if (!q) return null;
+                  const matches = HANDYMAN_ADDRESS_AREA_OPTIONS.filter(
+                    (opt) => opt !== 'Other' && opt.toLowerCase().includes(q)
+                  ).slice(0, 5);
+                  if (matches.length < 6 && !matches.includes('Other')) {
+                    matches.push('Other');
+                  }
+                  return (
+                    <div
+                      role="listbox"
+                      aria-label="Matching Lahore areas"
+                      className="mb-1.5 rounded-xl bg-[#131620] border border-[#D4AF37]/45 overflow-hidden shadow-lg"
+                    >
+                      {matches.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          role="option"
+                          aria-selected={lahoreArea === opt}
+                          onClick={() => {
+                            setErrorMsg('');
+                            setLahoreArea(opt);
+                            if (opt !== 'Other') {
+                              setCustomArea('');
+                            }
+                            setAreaSearchQuery('');
+                          }}
+                          className={`w-full px-3 py-2 text-left text-xs font-semibold border-b border-white/10 last:border-b-0 cursor-pointer transition-colors ${
+                            lahoreArea === opt
+                              ? 'bg-[#D4AF37]/20 text-[#F4E4B0]'
+                              : 'text-white hover:bg-[#D4AF37]/15'
+                          }`}
+                        >
+                          {opt === 'Other' ? 'Other (apna area khud likhein)' : opt}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
                 <select
                   value={lahoreArea}
                   onChange={(e) => {
@@ -478,7 +550,13 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm text-white"
                 >
                   <option value="">Select Area / Society</option>
-                  {HANDYMAN_ADDRESS_AREA_OPTIONS.map((area) => (
+                  {HANDYMAN_ADDRESS_AREA_OPTIONS.filter((opt) => {
+                    const q = areaSearchQuery.trim().toLowerCase();
+                    if (opt === 'Other') return true;
+                    if (opt === lahoreArea) return true;
+                    if (!q) return true;
+                    return opt.toLowerCase().includes(q);
+                  }).map((area) => (
                     <option key={area} value={area}>
                       {area}
                     </option>

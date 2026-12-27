@@ -9,6 +9,7 @@ import { BrandLogo } from './components/BrandLogo';
 import { CompleteYourProfileScreen } from './components/CompleteYourProfileScreen';
 import {
   clearPendingLoginBookingDraft,
+  clearStoredHandymanFormDraft,
   PendingHandymanJobDraft,
   readPendingLoginBookingDraft,
   writePendingLoginBookingDraft,
@@ -136,6 +137,32 @@ function isHashRentalPartner(): boolean {
   return hash.startsWith('#rental-partner') || hash.startsWith('#/rental-partner');
 }
 
+const ACTIVE_BOOKING_CATEGORY_SESSION_KEY = 'lahoretask_active_booking_category_v1';
+
+function readStoredActiveCategoryId(): CategoryId | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(ACTIVE_BOOKING_CATEGORY_SESSION_KEY);
+    if (!raw) return null;
+    return SERVICE_CATEGORIES.some((c) => c.id === raw) ? (raw as CategoryId) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredActiveCategoryId(categoryId: CategoryId | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (categoryId) {
+      window.sessionStorage.setItem(ACTIVE_BOOKING_CATEGORY_SESSION_KEY, categoryId);
+    } else {
+      window.sessionStorage.removeItem(ACTIVE_BOOKING_CATEGORY_SESSION_KEY);
+    }
+  } catch {
+    // ignore
+  }
+}
+
 function parseAdminHashTarget(): {
   orderId: string | null;
   tab: 'bookings' | 'workers' | null;
@@ -222,6 +249,8 @@ export default function App() {
   const pendingSignupMetaRef = useRef<{ fullName: string; phone: string } | null>(null);
   const pendingHandymanDraftRef = useRef<PendingHandymanJobDraft | null>(null);
   const lastAuthUidRef = useRef<string | null>(null);
+  const authReadyRef = useRef<boolean>(false);
+  const [freshHandymanFormSignal, setFreshHandymanFormSignal] = useState(0);
   const [restoredHandymanDraft, setRestoredHandymanDraft] =
     useState<PendingHandymanJobDraft | null>(null);
   const [isProviderModalOpen, setIsProviderModalOpen] = useState(false);
@@ -291,7 +320,18 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [publicPage, setPublicPage] = useState<PublicPage>('home');
   const [addressEditSignal, setAddressEditSignal] = useState(0);
-  const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId | null>(null);
+  const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId | null>(() => {
+    if (isHashAdmin() || isHashWorker() || isHashRentalPartner()) return null;
+    return readStoredActiveCategoryId();
+  });
+  useEffect(() => {
+    if (!isAdminRoute && !isWorkerRoute && !isRentalPartnerRoute) {
+      writeStoredActiveCategoryId(selectedCategoryId);
+    }
+  }, [selectedCategoryId, isAdminRoute, isWorkerRoute, isRentalPartnerRoute]);
+  useEffect(() => {
+    authReadyRef.current = authReady;
+  }, [authReady]);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [isAuthPromptOpen, setIsAuthPromptOpen] = useState(false);
   const [authPromptInitialMode, setAuthPromptInitialMode] = useState<
@@ -630,6 +670,7 @@ export default function App() {
     setIsRentalPartnerRoute(false);
     setActiveTab('home');
     setPublicPage('home');
+    writeStoredActiveCategoryId(null);
     setSelectedCategoryId(null);
     setIsPrivacyOpen(false);
   };
@@ -665,8 +706,10 @@ export default function App() {
         setHandymanJobsLoading(false);
         setAdminBookingsLoading(false);
         setWorkerBookingsLoading(false);
+        lastAuthUidRef.current = null;
         setActiveTab('home');
         setIsAuthTransitioning(false);
+        authReadyRef.current = true;
         setAuthReady(true);
         return;
       }
@@ -678,11 +721,26 @@ export default function App() {
           { uid: firebaseUser.uid }
         );
         await signOut(auth).catch(() => undefined);
+        lastAuthUidRef.current = null;
         setUser(null);
         setIsAuthTransitioning(false);
+        authReadyRef.current = true;
         setAuthReady(true);
         return;
       }
+
+      // Avoid flashing "Please wait..." or wiping open booking form when tab refocus/token refresh re-emits the same user.
+      if (
+        authReadyRef.current &&
+        lastAuthUidRef.current === firebaseUser.uid &&
+        !pendingLoginOriginRef.current &&
+        !pendingProviderDraftRef.current &&
+        !pendingBookingDraftRef.current &&
+        !isAuthPromptOpenRef.current
+      ) {
+        return;
+      }
+      lastAuthUidRef.current = firebaseUser.uid;
       setIsAuthTransitioning(true);
       const verifiedAccountPhone: string | null =
         normalizePkPhoneTo03(firebaseUser.phoneNumber) ||
@@ -828,14 +886,16 @@ export default function App() {
         pendingLoginOriginRef.current = null;
         pendingPostLoginTabRef.current = null;
 
-        const storedRole = getStoredActiveRole();
         const hashLower =
           typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
+        const isExplicitWorkerHash =
+          hashLower.startsWith('#worker') || hashLower.startsWith('#/worker');
+        const isExplicitRentalPartnerHash =
+          hashLower.startsWith('#rental-partner') || hashLower.startsWith('#/rental-partner');
+        // Never hijack a customer back into #worker/Join as Partner from stale localStorage when URL is home/booking.
         const effectiveRole: ActiveSessionRole | null =
           pendingOrigin ??
-          (hashLower.startsWith('#worker')
-            ? 'partner'
-            : storedRole);
+          (isExplicitWorkerHash || isExplicitRentalPartnerHash ? 'partner' : 'customer');
 
         const isCustomerFlowForDraft =
           effectiveRole !== 'partner' &&
@@ -917,9 +977,16 @@ export default function App() {
           setIsAdminRoute(false);
           setIsWorkerRoute(false);
           setIsRentalPartnerRoute(false);
-          setSelectedCategoryId(null);
+          const sessionCategoryId = readStoredActiveCategoryId();
+          if (signedInFromLoginPrompt && !sessionCategoryId) {
+            setSelectedCategoryId(null);
+          } else if (sessionCategoryId && !postLoginTab && !pendingBooking && !draft) {
+            setSelectedCategoryId(sessionCategoryId);
+          }
           setPublicPage('home');
           if (postLoginTab && !pendingBooking && !draft) {
+            writeStoredActiveCategoryId(null);
+            setSelectedCategoryId(null);
             setActiveTab(postLoginTab);
           } else if (!pendingBooking && !draft) {
             setActiveTab('home');
@@ -1403,9 +1470,7 @@ export default function App() {
     setUser(saved);
     setFirestoreBannerError('');
 
-    const activeRole = getStoredActiveRole();
-    const isPartnerRole =
-      activeRole === 'partner' || isWorkerRoute || isRentalPartnerRoute;
+    const isPartnerRole = isWorkerRoute || isRentalPartnerRoute;
 
     if (isPartnerRole && !isAdmin) {
       if (workerApplication) {
@@ -1445,6 +1510,8 @@ export default function App() {
   const handleSignOut = async () => {
     clearStoredActiveRole();
     clearPendingLoginBookingDraft();
+    writeStoredActiveCategoryId(null);
+    lastAuthUidRef.current = null;
     pendingLoginOriginRef.current = null;
     pendingPostLoginTabRef.current = null;
     pendingSignupMetaRef.current = null;
@@ -1502,7 +1569,10 @@ export default function App() {
     setSelectedCategoryId(null);
   };
 
-  const handleOpenSignIn = (targetTabAfterLogin?: AppTab) => {
+  const handleOpenSignIn = (
+    targetTabAfterLogin?: AppTab,
+    initialModeOverride: 'choice' | 'customer-login' | 'partner-login' = 'choice'
+  ) => {
     if (isWorkerRoute || isRentalPartnerRoute || isAdminRoute) {
       exitSpecialRoute();
     }
@@ -1516,7 +1586,10 @@ export default function App() {
           : 'View Your Booking History'
         : null
     );
-    setAuthPromptInitialMode('choice');
+    if (initialModeOverride === 'customer-login') {
+      setStoredActiveRole('customer');
+    }
+    setAuthPromptInitialMode(initialModeOverride);
     setAuthPromptOpenSignal((prev) => prev + 1);
     setIsAuthPromptOpen(true);
   };
@@ -1527,6 +1600,22 @@ export default function App() {
     preferredWorkerName?: string
   ) => {
     refreshActiveWorkers();
+    // Top-level "Book Now" (no specific service/category/worker yet) opens a fresh booking form (keeping only name/phone prefilled).
+    if (!service && !category && !preferredWorkerName) {
+      setStoredActiveRole('customer');
+      clearStoredHandymanFormDraft('handyman');
+      clearPendingLoginBookingDraft();
+      pendingHandymanDraftRef.current = null;
+      setRestoredHandymanDraft(null);
+      setFreshHandymanFormSignal((prev) => prev + 1);
+      setIsPrivacyOpen(false);
+      setPublicPage('home');
+      setActiveTab('home');
+      writeStoredActiveCategoryId('handyman');
+      setSelectedCategoryId('handyman');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (!user) {
       pendingBookingDraftRef.current = { service, category, workerName: preferredWorkerName };
       setPendingBookingLabel(
@@ -1543,6 +1632,8 @@ export default function App() {
           ? 'LahoreTask Khidmat'
           : 'LahoreTask Service'
       );
+      setAuthPromptInitialMode('customer-login');
+      setAuthPromptOpenSignal((prev) => prev + 1);
       setIsAuthPromptOpen(true);
       return;
     }
@@ -2300,13 +2391,15 @@ export default function App() {
                     pendingHandymanDraftRef.current = draft;
                     writePendingLoginBookingDraft(draft);
                   }
-                  handleOpenSignIn();
+                  handleOpenSignIn(undefined, 'customer-login');
                 }}
                 restoredHandymanDraft={restoredHandymanDraft}
                 onClearRestoredHandymanDraft={() => setRestoredHandymanDraft(null)}
                 onHandymanJobPosted={handleHandymanJobCreated}
+                freshHandymanFormSignal={freshHandymanFormSignal}
                 onOpenBookings={() => {
                   setIsPrivacyOpen(false);
+                  writeStoredActiveCategoryId(null);
                   setSelectedCategoryId(null);
                   setActiveTab('bookings');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2492,6 +2585,9 @@ export default function App() {
             setSubmittedProviderRecord(null);
             setProviderUploadError('');
             pendingProviderDraftRef.current = null;
+            if (!isHashWorker() && !isHashRentalPartner()) {
+              setStoredActiveRole('customer');
+            }
           }}
           onSubmitApplication={handleSubmitProviderApplication}
           onPrepareUnauthenticatedSubmit={(draft) => {

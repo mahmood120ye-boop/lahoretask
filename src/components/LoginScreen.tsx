@@ -136,6 +136,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [setupHint, setSetupHint] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isAwaitingRedirectSession, setIsAwaitingRedirectSession] = useState(false);
 
   useEffect(() => {
     setMode(initialMode);
@@ -167,7 +168,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       onRoleAuthenticated?.({ role: effectiveRole });
       googleProvider.setCustomParameters({ prompt: 'select_account' });
       await signInWithPopup(auth, googleProvider);
+      setIsAwaitingRedirectSession(true);
     } catch (err: unknown) {
+      setIsAwaitingRedirectSession(false);
       const code = (err as { code?: string })?.code || '';
       if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
         setErrorMsg(
@@ -226,6 +229,19 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
       <span>{isSubmitting ? 'Please wait...' : 'Continue with Google'}</span>
     </button>
   );
+
+  if (isAwaitingRedirectSession) {
+    return (
+      <div className="min-h-screen bg-[#06070A] flex flex-col items-center justify-center p-6 text-white">
+        <BrandLogo size="xl" className="mb-4 shadow-lg" />
+        <p className="font-display text-xl tracking-wide text-white">LahoreTask</p>
+        <div className="mt-3 flex items-center gap-2 text-sm font-medium text-[#E5C76B]">
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>Please wait...</span>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#06070A] text-white flex flex-col lg:flex-row pb-24 md:pb-0">
@@ -438,12 +454,24 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
                     onClick={() => {
                       setErrorMsg('');
                       setSetupHint('');
-                      setMode('choice');
+                      if (mode === 'customer-login' && initialMode === 'customer-login' && onBackToHome) {
+                        onBackToHome();
+                      } else {
+                        setMode('choice');
+                      }
                     }}
                     className="min-h-[44px] inline-flex items-center gap-1.5 text-sm font-bold text-[#D4AF37] hover:text-[#F4E4B0] mb-4 cursor-pointer"
                   >
                     <ArrowLeft className="w-4 h-4" />
-                    <span>{isUr ? 'Wapis Jayein' : 'Back'}</span>
+                    <span>
+                      {mode === 'customer-login' && initialMode === 'customer-login' && onBackToHome
+                        ? isUr
+                          ? 'Khidmat Par Wapis Jayein'
+                          : 'Back to Services'
+                        : isUr
+                        ? 'Wapis Jayein'
+                        : 'Back'}
+                    </span>
                   </button>
 
                   <div className="mb-5">
@@ -492,7 +520,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
             })()}
 
             <footer className="mt-6 pt-4 border-t border-white/10 flex flex-wrap items-center justify-end gap-4 text-xs text-slate-400">
-              {onTriggerAdminLogin && (
+              {onTriggerAdminLogin && mode !== 'customer-login' && (
                 <button
                   type="button"
                   onClick={onTriggerAdminLogin}

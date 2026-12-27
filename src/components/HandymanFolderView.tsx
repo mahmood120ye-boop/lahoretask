@@ -18,6 +18,7 @@ import {
   MessageCircle,
   Mic,
   Paintbrush,
+  Search,
   ShieldCheck,
   Sparkles,
   Square,
@@ -101,6 +102,7 @@ interface HandymanFolderViewProps {
   onBookService?: (service: SubService | null, category: ServiceCategory | null) => void;
   onJobPosted?: (job: ServiceJobRequest) => void;
   onOpenBookings?: () => void;
+  freshFormSignal?: number;
 }
 
 type QuickQuestionKey = 'scope' | 'visit' | 'charges';
@@ -136,6 +138,71 @@ function splitSavedBookingArea(rawArea?: string, rawCustomArea?: string): {
     return { area: areaVal, customArea: '' };
   }
   return { area: 'Other', customArea: customVal.trim() ? customVal : areaVal };
+}
+
+function buildCombinedAddress(street: string, resolvedArea: string): string {
+  const cleanStreet = street.trim();
+  const cleanArea = resolvedArea.trim();
+  if (!cleanStreet) return cleanArea;
+  if (!cleanArea) return cleanStreet;
+  const streetLower = cleanStreet.toLowerCase();
+  const areaLower = cleanArea.toLowerCase();
+  if (streetLower === areaLower) return cleanArea;
+  if (streetLower.endsWith(`, ${areaLower}`)) {
+    return cleanStreet;
+  }
+  return `${cleanStreet}, ${cleanArea}`;
+}
+
+const BARE_AREA_ALIASES = new Set<string>([
+  'dha',
+  'defence',
+  'defense',
+  'cantt',
+  'gulberg',
+  'model town',
+  'johar town',
+  'wapda town',
+  'bahria town',
+  'valencia',
+  'iqbal town',
+  'allama iqbal town',
+  'samanabad',
+  'ichhra',
+  'garden town',
+  'faisal town',
+  'township',
+  'cavalry ground',
+  'shadman',
+  'askari',
+  'lake city',
+  ...HANDYMAN_ADDRESS_AREA_OPTIONS.filter((a) => a !== 'Other').map((a) => a.toLowerCase()),
+]);
+
+function detectMismatchedBareArea(street: string, resolvedArea: string): string | null {
+  const cleanStreet = street.trim().replace(/[.,]+$/g, '').trim();
+  if (!cleanStreet) return null;
+  const streetLower = cleanStreet.toLowerCase();
+  const areaLower = resolvedArea.trim().toLowerCase();
+  if (!areaLower || streetLower === areaLower) return null;
+  if (areaLower.includes(streetLower) || streetLower.includes(areaLower)) return null;
+  if (BARE_AREA_ALIASES.has(streetLower)) {
+    return cleanStreet;
+  }
+  return null;
+}
+
+function getInlineAreaSuggestions(query: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const matches = HANDYMAN_ADDRESS_AREA_OPTIONS.filter(
+    (opt) => opt !== 'Other' && opt.toLowerCase().includes(q)
+  );
+  const limited = matches.slice(0, 5);
+  if (limited.length < 6 && !limited.includes('Other')) {
+    limited.push('Other');
+  }
+  return limited;
 }
 
 function getServiceDraftKeys(categoryId: CategoryId = 'handyman') {
@@ -439,7 +506,7 @@ export function clearPendingLoginBookingDraft(): void {
   }
 }
 
-function clearStoredHandymanFormDraft(categoryId: CategoryId = 'handyman'): void {
+export function clearStoredHandymanFormDraft(categoryId: CategoryId = 'handyman'): void {
   if (typeof window === 'undefined') return;
   const { formKey, photosKey } = getServiceDraftKeys(categoryId);
   try {
@@ -500,6 +567,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   onBackToHome,
   onJobPosted,
   onOpenBookings,
+  freshFormSignal = 0,
 }) => {
   const isUr = language === 'ur';
   const [selectedSubCatId, setSelectedSubCatId] = useState<HandymanSubCategoryId | null>(null);
@@ -540,20 +608,30 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   const [houseStreet, setHouseStreet] = useState(initialStoredDraft?.houseStreet || '');
   const [area, setArea] = useState<string>(initialAreaSplit.area);
   const [customArea, setCustomArea] = useState<string>(initialAreaSplit.customArea);
+  const [areaSearchQuery, setAreaSearchQuery] = useState<string>('');
   const [showPendingConfirmSummary, setShowPendingConfirmSummary] = useState(false);
-  const [dateChoice, setDateChoice] = useState<DateChoice>(
+  const [isEditingFromSummary, setIsEditingFromSummary] = useState(false);
+  const initialDateVal: DateChoice =
     initialStoredDraft && (initialStoredDraft.dateChoice !== 'today' || initialTodayValidSlot)
       ? initialStoredDraft.dateChoice
-      : initialDateChoice
-  );
+      : initialDateChoice;
+  const [dateChoice, setDateChoice] = useState<DateChoice>(initialDateVal);
   const [customDate, setCustomDate] = useState<string>(
     initialStoredDraft?.customDate || getIsoDateOffset(2)
   );
-  const [timeSlot, setTimeSlot] = useState<string>(
-    initialDraftSlotValid && initialStoredDraft?.timeSlot
-      ? initialStoredDraft.timeSlot
-      : initialTimeSlot
-  );
+  const [timeSlot, setTimeSlot] = useState<string>(() => {
+    const fallbackNonUrgent = isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1];
+    const candidate =
+      initialDraftSlotValid && initialStoredDraft?.timeSlot
+        ? initialStoredDraft.timeSlot
+        : initialTimeSlot;
+    const isUrgentCandidate =
+      candidate === TIME_SLOTS_EN[0] || candidate === TIME_SLOTS_UR[0];
+    if (initialDateVal !== 'today' && isUrgentCandidate) {
+      return fallbackNonUrgent;
+    }
+    return candidate;
+  });
   const [photos, setPhotos] = useState<PhotoPreviewItem[]>(() =>
     (initialStoredDraft?.photos || []).map((p) => ({
       id: p.id,
@@ -607,6 +685,60 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       setCustomerName((prev) => (prev.trim() ? prev : profileName));
     }
   }, [currentUser?.fullName]);
+
+  const resetFormToFresh = (clearStorage = true) => {
+    photosRef.current.forEach((p) => {
+      if (p.url.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(p.url);
+        } catch {
+          // ignore
+        }
+      }
+    });
+    photosRef.current = [];
+    setPhotos([]);
+    setProblemText('');
+    setHouseStreet('');
+    setArea('');
+    setCustomArea('');
+    setAreaSearchQuery('');
+    setShowPendingConfirmSummary(false);
+    setIsEditingFromSummary(false);
+    setSubmitError('');
+    setSubmitSuccess('');
+    setPhotoSaveNotice('');
+    setPostedSuccessJob(null);
+    setCustomerName(getInitialCustomerName(currentUser?.fullName));
+    const nowMs = Date.now();
+    const todayIso = getKarachiDateOffset(0, nowMs);
+    const tomorrowIso = getKarachiDateOffset(1, nowMs);
+    const firstTodaySlot = getFirstValidHandymanSlot(todayIso, isUr, nowMs);
+    if (firstTodaySlot) {
+      setDateChoice('today');
+      setTimeSlot(firstTodaySlot);
+    } else {
+      setDateChoice('tomorrow');
+      setTimeSlot(
+        getFirstValidHandymanSlot(tomorrowIso, isUr, nowMs) ||
+          (isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1])
+      );
+    }
+    setCustomDate(getKarachiDateOffset(2, nowMs));
+    if (clearStorage) {
+      clearStoredHandymanFormDraft(category.id);
+      clearPendingLoginBookingDraft();
+    }
+    handleClearVoiceNote();
+  };
+
+  const lastFreshFormSignalRef = useRef<number>(freshFormSignal);
+  useEffect(() => {
+    if (lastFreshFormSignalRef.current === freshFormSignal) return;
+    lastFreshFormSignalRef.current = freshFormSignal;
+    resetFormToFresh(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [freshFormSignal, category.id]);
 
   const prevCategoryIdRef = useRef<CategoryId>(category.id);
   useEffect(() => {
@@ -797,21 +929,29 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     }
   }, [isUr, timeSlot, activeDateIso, pktNowMs]);
 
-  // Auto-switch to the next valid time slot (or Tomorrow) if selected slot has passed in PKT
+  // Auto-switch off "Within 2 Hours (Urgent)" when date is Tomorrow or a future date,
+  // and auto-switch to the next valid time slot (or Tomorrow) if selected slot has passed in PKT.
   useEffect(() => {
+    const isUrgentSelected =
+      timeSlot === TIME_SLOTS_EN[0] || timeSlot === TIME_SLOTS_UR[0];
+    if (activeDateIso !== todayIsoPkt && isUrgentSelected) {
+      setTimeSlot(isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1]);
+      return;
+    }
     if (isTimeSlotPassedForDate(activeDateIso, timeSlot, 'booking', pktNowMs)) {
       const nextValid = getFirstValidHandymanSlot(activeDateIso, isUr, pktNowMs);
       if (nextValid) {
         setTimeSlot(nextValid);
       } else if (dateChoice === 'today') {
         setDateChoice('tomorrow');
-        setTimeSlot(
-          getFirstValidHandymanSlot(tomorrowIsoPkt, isUr, pktNowMs) ||
-            (isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1])
-        );
+        const nextTomorrow = getFirstValidHandymanSlot(tomorrowIsoPkt, isUr, pktNowMs);
+        const nonUrgentFallback = isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1];
+        const isUrgentNext =
+          nextTomorrow === TIME_SLOTS_EN[0] || nextTomorrow === TIME_SLOTS_UR[0];
+        setTimeSlot(nextTomorrow && !isUrgentNext ? nextTomorrow : nonUrgentFallback);
       }
     }
-  }, [activeDateIso, isUr, timeSlot, dateChoice, pktNowMs, tomorrowIsoPkt]);
+  }, [activeDateIso, todayIsoPkt, isUr, timeSlot, dateChoice, pktNowMs, tomorrowIsoPkt]);
 
   useEffect(() => {
     return () => {
@@ -1168,7 +1308,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       }
       resolvedArea = areaCheck.value;
     }
-    const combinedAddress = `${trimmedStreet}, ${resolvedArea}`;
+    const combinedAddress = buildCombinedAddress(trimmedStreet, resolvedArea);
     if (combinedAddress.length > 200) {
       showSubmitError(
         `Address is too long (${combinedAddress.length}/200 characters). Please shorten it to 200 characters or fewer.`
@@ -1193,9 +1333,9 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       photos: storedPhotosForDraft,
     });
 
-    if (!currentUser) {
-      const draft = buildPendingLoginDraft(true);
-      writePendingLoginBookingDraft(draft);
+    const saveActiveDraftSnapshot = (pendingConfirm: boolean): PendingHandymanJobDraft => {
+      const nextDraft = buildPendingLoginDraft(pendingConfirm);
+      writePendingLoginBookingDraft(nextDraft);
       if (storedPhotosForDraft.length > 0) {
         writeStoredHandymanDraftPhotos(storedPhotosForDraft, category.id);
       }
@@ -1213,7 +1353,55 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         },
         category.id
       );
+      return nextDraft;
+    };
+
+    const resolvedIsoDatePre =
+      dateChoice === 'today'
+        ? getKarachiDateOffset(0, nowMs)
+        : dateChoice === 'tomorrow'
+        ? getKarachiDateOffset(1, nowMs)
+        : customDate || getKarachiDateOffset(2, nowMs);
+
+    if (isTimeSlotPassedForDate(resolvedIsoDatePre, timeSlot, 'booking', nowMs)) {
+      const nextSameDay = getFirstValidHandymanSlot(resolvedIsoDatePre, isUr, nowMs);
+      if (nextSameDay) {
+        setTimeSlot(nextSameDay);
+      } else {
+        setDateChoice('tomorrow');
+        const nextTomorrow = getFirstValidHandymanSlot(
+          getKarachiDateOffset(1, nowMs),
+          isUr,
+          nowMs
+        );
+        if (nextTomorrow) setTimeSlot(nextTomorrow);
+      }
+      showSubmitError(
+        isUr
+          ? `Ye waqt guzar chuka hai (${formatKarachiTime12h(nowMs)}). Agla time ya kal chunein.`
+          : `Ye waqt guzar chuka hai (${formatKarachiTime12h(nowMs)}), agla time ya kal chunein.`
+      );
+      return;
+    }
+
+    if (isEditingFromSummary && !showPendingConfirmSummary) {
+      saveActiveDraftSnapshot(true);
+      setIsEditingFromSummary(false);
+      setShowPendingConfirmSummary(true);
+      return;
+    }
+
+    if (!currentUser) {
+      const draft = saveActiveDraftSnapshot(true);
       onRequireLogin?.(draft);
+      return;
+    }
+
+    // Always show Confirm Summary first even when already logged in — NEVER write to Firestore on "Get Rates".
+    if (!showPendingConfirmSummary) {
+      saveActiveDraftSnapshot(true);
+      setIsEditingFromSummary(false);
+      setShowPendingConfirmSummary(true);
       return;
     }
 
@@ -1355,6 +1543,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       setHouseStreet('');
       setArea('');
       setCustomArea('');
+      setAreaSearchQuery('');
+      setIsEditingFromSummary(false);
       setShowPendingConfirmSummary(false);
       setCustomerName(getInitialCustomerName(currentUser?.fullName));
       clearStoredHandymanFormDraft(category.id);
@@ -1807,11 +1997,28 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       <section className="rounded-3xl bg-gradient-to-br from-[#171308] via-[#0B0D13] to-[#0B0D13] border-2 border-[#D4AF37]/55 p-5 sm:p-8 shadow-[0_18px_48px_rgba(0,0,0,0.55),0_0_32px_rgba(212,175,55,0.12)]">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
           <div>
-            <p className="text-xs font-bold tracking-wider uppercase text-[#D4AF37] mb-1">
-              {category.index}. {isUr ? category.romanTitle : category.name}
-            </p>
+            {(() => {
+              const liveDetected = detectServiceSubCategoryForCategory(
+                problemText.trim(),
+                category
+              );
+              const headerServiceLabel = liveDetected.wasAutoDetected
+                ? isUr
+                  ? liveDetected.titleUr
+                  : liveDetected.titleEn
+                : isUr
+                ? category.romanTitle
+                : category.name;
+              return (
+                <p className="text-xs font-bold tracking-wider uppercase text-[#D4AF37] mb-1">
+                  {liveDetected.wasAutoDetected ? headerServiceLabel : `${category.index}. ${headerServiceLabel}`}
+                </p>
+              );
+            })()}
             <h1 className="font-display text-2xl sm:text-4xl font-extrabold text-white leading-tight [text-wrap:balance]">
-              {category.id === 'solar'
+              {isEditingFromSummary
+                ? 'Booking Ki Tafseel Edit Karein'
+                : category.id === 'solar'
                 ? isUr
                   ? 'Solar Ka Kaam Batayein'
                   : 'What Solar Service Do You Need?'
@@ -1828,7 +2035,23 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 : 'What is the problem?'}
             </h1>
           </div>
-          <VerifiedBadge language={language} />
+          <div className="flex flex-wrap items-center gap-2">
+            {(problemText.trim() ||
+              houseStreet.trim() ||
+              area.trim() ||
+              customArea.trim() ||
+              photos.length > 0) && (
+              <button
+                type="button"
+                onClick={() => resetFormToFresh(true)}
+                className="min-h-[34px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 text-xs font-bold text-slate-200 hover:text-[#F4E4B0] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+              >
+                <X className="w-3.5 h-3.5" />
+                <span>Saaf Karein</span>
+              </button>
+            )}
+            <VerifiedBadge language={language} />
+          </div>
         </div>
 
         <form
@@ -2061,16 +2284,25 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 }}
                 className="w-full min-h-[46px] px-3 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-xs sm:text-sm font-semibold text-white focus:outline-none focus:border-[#D4AF37]"
               >
-                {(isUr ? TIME_SLOTS_UR : TIME_SLOTS_EN).map((slot) => {
-                  const isPassed = isTimeSlotPassedForDate(activeDateIso, slot, 'booking', pktNowMs);
-                  return (
-                    <option key={slot} value={slot} disabled={isPassed}>
-                      {isPassed
-                        ? `${slot} (${isUr ? 'Guzar chuka' : 'Passed'})`
-                        : slot}
-                    </option>
-                  );
-                })}
+                {(isUr ? TIME_SLOTS_UR : TIME_SLOTS_EN)
+                  .filter((slot) => {
+                    const isUrgentOption =
+                      slot === TIME_SLOTS_EN[0] || slot === TIME_SLOTS_UR[0];
+                    if (isUrgentOption && activeDateIso !== todayIsoPkt) {
+                      return false;
+                    }
+                    return true;
+                  })
+                  .map((slot) => {
+                    const isPassed = isTimeSlotPassedForDate(activeDateIso, slot, 'booking', pktNowMs);
+                    return (
+                      <option key={slot} value={slot} disabled={isPassed}>
+                        {isPassed
+                          ? `${slot} (${isUr ? 'Guzar chuka' : 'Passed'})`
+                          : slot}
+                      </option>
+                    );
+                  })}
               </select>
               <p className="mt-1 text-[11px] text-slate-400 tabular-nums">
                 {isUr
@@ -2130,11 +2362,89 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   required
                   className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
                 />
+                {(() => {
+                  const resolvedForCheck = area === 'Other' ? customArea.trim() : area.trim();
+                  const mismatchedArea = detectMismatchedBareArea(houseStreet, resolvedForCheck);
+                  if (!mismatchedArea) return null;
+                  return (
+                    <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-950/50 border border-amber-500/45 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
+                      <span>
+                        Address mein purana area &ldquo;{mismatchedArea}&rdquo; likha hai — sahi
+                        ghar/gali likhein.
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setHouseStreet('')}
+                        className="underline font-bold text-[#F4E4B0] cursor-pointer shrink-0"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  );
+                })()}
               </div>
               <div className="md:col-span-5">
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                   Area / Society *
                 </label>
+                <div className="relative mb-1.5">
+                  <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={areaSearchQuery}
+                    onChange={(e) => setAreaSearchQuery(e.target.value)}
+                    placeholder="Area search karein (e.g. Ichhra)..."
+                    aria-label="Search area"
+                    autoComplete="off"
+                    className="w-full min-h-[38px] pl-8 pr-8 rounded-xl bg-[#0B0D13] border border-[#D4AF37]/25 text-xs font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
+                  />
+                  {areaSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setAreaSearchQuery('')}
+                      aria-label="Clear area search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                {(() => {
+                  const suggestions = getInlineAreaSuggestions(areaSearchQuery);
+                  if (suggestions.length === 0) return null;
+                  return (
+                    <div
+                      role="listbox"
+                      aria-label="Matching Lahore areas"
+                      className="mb-1.5 rounded-xl bg-[#131620] border border-[#D4AF37]/45 overflow-hidden shadow-lg"
+                    >
+                      {suggestions.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          role="option"
+                          aria-selected={area === opt}
+                          onClick={() => {
+                            setSubmitError('');
+                            setArea(opt);
+                            if (opt !== 'Other') {
+                              setCustomArea('');
+                            }
+                            setAreaSearchQuery('');
+                          }}
+                          className={`w-full px-3.5 py-2.5 text-left text-xs font-semibold flex items-center justify-between gap-2 border-b border-white/10 last:border-b-0 cursor-pointer transition-colors ${
+                            area === opt
+                              ? 'bg-[#D4AF37]/20 text-[#F4E4B0]'
+                              : 'text-white hover:bg-[#D4AF37]/15'
+                          }`}
+                        >
+                          <span>{opt === 'Other' ? 'Other (apna area khud likhein)' : opt}</span>
+                          {area === opt && <CheckCircle2 className="w-3.5 h-3.5 text-[#D4AF37]" />}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
                 <select
                   value={area}
                   onChange={(e) => {
@@ -2149,11 +2459,20 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm font-semibold text-white focus:outline-none focus:border-[#D4AF37]"
                 >
                   <option value="">Select Area / Society</option>
-                  {HANDYMAN_ADDRESS_AREA_OPTIONS.map((opt) => (
-                    <option key={opt} value={opt}>
-                      {opt}
-                    </option>
-                  ))}
+                  {(() => {
+                    const q = areaSearchQuery.trim().toLowerCase();
+                    const filtered = HANDYMAN_ADDRESS_AREA_OPTIONS.filter((opt) => {
+                      if (opt === 'Other') return true;
+                      if (opt === area) return true;
+                      if (!q) return true;
+                      return opt.toLowerCase().includes(q);
+                    });
+                    return filtered.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ));
+                  })()}
                 </select>
               </div>
             </div>
@@ -2241,9 +2560,9 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
             )}
             <span>
               {isSubmitting
-                ? isUr
-                  ? 'Save ho raha hai...'
-                  : 'Saving to Firestore...'
+                ? 'Booking save ho rahi hai...'
+                : isEditingFromSummary
+                ? 'Save Karke Wapas'
                 : isUr
                 ? 'Rate Lagwayein - Partner Rate Dein Ge'
                 : 'Get Rates - Partners Will Bid'}
@@ -2464,7 +2783,19 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
               <div className="flex items-start justify-between gap-3">
                 <span className="text-slate-400 shrink-0">Service</span>
                 <span className="font-bold text-white text-right">
-                  {isUr ? category.romanTitle : category.name}
+                  {(() => {
+                    const detectedSummary = detectServiceSubCategoryForCategory(
+                      problemText.trim(),
+                      category
+                    );
+                    return detectedSummary.wasAutoDetected
+                      ? isUr
+                        ? detectedSummary.titleUr
+                        : detectedSummary.titleEn
+                      : isUr
+                      ? category.romanTitle
+                      : category.name;
+                  })()}
                 </span>
               </div>
               <div className="flex items-start justify-between gap-3">
@@ -2480,16 +2811,19 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
               <div className="flex items-start justify-between gap-3">
                 <span className="text-slate-400 shrink-0">Address</span>
                 <span className="font-semibold text-white text-right break-words">
-                  {houseStreet.trim()}, {area === 'Other' ? customArea.trim() : area.trim()}
+                  {buildCombinedAddress(
+                    houseStreet.trim(),
+                    area === 'Other' ? customArea.trim() : area.trim()
+                  )}
                 </span>
               </div>
               <div className="flex items-start justify-between gap-3">
                 <span className="text-slate-400 shrink-0">Slot</span>
                 <span className="font-semibold text-slate-200 text-right tabular-nums">
                   {dateChoice === 'today'
-                    ? 'Today'
+                    ? `Today (${todayIsoPkt})`
                     : dateChoice === 'tomorrow'
-                    ? 'Tomorrow'
+                    ? `Tomorrow (${tomorrowIsoPkt})`
                     : customDate}{' '}
                   · {timeSlot}
                 </span>
@@ -2525,13 +2859,14 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 className="w-full min-h-[50px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] disabled:opacity-60 text-[#09090B] text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
               >
                 {isSubmitting && <Loader2 className="w-4 h-4 animate-spin" />}
-                <span>{isSubmitting ? 'Booking Ban Rahi Hai...' : 'Confirm Booking'}</span>
+                <span>{isSubmitting ? 'Booking save ho rahi hai...' : 'Confirm Booking'}</span>
               </button>
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={() => {
-                  clearPendingLoginBookingDraft();
+                  setSubmitError('');
+                  setIsEditingFromSummary(true);
                   setShowPendingConfirmSummary(false);
                 }}
                 className="w-full min-h-[44px] px-4 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/50 disabled:opacity-50 text-slate-200 text-xs sm:text-sm font-bold cursor-pointer transition-colors"

@@ -61,6 +61,7 @@ interface HomeViewProps {
   onClearRestoredHandymanDraft?: () => void;
   onHandymanJobPosted?: (job: ServiceJobRequest) => void;
   onOpenBookings?: () => void;
+  freshHandymanFormSignal?: number;
 }
 
 interface WorkerDisplayCard {
@@ -93,6 +94,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onClearRestoredHandymanDraft,
   onHandymanJobPosted,
   onOpenBookings,
+  freshHandymanFormSignal,
 }) => {
   const isUr = language === 'ur';
   const activeCategory = SERVICE_CATEGORIES.find((c) => c.id === selectedCategoryId) || null;
@@ -152,6 +154,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
         onBookService={(service, cat) => onBookService(service, cat)}
         onJobPosted={onHandymanJobPosted}
         onOpenBookings={onOpenBookings}
+        freshFormSignal={freshHandymanFormSignal}
       />
     );
   }
