@@ -14,13 +14,13 @@ import {
   MapPin,
   Phone,
   RotateCcw,
+  Search,
   ShieldCheck,
   Upload,
   User,
   Wallet,
   X,
 } from 'lucide-react';
-import { formatAreaOptionLabel, LAHORE_AREA_OPTIONS } from '../data/services';
 import { auth, firebaseProjectId, googleProvider } from '../firebase';
 import {
   checkCnicAspectRatio,
@@ -34,6 +34,7 @@ import {
   WorkerPhotoKind,
 } from '../services/storageService';
 import { LanguageMode, ProviderSpecialty, UserProfile, WorkerProfile } from '../types';
+import { CUSTOM_BOOKING_AREA_MAX_LENGTH, HANDYMAN_ADDRESS_AREA_OPTIONS } from '../types/jobs';
 import { setStoredActiveRole } from '../utils/authSession';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import { playErrorBeep } from '../utils/sound';
@@ -141,19 +142,42 @@ function isValidPkMobileDigits(raw: string): boolean {
   return /^03\d{9}$/.test(raw.replace(/\D/g, ''));
 }
 
-const OTHER_AREA_VALUE = '__other__';
-const OTHER_AREA_LABEL = 'My Area Is Not Listed (Other)';
+const OTHER_AREA_VALUE = 'Other';
 const FRIENDLY_SUBMIT_ERROR =
   'Submit nahi ho saka. Dobara try karein ya WhatsApp par rabta karein.';
 const AREA_REQUIRED_ERROR = 'Pehle apna area select karein.';
 
-const LISTED_AREA_SET = new Set<string>(LAHORE_AREA_OPTIONS as readonly string[]);
+const LISTED_AREA_SET = new Set<string>(
+  HANDYMAN_ADDRESS_AREA_OPTIONS.filter((opt) => opt !== 'Other')
+);
+const LISTED_AREA_LOWER_MAP = new Map<string, string>(
+  HANDYMAN_ADDRESS_AREA_OPTIONS.filter((opt) => opt !== 'Other').map((opt) => [
+    opt.toLowerCase(),
+    opt,
+  ])
+);
 
 function splitSavedArea(rawArea?: string): { area: string; customArea: string } {
   const clean = (rawArea || '').trim();
   if (!clean) return { area: '', customArea: '' };
+  if (clean.toLowerCase() === 'other') return { area: 'Other', customArea: '' };
   if (LISTED_AREA_SET.has(clean)) return { area: clean, customArea: '' };
+  const matched = LISTED_AREA_LOWER_MAP.get(clean.toLowerCase());
+  if (matched) return { area: matched, customArea: '' };
   return { area: OTHER_AREA_VALUE, customArea: clean };
+}
+
+function getInlineAreaSuggestions(query: string): string[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return [];
+  const matches = HANDYMAN_ADDRESS_AREA_OPTIONS.filter(
+    (opt) => opt !== 'Other' && opt.toLowerCase().includes(q)
+  );
+  const limited = matches.slice(0, 5);
+  if (limited.length < 6 && !limited.includes('Other')) {
+    limited.push('Other');
+  }
+  return limited;
 }
 
 function sanitizeSubmitError(raw: unknown): string {
@@ -216,6 +240,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const initialAreaSplit = splitSavedArea(existingApplication?.area);
   const [area, setArea] = useState<string>(initialAreaSplit.area);
   const [customArea, setCustomArea] = useState<string>(initialAreaSplit.customArea);
+  const [areaSearchQuery, setAreaSearchQuery] = useState<string>('');
   const isSubmittingRef = useRef(false);
 
   const [cnicFrontFile, setCnicFrontFile] = useState<File | null>(null);
@@ -356,6 +381,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
 
     setSubmittedRecord(initialSubmittedRecord);
     setFieldErrors({});
+    setAreaSearchQuery('');
     setErrorMsg(externalError || '');
     setSetupHint('');
     setAuthStep(externalAuthStep || 'form');
@@ -889,8 +915,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     const resolvedArea = isOtherAreaSelected ? customArea.trim() : area.trim();
     if (!area.trim()) {
       nextErrors.area = AREA_REQUIRED_ERROR;
-    } else if (isOtherAreaSelected && !resolvedArea) {
+    } else if (isOtherAreaSelected && (!resolvedArea || resolvedArea.toLowerCase() === 'other')) {
       nextErrors.area = 'Apna area likhein.';
+    } else if (isOtherAreaSelected && resolvedArea.length < 2) {
+      nextErrors.area = 'Area ka naam kam az kam 2 harf ka hona chahiye.';
     }
 
     const hasFront = user
@@ -1576,75 +1604,123 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 )}
               </div>
 
-              {/* Select Area */}
+              {/* Select Area (matching customer booking search + list) */}
               <div id="provider-area-group">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-2">
-                  <MapPin className="w-4 h-4 text-[#D4AF37]" />
-                  <span>Select Area in Lahore *</span>
-                </span>
-                <div
-                  className={`grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl border p-2 transition-colors ${
-                    fieldErrors.area
-                      ? 'border-red-500 ring-1 ring-red-500/60 bg-red-950/15'
-                      : 'border-transparent bg-transparent'
-                  }`}
+                <label
+                  htmlFor="provider-area-search"
+                  className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-1.5"
                 >
-                  {LAHORE_AREA_OPTIONS.map((areaName) => {
-                    const active = area === areaName;
-                    return (
-                      <button
-                        key={areaName}
-                        type="button"
-                        onClick={() => {
-                          setArea(areaName);
-                          if (fieldErrors.area) {
-                            setFieldErrors((prev) => ({ ...prev, area: undefined }));
-                          }
-                        }}
-                        className={`h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center text-center leading-tight transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
-                            : 'bg-[#131620] border-white/15 text-white hover:border-[#D4AF37]'
-                        }`}
-                      >
-                        <span className="truncate">{formatAreaOptionLabel(areaName, language)}</span>
-                      </button>
-                    );
-                  })}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setArea(OTHER_AREA_VALUE);
-                      if (fieldErrors.area && customArea.trim()) {
-                        setFieldErrors((prev) => ({ ...prev, area: undefined }));
-                      }
-                    }}
-                    className={`col-span-2 sm:col-span-4 h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center text-center transition-colors cursor-pointer ${
-                      area === OTHER_AREA_VALUE
-                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
-                        : 'bg-[#131620] border-white/15 text-white hover:border-[#D4AF37]'
-                    }`}
-                  >
-                    <span className="truncate">{OTHER_AREA_LABEL}</span>
-                  </button>
+                  <MapPin className="w-4 h-4 text-[#D4AF37]" />
+                  <span>Area / Society in Lahore *</span>
+                </label>
+                <div className="relative mb-1.5">
+                  <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="provider-area-search"
+                    type="text"
+                    value={areaSearchQuery}
+                    onChange={(e) => setAreaSearchQuery(e.target.value)}
+                    placeholder="Area search karein (e.g. Ichhra)..."
+                    aria-label="Search area"
+                    autoComplete="off"
+                    className="w-full min-h-[40px] pl-8 pr-8 rounded-xl bg-[#0B0D13] border border-[#D4AF37]/25 text-xs sm:text-sm font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
+                  />
+                  {areaSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setAreaSearchQuery('')}
+                      aria-label="Clear area search"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
 
-                {/* Smooth height transition for Other Area text field */}
-                <div
-                  className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
-                    area === OTHER_AREA_VALUE
-                      ? 'grid-rows-[1fr] opacity-100 mt-2.5'
-                      : 'grid-rows-[0fr] opacity-0 mt-0'
+                {(() => {
+                  const suggestions = getInlineAreaSuggestions(areaSearchQuery);
+                  if (suggestions.length === 0) return null;
+                  return (
+                    <div
+                      role="listbox"
+                      aria-label="Matching Lahore areas"
+                      className="mb-1.5 rounded-xl bg-[#131620] border border-[#D4AF37]/45 overflow-hidden shadow-lg"
+                    >
+                      {suggestions.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          role="option"
+                          aria-selected={area === opt}
+                          onClick={() => {
+                            setArea(opt);
+                            if (opt !== OTHER_AREA_VALUE) {
+                              setCustomArea('');
+                            }
+                            setAreaSearchQuery('');
+                            if (fieldErrors.area && (opt !== OTHER_AREA_VALUE || customArea.trim())) {
+                              setFieldErrors((prev) => ({ ...prev, area: undefined }));
+                            }
+                          }}
+                          className={`w-full px-3.5 py-2.5 text-left text-xs font-semibold flex items-center justify-between gap-2 border-b border-white/10 last:border-b-0 cursor-pointer transition-colors ${
+                            area === opt
+                              ? 'bg-[#D4AF37]/20 text-[#F4E4B0]'
+                              : 'text-white hover:bg-[#D4AF37]/15'
+                          }`}
+                        >
+                          <span>{opt === 'Other' ? 'Other (apna area khud likhein)' : opt}</span>
+                          {area === opt && <CheckCircle2 className="w-3.5 h-3.5 text-[#D4AF37]" />}
+                        </button>
+                      ))}
+                    </div>
+                  );
+                })()}
+
+                <select
+                  id="provider-area-select"
+                  value={area}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setArea(nextVal);
+                    if (nextVal !== OTHER_AREA_VALUE) {
+                      setCustomArea('');
+                    }
+                    if (fieldErrors.area && nextVal && (nextVal !== OTHER_AREA_VALUE || customArea.trim())) {
+                      setFieldErrors((prev) => ({ ...prev, area: undefined }));
+                    }
+                  }}
+                  aria-label="Select Area / Society"
+                  className={`w-full min-h-[46px] px-3.5 rounded-xl bg-[#131620] border text-sm font-semibold text-white focus:outline-none transition-colors ${
+                    fieldErrors.area && area !== OTHER_AREA_VALUE
+                      ? 'border-red-500 ring-1 ring-red-500/60 focus:border-red-500'
+                      : 'border-[#D4AF37]/30 focus:border-[#D4AF37]'
                   }`}
-                  aria-hidden={area !== OTHER_AREA_VALUE}
                 >
-                  <div className="overflow-hidden">
+                  <option value="">Select Area / Society</option>
+                  {(() => {
+                    const q = areaSearchQuery.trim().toLowerCase();
+                    const filtered = HANDYMAN_ADDRESS_AREA_OPTIONS.filter((opt) => {
+                      if (opt === 'Other') return true;
+                      if (opt === area) return true;
+                      if (!q) return true;
+                      return opt.toLowerCase().includes(q);
+                    });
+                    return filtered.map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ));
+                  })()}
+                </select>
+
+                {area === OTHER_AREA_VALUE && (
+                  <div className="mt-2.5">
                     <label
                       htmlFor="provider-custom-area"
                       className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-1.5"
                     >
                       <MapPin className="w-4 h-4 text-[#D4AF37]" />
-                      <span>Enter Your Area *</span>
+                      <span>Apna Area Likhein *</span>
                     </label>
                     <p className="text-[11px] text-slate-400 mb-1.5">
                       Agar aapka ilaka oopar list me nahi hai to yahan likhein.
@@ -1653,11 +1729,11 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                       id="provider-custom-area"
                       type="text"
                       autoComplete="off"
-                      tabIndex={area === OTHER_AREA_VALUE ? 0 : -1}
+                      maxLength={CUSTOM_BOOKING_AREA_MAX_LENGTH}
                       value={customArea}
                       onChange={(e) => {
                         setCustomArea(e.target.value);
-                        if (fieldErrors.area && e.target.value.trim()) {
+                        if (fieldErrors.area && e.target.value.trim().length >= 2) {
                           setFieldErrors((prev) => ({ ...prev, area: undefined }));
                         }
                       }}
@@ -1666,11 +1742,11 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                       className={`w-full h-[48px] px-3.5 py-2.5 rounded-xl border bg-[#131620] text-base text-white placeholder:text-slate-500 focus:outline-none transition-colors ${
                         fieldErrors.area && area === OTHER_AREA_VALUE
                           ? 'border-red-500 ring-1 ring-red-500/60 focus:border-red-500'
-                          : 'border-white/20 focus:border-[#D4AF37]'
+                          : 'border-[#D4AF37]/40 focus:border-[#D4AF37]'
                       }`}
                     />
                   </div>
-                </div>
+                )}
 
                 <div className="min-h-[22px] mt-1">
                   {fieldErrors.area && (

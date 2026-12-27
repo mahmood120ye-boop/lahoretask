@@ -1654,10 +1654,10 @@ service cloud.firestore {
       allow delete: if isValidId(jobId) && (
         isAdmin() ||
         (isCustomerOwnerOfJob(existing()) &&
-          existing().get('acceptedPartnerUid', '') in ['', null] &&
-          existing().get('workerId', '') in ['', null] &&
-          existing().get('bidsCount', 0) == 0 &&
-          existing().get('status', '') in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids', 'cancelled'])
+          (!('acceptedPartnerUid' in existing()) || existing().acceptedPartnerUid == null || existing().acceptedPartnerUid == '') &&
+          (!('workerId' in existing()) || existing().workerId == null || existing().workerId == '') &&
+          (!('bidsCount' in existing()) || existing().bidsCount == null || existing().bidsCount == 0) &&
+          existing().get('status', 'open_for_bids') in ['open_for_bids', 'Pending', 'pending', 'open', 'Open', 'Open for Bids', 'cancelled', 'Cancelled'])
       );
 
       // Private address & customerPhone subcollection (enforces privacy during bidding)

@@ -2,7 +2,6 @@ import { isOpenForBidsStatus, ServiceJobRequest } from '../types/jobs';
 import {
   doesWorkerSkillMatchJob,
   getJobCategoryDisplayName,
-  isWorkerAreaNearJob,
 } from '../utils/handymanAutoDetect';
 import { playNewWorkerSound } from '../utils/sound';
 
@@ -25,15 +24,14 @@ export interface TaskNotificationDecision {
 
 /**
  * Determines whether a worker should receive a free in-app push/sound alert for a task:
- * 1) Skill match + near area -> Immediate alert.
- * 2) Skill match + far area -> Feed only, then alert after 15 minutes if ZERO bids received.
- * 3) Different skill -> Feed only (locked), NEVER alert.
+ * 1) Skill match (any area in Lahore) -> Immediate alert.
+ * 2) Different skill -> Never alert.
  */
 export function evaluateTaskAlertForWorker(
   job: ServiceJobRequest,
   workerSpecialty: string | undefined,
-  workerArea: string | undefined,
-  nowMs = Date.now()
+  _workerArea: string | undefined,
+  _nowMs = Date.now()
 ): TaskNotificationDecision {
   const skillMatches = doesWorkerSkillMatchJob(
     workerSpecialty,
@@ -48,28 +46,9 @@ export function evaluateTaskAlertForWorker(
     };
   }
 
-  const isNear = isWorkerAreaNearJob(workerArea, job.lahoreArea);
-  if (isNear) {
-    return {
-      shouldAlertNow: true,
-      reason: 'near_match',
-      isEscalatedFar: false,
-    };
-  }
-
-  const ageMs = nowMs - new Date(job.createdAt).getTime();
-  const hasNoBids = (job.bidsCount || 0) === 0;
-  if (hasNoBids && ageMs >= FAR_AREA_ESCALATION_AFTER_MINUTES * 60 * 1000) {
-    return {
-      shouldAlertNow: true,
-      reason: 'far_escalated_15m',
-      isEscalatedFar: true,
-    };
-  }
-
   return {
-    shouldAlertNow: false,
-    reason: 'far_waiting',
+    shouldAlertNow: true,
+    reason: 'near_match',
     isEscalatedFar: false,
   };
 }
