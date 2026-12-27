@@ -100,11 +100,25 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   // Action busy state for accept/reject
   const [actionBusyMessageId, setActionBusyMessageId] = useState<string | null>(null);
 
-  // Instant inline 20% Escrow payment state inside chat (NO Admin approval needed)
+  // Inline 20% Escrow payment submission state inside chat (Admin verification required)
   const [inlinePayMethod, setInlinePayMethod] = useState<'JazzCash' | 'EasyPaisa'>('JazzCash');
   const [inlineTid, setInlineTid] = useState('');
   const [payingInline, setPayingInline] = useState(false);
+  const [submittedTxnInSession, setSubmittedTxnInSession] = useState(false);
   const [copiedWallet, setCopiedWallet] = useState(false);
+
+  useEffect(() => {
+    setSubmittedTxnInSession(false);
+  }, [job.jobId]);
+
+  useEffect(() => {
+    if (job.escrowStatus === 'not_funded') {
+      setSubmittedTxnInSession(false);
+    }
+  }, [job.escrowStatus]);
+
+  const isAwaitingVerification =
+    job.escrowStatus === 'awaiting_verification' || submittedTxnInSession;
 
   const isEscrowConfirmed =
     job.escrowStatus === 'held_in_escrow' ||
@@ -351,8 +365,8 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
       onJobUpdated?.(updatedJob);
       setSuccessMsg(
         isUr
-          ? 'Offer qubool ho gayi! Neeche 20% Escrow TXN ID darj kar ke foran confirm karein.'
-          : 'Offer accepted! Enter your JazzCash/EasyPaisa TXN ID below to confirm instantly.'
+          ? 'Aap ne offer accept kar liya hai! Neeche 20% advance payment ki TXN ID submit karein.'
+          : 'Aap ne offer accept kar liya hai! Enter your 20% advance TXN ID below.'
       );
       window.setTimeout(() => setSuccessMsg(''), 6000);
     } catch (err) {
@@ -363,6 +377,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   };
 
   const handleInlineInstantPay = async () => {
+    if (payingInline || isAwaitingVerification) return;
     const cleanTid = inlineTid.trim();
     if (cleanTid.length < 4) {
       setErrorMsg(
@@ -380,15 +395,16 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
         paymentMethod: inlinePayMethod,
         transactionId: cleanTid,
       });
+      setSubmittedTxnInSession(true);
       onJobUpdated?.(updatedJob);
       setInlineTid('');
       setSuccessMsg(
         isUr
-          ? 'Booking Confirmed! Aapke partner ko notification bhej di gayi hai.'
-          : 'Booking Confirmed! Your partner has been notified immediately.'
+          ? 'Payment Verification Pending! Admin TXN ID verify karne ke baad booking confirm hogi.'
+          : 'Payment Verification Pending! Booking will confirm after Admin verifies your TXN ID.'
       );
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to confirm payment.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to submit payment TXN.');
     } finally {
       setPayingInline(false);
     }
@@ -556,10 +572,34 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
 
               // System message
               if (msg.senderRole === 'system' || msg.type === 'system') {
+                const sysAmt = job.agreedAmount || job.partnerRate || job.baseBidAmount || 0;
+                const sysAdv = computeHandymanEscrowAdvance(sysAmt);
+                let displaySysText = msg.text;
+                if (
+                  msg.text.includes('Customer accepted your rate') ||
+                  msg.text.includes('paid via escrow')
+                ) {
+                  displaySysText =
+                    currentUserRole === 'customer'
+                      ? sysAmt > 0
+                        ? `Aap ne offer accept kar liya hai. Rs. ${sysAdv.advance20Online} advance mil gaya, baqi Rs. ${sysAdv.remaining80AfterWork} kaam ke baad.`
+                        : 'Aap ne offer accept kar liya hai.'
+                      : sysAmt > 0
+                      ? `Booking Confirmed! Rs. ${sysAdv.advance20Online} advance mil gaya, baqi Rs. ${sysAdv.remaining80AfterWork} kaam ke baad.`
+                      : 'Booking Confirmed!';
+                } else if (
+                  currentUserRole === 'customer' &&
+                  msg.text.includes('confirm instantly')
+                ) {
+                  displaySysText =
+                    sysAmt > 0
+                      ? `Aap ne offer accept kar liya hai (${formatPKR(sysAmt)}) — 20% advance (${formatPKR(sysAdv.advance20Online)}) payment jama karein.`
+                      : 'Aap ne offer accept kar liya hai.';
+                }
                 return (
                   <div key={msg.messageId} className="flex justify-center my-2">
                     <div className="max-w-[90%] rounded-xl px-3 py-1.5 bg-[#171C2B] border border-white/10 text-center text-[11px] text-[#E5C76B] font-medium leading-relaxed">
-                      {msg.text}
+                      {displaySysText}
                     </div>
                   </div>
                 );
@@ -674,95 +714,193 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                         </div>
                       )}
 
-                      {/* If customer accepted this offer and not yet paid, prompt instant inline payment */}
-                      {currentUserRole === 'customer' && isAccepted && !isEscrowConfirmed && (
-                        <div className="pt-1 space-y-2">
-                          <div className="rounded-xl bg-[#0A0D14] border border-[#D4AF37]/40 p-3 space-y-2.5 text-xs">
-                            <div className="flex items-center justify-between gap-2">
-                              <span className="font-bold text-[#F4E4B0]">
-                                Pay 20% Escrow:{' '}
-                                {formatPKR(
-                                  computeHandymanEscrowAdvance(msg.offerAmount || 0).advance20Online
-                                )}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(ADMIN_CONTACT_PHONE).catch(() => {});
-                                  setCopiedWallet(true);
-                                  window.setTimeout(() => setCopiedWallet(false), 2500);
-                                }}
-                                className="px-2 py-1 rounded-lg bg-[#181D2B] border border-[#D4AF37]/40 text-[#E5C76B] font-bold cursor-pointer"
-                              >
-                                {copiedWallet ? 'Copied!' : `Copy ${ADMIN_CONTACT_PHONE}`}
-                              </button>
-                            </div>
-                            <div className="grid grid-cols-2 gap-2">
-                              {(['JazzCash', 'EasyPaisa'] as const).map((method) => (
-                                <button
-                                  key={method}
-                                  type="button"
-                                  onClick={() => setInlinePayMethod(method)}
-                                  className={`min-h-[38px] rounded-lg font-extrabold cursor-pointer border ${
-                                    inlinePayMethod === method
-                                      ? method === 'JazzCash'
-                                        ? 'bg-[#D91E18] text-white border-white/30'
-                                        : 'bg-[#00A859] text-white border-white/30'
-                                      : 'bg-[#121622] text-slate-300 border-white/15'
-                                  }`}
-                                >
-                                  {method}
-                                </button>
-                              ))}
-                            </div>
-                            <input
-                              type="text"
-                              maxLength={60}
-                              value={inlineTid}
-                              onChange={(e) => setInlineTid(e.target.value)}
-                              placeholder={
-                                isUr
-                                  ? 'JazzCash/EasyPaisa TXN ID likhein'
-                                  : 'Enter JazzCash/EasyPaisa TXN ID'
-                              }
-                              className="w-full min-h-[42px] px-3 rounded-lg bg-[#121622] border border-white/20 text-white placeholder:text-slate-500 text-xs focus:outline-none focus:border-[#D4AF37]"
-                            />
-                            <button
-                              type="button"
-                              disabled={payingInline}
-                              onClick={() => void handleInlineInstantPay()}
-                              className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.99] transition-all"
-                            >
-                              {payingInline ? (
-                                <Loader2 className="w-5 h-5 animate-spin" />
-                              ) : (
-                                <CheckCircle2 className="w-5 h-5" />
-                              )}
-                              <span>
-                                {payingInline
-                                  ? isUr
-                                    ? 'Confirm ho raha hai...'
-                                    : 'Confirming...'
-                                  : isUr
-                                  ? '✅ Pay & Confirm Instantly'
-                                  : '✅ Pay & Confirm Instantly'}
-                              </span>
-                            </button>
-                            {onOpenPayment && (
-                              <button
-                                type="button"
-                                onClick={() => onOpenPayment(job)}
-                                className="w-full py-1.5 text-[11px] font-bold text-[#E5C76B] hover:underline cursor-pointer inline-flex items-center justify-center gap-1"
-                              >
-                                <Wallet className="w-3.5 h-3.5" />
-                                <span>{isUr ? 'Booking Card Par Pay Karein' : 'Or pay from Booking Card'}</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      )}
+                      {/* Payment Breakdown & TXN Submission for Customer after accepting offer */}
+                      {currentUserRole === 'customer' && isAccepted && !isEscrowConfirmed && (() => {
+                        const offerAdv = computeHandymanEscrowAdvance(msg.offerAmount || 0);
+                        return (
+                          <div className="pt-1 space-y-2">
+                            <div className="rounded-xl bg-[#0A0D14] border border-[#D4AF37]/40 p-3 space-y-2.5 text-xs">
+                              <div className="rounded-lg bg-[#131620] border border-white/10 p-2.5 space-y-1.5 tabular-nums">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-slate-300 font-semibold">Total Rate:</span>
+                                  <span className="text-white font-extrabold">
+                                    {formatPKR(offerAdv.totalAmount)}
+                                  </span>
+                                </div>
+                                <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                  <span className="text-[#F4E4B0] font-bold">
+                                    Abhi advance dein:
+                                    <span className="block text-[10px] font-normal text-slate-400">
+                                      (20%, booking pakki karne ke liye)
+                                    </span>
+                                  </span>
+                                  <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                                    {formatPKR(offerAdv.advance20Online)}
+                                  </span>
+                                </div>
+                                <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                  <span className="text-emerald-300 font-bold">
+                                    Kaam ke baad dein:
+                                    <span className="block text-[10px] font-normal text-slate-400">
+                                      (80%, partner ko kaam khatam honay par)
+                                    </span>
+                                  </span>
+                                  <span className="text-emerald-400 font-extrabold shrink-0">
+                                    {formatPKR(offerAdv.remaining80AfterWork)}
+                                  </span>
+                                </div>
+                              </div>
 
-                      {/* For worker viewing their offer */}
+                              {isAwaitingVerification ? (
+                                <div className="space-y-2 pt-1">
+                                  <div className="rounded-lg bg-amber-950/50 border border-amber-400/50 p-2.5 text-amber-200 space-y-1">
+                                    <p className="font-extrabold">Payment Verification Pending</p>
+                                    <p className="text-[11px] text-amber-100/90">
+                                      {job.escrowTransactionId
+                                        ? `TXN ID (${job.escrowTransactionId}) jama ho gaya hai. Admin verification ke baad booking confirm hogi.`
+                                        : 'Aapki TXN ID jama ho gayi hai. Admin verification ke baad booking confirm hogi.'}
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled
+                                    className="w-full min-h-[46px] px-4 rounded-xl bg-slate-800 border border-amber-500/40 text-amber-200 font-extrabold text-xs inline-flex items-center justify-center gap-2 opacity-75 cursor-not-allowed"
+                                  >
+                                    <CheckCircle2 className="w-4 h-4 text-amber-300" />
+                                    <span>Payment Verification Pending</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <>
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-[#F4E4B0]">
+                                      Abhi bhejein: {formatPKR(offerAdv.advance20Online)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        navigator.clipboard?.writeText(ADMIN_CONTACT_PHONE).catch(() => {});
+                                        setCopiedWallet(true);
+                                        window.setTimeout(() => setCopiedWallet(false), 2500);
+                                      }}
+                                      className="px-2 py-1 rounded-lg bg-[#181D2B] border border-[#D4AF37]/40 text-[#E5C76B] font-bold cursor-pointer"
+                                    >
+                                      {copiedWallet ? 'Copied!' : `Copy ${ADMIN_CONTACT_PHONE}`}
+                                    </button>
+                                  </div>
+                                  <div className="grid grid-cols-2 gap-2">
+                                    {(['JazzCash', 'EasyPaisa'] as const).map((method) => (
+                                      <button
+                                        key={method}
+                                        type="button"
+                                        onClick={() => setInlinePayMethod(method)}
+                                        className={`min-h-[38px] rounded-lg font-extrabold cursor-pointer border ${
+                                          inlinePayMethod === method
+                                            ? method === 'JazzCash'
+                                              ? 'bg-[#D91E18] text-white border-white/30'
+                                              : 'bg-[#00A859] text-white border-white/30'
+                                            : 'bg-[#121622] text-slate-300 border-white/15'
+                                        }`}
+                                      >
+                                        {method}
+                                      </button>
+                                    ))}
+                                  </div>
+                                  <input
+                                    type="text"
+                                    maxLength={60}
+                                    value={inlineTid}
+                                    onChange={(e) => setInlineTid(e.target.value)}
+                                    placeholder={
+                                      isUr
+                                        ? 'JazzCash/EasyPaisa TXN ID likhein'
+                                        : 'Enter JazzCash/EasyPaisa TXN ID'
+                                    }
+                                    className="w-full min-h-[42px] px-3 rounded-lg bg-[#121622] border border-white/20 text-white placeholder:text-slate-500 text-xs focus:outline-none focus:border-[#D4AF37]"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={payingInline || isAwaitingVerification}
+                                    onClick={() => void handleInlineInstantPay()}
+                                    className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.99] transition-all"
+                                  >
+                                    {payingInline ? (
+                                      <Loader2 className="w-5 h-5 animate-spin" />
+                                    ) : (
+                                      <CheckCircle2 className="w-5 h-5" />
+                                    )}
+                                    <span>
+                                      {payingInline
+                                        ? isUr
+                                          ? 'Submit ho raha hai...'
+                                          : 'Submitting...'
+                                        : isUr
+                                        ? 'TXN ID Submit Karein'
+                                        : 'Submit Payment TXN'}
+                                    </span>
+                                  </button>
+                                  {onOpenPayment && (
+                                    <button
+                                      type="button"
+                                      onClick={() => onOpenPayment(job)}
+                                      className="w-full py-1.5 text-[11px] font-bold text-[#E5C76B] hover:underline cursor-pointer inline-flex items-center justify-center gap-1"
+                                    >
+                                      <Wallet className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Payment yahan se kar dein, ya Bookings mein ja kar bhi kar sakte hain</span>
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
+
+                      {/* For partner viewing accepted offer: show same dynamic breakdown */}
+                      {currentUserRole === 'partner' && isAccepted && (() => {
+                        const offerAdv = computeHandymanEscrowAdvance(msg.offerAmount || 0);
+                        return (
+                          <div className="rounded-xl bg-[#0A0D14] border border-emerald-500/35 p-3 space-y-1.5 text-xs tabular-nums">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-slate-300 font-semibold">Total Rate:</span>
+                              <span className="text-white font-extrabold">
+                                {formatPKR(offerAdv.totalAmount)}
+                              </span>
+                            </div>
+                            <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                              <span className="text-[#F4E4B0] font-bold">
+                                Abhi advance dein:
+                                <span className="block text-[10px] font-normal text-slate-400">
+                                  (20%, booking pakki karne ke liye)
+                                </span>
+                              </span>
+                              <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                                {formatPKR(offerAdv.advance20Online)}
+                              </span>
+                            </div>
+                            <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                              <span className="text-emerald-300 font-bold">
+                                Kaam ke baad dein:
+                                <span className="block text-[10px] font-normal text-slate-400">
+                                  (80%, partner ko kaam khatam honay par)
+                                </span>
+                              </span>
+                              <span className="text-emerald-400 font-extrabold shrink-0">
+                                {formatPKR(offerAdv.remaining80AfterWork)}
+                              </span>
+                            </div>
+                            <p className="text-[11px] font-bold text-amber-200 pt-1">
+                              {isEscrowConfirmed
+                                ? `Rs. ${offerAdv.advance20Online} advance mil gaya, baqi Rs. ${offerAdv.remaining80AfterWork} kaam ke baad.`
+                                : isAwaitingVerification
+                                ? 'Payment Verification Pending (Admin verification jaari hai)'
+                                : 'Customer offer accept kar chuka hai — 20% advance payment ka intezar hai.'}
+                            </p>
+                          </div>
+                        );
+                      })()}
+
+                      {/* For worker viewing their pending offer */}
                       {currentUserRole === 'partner' && isPending && (
                         <div className="text-center text-xs text-amber-300/90 py-1 font-medium">
                           Offer sent to customer. Awaiting customer acceptance.

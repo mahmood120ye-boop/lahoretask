@@ -421,8 +421,8 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
             </select>
             <p className="mt-1 text-[11px] text-[#F4E4B0]/90 font-semibold">
               {isUr
-                ? 'Final rate partner ke sath in-app chat offer se tay hoga aur payment par foran confirm hoga'
-                : 'Final rate is agreed via in-app chat offer and auto-confirms instantly upon payment'}
+                ? 'Final rate partner ke sath in-app chat offer se tay hoga aur 20% advance verify hone par booking confirm hogi'
+                : 'Final rate is agreed via in-app chat offer and confirms once 20% advance payment is verified'}
             </p>
           </div>
 

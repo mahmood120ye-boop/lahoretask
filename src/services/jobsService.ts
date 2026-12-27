@@ -2513,11 +2513,10 @@ export async function customerAcceptPartnerRate(
 
 /**
  * Customer submits payment TXN ID after accepting a worker's offer or rate:
- * Instant Auto-Confirm (NO Admin approval needed):
- * - Updates job status to 'escrow_confirmed' and escrowStatus to 'held_in_escrow'
- * - Persists workerId, workerName, and workerPhone
- * - Unlocks private/escrow_details and ensures private/otp exists
- * - Posts system message in chat: "Customer accepted your rate and paid"
+ * - Moves job status to 'bid_accepted_awaiting_escrow' and escrowStatus to 'awaiting_verification'
+ * - Never sets 'escrow_confirmed' / 'held_in_escrow' directly (Admin verification confirms booking)
+ * - Persists payment method, TXN ID, and dynamic 20% advance / 80% remaining amounts
+ * - Posts pending-verification system message in chat
  */
 export async function customerSubmitEscrowPayment(input: {
   job: ServiceJobRequest;
@@ -2526,6 +2525,12 @@ export async function customerSubmitEscrowPayment(input: {
 }): Promise<ServiceJobRequest> {
   if (typeof auth.authStateReady === 'function') {
     await auth.authStateReady();
+  }
+  if (
+    input.job.escrowStatus === SERVICE_JOB_ESCROW_STATUS.AWAITING_VERIFICATION &&
+    input.job.escrowTransactionId
+  ) {
+    throw new Error('Payment Verification Pending — TXN ID already submitted.');
   }
   const cleanTid = input.transactionId.trim();
   if (cleanTid.length < 4) {
@@ -2542,8 +2547,8 @@ export async function customerSubmitEscrowPayment(input: {
   const nowIso = new Date().toISOString();
 
   const fields: Record<string, unknown> = {
-    status: SERVICE_JOB_STATUS.ESCROW_CONFIRMED,
-    escrowStatus: SERVICE_JOB_ESCROW_STATUS.HELD_IN_ESCROW,
+    status: SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
+    escrowStatus: SERVICE_JOB_ESCROW_STATUS.AWAITING_VERIFICATION,
     paymentMethod: input.paymentMethod,
     escrowTransactionId: cleanTid.slice(0, 60),
     escrowPaidAt: nowIso,
@@ -2591,42 +2596,15 @@ export async function customerSubmitEscrowPayment(input: {
     input.job.jobId,
     fields,
     mask,
-    'Auto-confirm escrow payment',
+    'Submit escrow payment TXN for verification',
     input.job.sourceDatabaseId || firestoreDatabaseId
   );
 
-  // Best-effort ensure private/otp, private/escrow_details, and chat system confirmation
+  // Best-effort post verification-pending chat notice (do NOT unlock OTP/address before Admin verifies)
   try {
-    const batch = writeBatch(db);
-    const otpRef = doc(db, 'service_job_requests', input.job.jobId, 'private', 'otp');
-    const otpSnap = await getDoc(otpRef).catch(() => null);
-    if (!otpSnap || !otpSnap.exists()) {
-      batch.set(otpRef, {
-        jobId: input.job.jobId,
-        startOtp: generateFourDigitOtp(),
-        completeOtp: generateFourDigitOtp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-    const escrowRef = doc(db, 'service_job_requests', input.job.jobId, 'private', 'escrow_details');
-    const fallbackAddr = (input.job.fullAddress || input.job.address || input.job.lahoreArea || 'Lahore').trim();
-    const fallbackPhone = (input.job.customerPhone || input.job.phone || '').trim();
-    batch.set(
-      escrowRef,
-      {
-        jobId: input.job.jobId,
-        area: (input.job.lahoreArea || 'Lahore').slice(0, 60),
-        address: fallbackAddr.slice(0, 200),
-        fullAddress: fallbackAddr.slice(0, 200),
-        ...(fallbackPhone ? { customerPhone: fallbackPhone.slice(0, 30) } : {}),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
-
     const senderUid = auth.currentUser?.uid || input.job.customerUid || 'system';
     const sysMsgId = `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    batch.set(doc(db, 'service_job_requests', input.job.jobId, 'chat_messages', sysMsgId), {
+    await setDoc(doc(db, 'service_job_requests', input.job.jobId, 'chat_messages', sysMsgId), {
       messageId: sysMsgId,
       jobId: input.job.jobId,
       senderUid,
@@ -2634,14 +2612,12 @@ export async function customerSubmitEscrowPayment(input: {
       senderDisplayName: 'LahoreTask System',
       type: 'system',
       ...(workerId ? { partnerUid: workerId } : {}),
-      text: 'Customer accepted your rate and paid',
+      text: `Payment Verification Pending — TXN ID ${cleanTid.slice(0, 60)} (${input.paymentMethod}) jama ho gaya hai (${formatPKR(escrowSplit.advance20Online)} advance). Admin verification ke baad booking confirm hogi.`,
       wasRedacted: false,
       createdAt: serverTimestamp(),
     });
-
-    await batch.commit();
   } catch (sideErr) {
-    console.warn('[customerSubmitEscrowPayment] Post-confirm artifacts note:', sideErr);
+    console.warn('[customerSubmitEscrowPayment] Chat notice skipped:', sideErr);
   }
 
   return updated;
@@ -2748,36 +2724,106 @@ export function subscribeBidsForJob(
   jobId: string,
   onData: (bids: ServiceJobBid[]) => void
 ): Unsubscribe {
-  const q = query(collection(db, 'service_job_requests', jobId, 'bids'));
-  return onSnapshot(
-    q,
+  let bidDocs: ServiceJobBid[] = [];
+  let chatOfferDocs: ServiceJobBid[] = [];
+
+  const emitMerged = () => {
+    const byId = new Map<string, ServiceJobBid>();
+    for (const b of bidDocs) {
+      byId.set(b.bidId, b);
+    }
+    for (const c of chatOfferDocs) {
+      if (!byId.has(c.bidId)) {
+        byId.set(c.bidId, c);
+      }
+    }
+    const merged = Array.from(byId.values()).sort(
+      (a, b) => a.bidAmount - b.bidAmount
+    );
+    onData(merged);
+  };
+
+  const bidsQuery = query(collection(db, 'service_job_requests', jobId, 'bids'));
+  const unsubBids = onSnapshot(
+    bidsQuery,
     (snap) => {
-      const list = snap.docs
+      bidDocs = snap.docs.map((d) => {
+        const data = d.data() as Record<string, unknown>;
+        return {
+          bidId: String(data.bidId || d.id),
+          jobId: String(data.jobId || jobId),
+          partnerUid: String(data.partnerUid || ''),
+          partnerFirstName: String(data.partnerFirstName || 'Partner'),
+          partnerDisplayName: String(data.partnerDisplayName || 'Verified Partner'),
+          partnerVerified: Boolean(data.partnerVerified),
+          partnerRating: typeof data.partnerRating === 'number' ? data.partnerRating : 5,
+          partnerReviewsCount:
+            typeof data.partnerReviewsCount === 'number' ? data.partnerReviewsCount : 0,
+          bidAmount: Number(data.bidAmount || 0),
+          visitTime: String(data.visitTime || ''),
+          note: String(data.note || ''),
+          status: (data.status as ServiceJobBid['status']) || 'pending',
+          createdAt: toIso(data.createdAt),
+          updatedAt: toIso(data.updatedAt),
+        };
+      });
+      emitMerged();
+    },
+    () => {
+      bidDocs = [];
+      emitMerged();
+    }
+  );
+
+  const chatQuery = query(collection(db, 'service_job_requests', jobId, 'chat_messages'));
+  const unsubChat = onSnapshot(
+    chatQuery,
+    (snap) => {
+      chatOfferDocs = snap.docs
+        .filter((d) => (d.data() as Record<string, unknown>).type === 'offer')
         .map((d) => {
           const data = d.data() as Record<string, unknown>;
+          const offerStatus = String(data.offerStatus || 'pending');
+          const mappedStatus: ServiceJobBid['status'] =
+            offerStatus === 'accepted' || offerStatus === 'rejected' || offerStatus === 'expired'
+              ? (offerStatus as ServiceJobBid['status'])
+              : 'pending';
+          const visitParts = [
+            typeof data.workerSpecialty === 'string' ? data.workerSpecialty : '',
+            typeof data.workerArea === 'string' ? data.workerArea : '',
+          ].filter(Boolean);
+          const pName = String(
+            data.workerName || data.senderDisplayName || 'Verified Partner'
+          );
           return {
-            bidId: String(data.bidId || d.id),
+            bidId: String(data.messageId || d.id),
             jobId: String(data.jobId || jobId),
-            partnerUid: String(data.partnerUid || ''),
-            partnerFirstName: String(data.partnerFirstName || 'Partner'),
-            partnerDisplayName: String(data.partnerDisplayName || 'Verified Partner'),
-            partnerVerified: Boolean(data.partnerVerified),
-            partnerRating: typeof data.partnerRating === 'number' ? data.partnerRating : 5,
-            partnerReviewsCount:
-              typeof data.partnerReviewsCount === 'number' ? data.partnerReviewsCount : 0,
-            bidAmount: Number(data.bidAmount || 0),
-            visitTime: String(data.visitTime || ''),
-            note: String(data.note || ''),
-            status: (data.status as ServiceJobBid['status']) || 'pending',
+            partnerUid: String(data.partnerUid || data.senderUid || ''),
+            partnerFirstName: extractFirstNameOnly(pName, 'Partner').slice(0, 32),
+            partnerDisplayName: pName,
+            partnerVerified: true,
+            partnerRating: Number(data.workerRating) || 5,
+            partnerReviewsCount: 0,
+            bidAmount: Number(data.offerAmount || 0),
+            visitTime: visitParts.join(' · ') || 'In-App Offer',
+            note: String(data.text || ''),
+            status: mappedStatus,
             createdAt: toIso(data.createdAt),
-            updatedAt: toIso(data.updatedAt),
+            updatedAt: toIso(data.createdAt),
           };
-        })
-        .sort((a, b) => a.bidAmount - b.bidAmount);
-      onData(list);
+        });
+      emitMerged();
     },
-    () => onData([])
+    () => {
+      chatOfferDocs = [];
+      emitMerged();
+    }
   );
+
+  return () => {
+    unsubBids();
+    unsubChat();
+  };
 }
 
 /**
@@ -2833,6 +2879,29 @@ export async function customerAcceptBid(
   if (typeof auth.authStateReady === 'function') {
     await auth.authStateReady();
   }
+  const bidRef = doc(db, 'service_job_requests', job.jobId, 'bids', bid.bidId);
+  const bidSnap = await getDoc(bidRef).catch(() => null);
+  if (!bidSnap || !bidSnap.exists()) {
+    const chatOfferSnap = await getDoc(
+      doc(db, 'service_job_requests', job.jobId, 'chat_messages', bid.bidId)
+    ).catch(() => null);
+    const workerPhone =
+      chatOfferSnap && chatOfferSnap.exists()
+        ? typeof (chatOfferSnap.data() as Record<string, unknown>).workerPhone === 'string'
+          ? String((chatOfferSnap.data() as Record<string, unknown>).workerPhone)
+          : undefined
+        : undefined;
+    await customerAcceptJobChatOffer({
+      job,
+      messageId: bid.bidId,
+      partnerUid: bid.partnerUid,
+      partnerName: bid.partnerDisplayName,
+      partnerPhone: workerPhone,
+      amount: bid.bidAmount,
+    });
+    return;
+  }
+
   const lockExpiresAt = new Date(
     Date.now() + BID_LOCK_DURATION_MINUTES * 60 * 1000
   ).toISOString();
@@ -2840,12 +2909,13 @@ export async function customerAcceptBid(
   const escrowSplit = computeHandymanEscrowAdvance(bid.bidAmount);
 
   const batch = writeBatch(db);
-  batch.update(doc(db, 'service_job_requests', job.jobId, 'bids', bid.bidId), {
+  batch.update(bidRef, {
     status: 'accepted',
     updatedAt: serverTimestamp(),
   });
   batch.update(doc(db, 'service_job_requests', job.jobId), {
-    status: 'Confirmed',
+    status: SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
+    escrowStatus: SERVICE_JOB_ESCROW_STATUS.NOT_FUNDED,
     acceptedBidId: bid.bidId,
     acceptedPartnerUid: bid.partnerUid,
     acceptedPartnerName: bid.partnerDisplayName,
@@ -2903,10 +2973,9 @@ export async function customerAcceptBid(
 }
 
 /**
- * Customer confirms 20% Escrow Advance Payment (Manual TID via JazzCash / EasyPaisa).
- * Instant Auto-Confirm (NO Admin approval needed):
- * Moves status -> 'escrow_confirmed' and escrowStatus -> 'held_in_escrow', unlocks address/phone
- * into private/escrow_details, creates 4-digit Start & Complete OTPs, and notifies partner in chat.
+ * Customer submits 20% Escrow Advance Payment TXN ID (Manual TID via JazzCash / EasyPaisa).
+ * Moves status -> 'bid_accepted_awaiting_escrow' and escrowStatus -> 'awaiting_verification'.
+ * Only Admin verification confirms the booking ('escrow_confirmed' / 'held_in_escrow').
  */
 export async function customerPayJobEscrow(input: {
   job: ServiceJobRequest;
@@ -2915,6 +2984,12 @@ export async function customerPayJobEscrow(input: {
   fullAddress: string;
   contactlessNotes?: string;
 }): Promise<{ startOtp: string; completeOtp: string }> {
+  if (
+    input.job.escrowStatus === SERVICE_JOB_ESCROW_STATUS.AWAITING_VERIFICATION &&
+    input.job.escrowTransactionId
+  ) {
+    throw new Error('Payment Verification Pending — TXN ID already submitted.');
+  }
   const cleanTid = input.transactionId.trim();
   if (cleanTid.length < 4) {
     throw new Error('Please enter a valid JazzCash / EasyPaisa Transaction ID.');
@@ -2928,8 +3003,6 @@ export async function customerPayJobEscrow(input: {
       `Address is too long (${cleanAddr.length}/200 characters). Please shorten it without losing important details.`
     );
   }
-  const startOtp = generateFourDigitOtp();
-  const completeOtp = generateFourDigitOtp();
   const amount = input.job.agreedAmount || input.job.baseBidAmount || 0;
   const split = computeServiceCommissionSplit(amount);
   const escrowSplit = computeHandymanEscrowAdvance(amount);
@@ -2939,30 +3012,9 @@ export async function customerPayJobEscrow(input: {
   const workerPhone = input.job.workerPhone || input.job.acceptedPartnerPhone || '';
 
   const batch = writeBatch(db);
-  batch.set(
-    doc(db, 'service_job_requests', input.job.jobId, 'private', 'escrow_details'),
-    {
-      jobId: input.job.jobId,
-      area: input.job.lahoreArea,
-      address: cleanAddr,
-      fullAddress: cleanAddr,
-      ...(input.job.phone || input.job.customerPhone
-        ? { customerPhone: input.job.customerPhone || input.job.phone }
-        : {}),
-      contactlessNotes: (input.contactlessNotes || '').trim().slice(0, 240),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
-  );
-  batch.set(doc(db, 'service_job_requests', input.job.jobId, 'private', 'otp'), {
-    jobId: input.job.jobId,
-    startOtp,
-    completeOtp,
-    updatedAt: serverTimestamp(),
-  });
   batch.update(doc(db, 'service_job_requests', input.job.jobId), {
-    status: SERVICE_JOB_STATUS.ESCROW_CONFIRMED,
-    escrowStatus: SERVICE_JOB_ESCROW_STATUS.HELD_IN_ESCROW,
+    status: SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
+    escrowStatus: SERVICE_JOB_ESCROW_STATUS.AWAITING_VERIFICATION,
     paymentMethod: input.paymentMethod,
     escrowTransactionId: cleanTid.slice(0, 60),
     escrowPaidAt: new Date().toISOString(),
@@ -2989,7 +3041,7 @@ export async function customerPayJobEscrow(input: {
     senderDisplayName: 'LahoreTask System',
     type: 'system',
     ...(workerId ? { partnerUid: workerId } : {}),
-    text: 'Customer accepted your rate and paid',
+    text: `Payment Verification Pending — TXN ID ${cleanTid.slice(0, 60)} (${input.paymentMethod}) jama ho gaya hai (${formatPKR(escrowSplit.advance20Online)} advance). Admin verification ke baad booking confirm hogi.`,
     wasRedacted: false,
     createdAt: serverTimestamp(),
   });
@@ -2999,7 +3051,7 @@ export async function customerPayJobEscrow(input: {
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_job_requests/${input.job.jobId}`);
   }
-  return { startOtp, completeOtp };
+  return { startOtp: '', completeOtp: '' };
 }
 
 export async function fetchEscrowDetails(
@@ -3506,8 +3558,8 @@ export async function customerAcceptJobChatOffer(input: {
   const jobRef = doc(db, 'service_job_requests', input.job.jobId);
   const cleanPartnerPhone = (input.partnerPhone || '').trim();
   const jobUpdatePayload = {
-    status: 'Confirmed',
-    escrowStatus: 'not_funded',
+    status: SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
+    escrowStatus: SERVICE_JOB_ESCROW_STATUS.NOT_FUNDED,
     agreedAmount: cleanAmount,
     baseBidAmount: cleanAmount,
     partnerRate: cleanAmount,
@@ -3581,7 +3633,7 @@ export async function customerAcceptJobChatOffer(input: {
       senderDisplayName: 'LahoreTask System',
       type: 'system',
       partnerUid: input.partnerUid,
-      text: `Offer of ${formatPKR(cleanAmount)} by ${input.partnerName} accepted! Pay via JazzCash/EasyPaisa to confirm instantly.`,
+      text: `Aap ne offer accept kar liya hai (${formatPKR(cleanAmount)} · ${input.partnerName}) — 20% advance (${formatPKR(escrowSplit.advance20Online)}) payment jama karein.`,
       wasRedacted: false,
       createdAt: serverTimestamp(),
     });
@@ -3943,12 +3995,14 @@ export async function ensureAssignedPartnerUid(
         ? { workerName: partnerName, acceptedPartnerName: partnerName, partnerName }
         : {}),
       ...(partnerPhone ? { workerPhone: partnerPhone, acceptedPartnerPhone: partnerPhone } : {}),
-      status: 'escrow_confirmed',
-      escrowStatus: 'held_in_escrow',
       updatedAt: serverTimestamp(),
     });
 
-    if (jobSnapshot) {
+    const isAlreadyVerifiedEscrow =
+      jobSnapshot?.escrowStatus === 'held_in_escrow' ||
+      jobSnapshot?.status === 'escrow_confirmed';
+
+    if (jobSnapshot && isAlreadyVerifiedEscrow) {
       const otpRef = doc(db, 'service_job_requests', jobId, 'private', 'otp');
       const otpSnap = await getDoc(otpRef).catch(() => null);
       if (!otpSnap || !otpSnap.exists()) {
@@ -4215,7 +4269,14 @@ export async function adminVerifyJobEscrowPayment(job: ServiceJobRequest): Promi
     updatedAt: serverTimestamp(),
   });
 
-  // 4. Post system chat message
+  // 4. Post system chat message with dynamic 20% advance & 80% remaining
+  const agreedTotal = job.agreedAmount || job.partnerRate || job.baseBidAmount || 0;
+  const advSplit = computeHandymanEscrowAdvance(agreedTotal);
+  const confirmChatText =
+    agreedTotal > 0
+      ? `Booking Confirmed! Rs. ${advSplit.advance20Online} advance mil gaya, baqi Rs. ${advSplit.remaining80AfterWork} kaam ke baad.`
+      : 'Booking Confirmed!';
+
   const sysMsgId = `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   batch.set(doc(db, 'service_job_requests', job.jobId, 'chat_messages', sysMsgId), {
     messageId: sysMsgId,
@@ -4225,7 +4286,7 @@ export async function adminVerifyJobEscrowPayment(job: ServiceJobRequest): Promi
     senderDisplayName: 'LahoreTask System',
     type: 'system',
     partnerUid: partnerUid || undefined,
-    text: 'Customer accepted your rate and paid — booking Confirmed.',
+    text: confirmChatText,
     wasRedacted: false,
     createdAt: serverTimestamp(),
   });

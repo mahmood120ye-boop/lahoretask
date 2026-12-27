@@ -330,15 +330,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       !target.workerPhone ||
       !target.workerName ||
       isPlaceholderWorkerName(target.workerName);
-    const hasCustomerPaymentOrPendingConfirm =
-      Boolean(target.escrowTransactionId) ||
-      Boolean(target.escrowPaidAt) ||
-      target.escrowStatus === 'awaiting_verification' ||
-      target.status === 'bid_accepted_awaiting_escrow' ||
-      target.status === 'escrow_confirmed' ||
-      target.status === 'Confirmed';
 
-    if (needsUidRepair || (hasCustomerPaymentOrPendingConfirm && target.escrowStatus !== 'held_in_escrow' && !isCompletedServiceJob(target.status))) {
+    if (needsUidRepair && !isCompletedServiceJob(target.status)) {
       const signature = `${target.jobId}:${partnerUid}:${target.workerId || ''}:${target.workerPhone || ''}:${target.status}:${target.escrowStatus}`;
       if (repairedLtjSignatureRef.current !== signature) {
         repairedLtjSignatureRef.current = signature;
@@ -360,13 +353,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     }
   }, [activeTab, newlyConfirmedCount]);
 
-  // Notify partner immediately when customer accepts an offer and pays (auto-confirm)
+  // Notify partner only when Admin verifies escrow payment (held_in_escrow / escrow_confirmed)
   useEffect(() => {
     const confirmedNow = myAcceptedJobsList.filter(
       (j) =>
         j.escrowStatus === 'held_in_escrow' ||
-        j.status === 'escrow_confirmed' ||
-        j.status === 'Confirmed'
+        j.status === 'escrow_confirmed'
     );
     if (!confirmedSeededRef.current) {
       if (myAcceptedJobsList.length > 0 || allPartnerJobs.length > 0 || acceptedJobs.length > 0) {
@@ -382,9 +374,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     if (newlyConfirmed.length > 0) {
       newlyConfirmed.forEach((j) => knownConfirmedIdsRef.current.add(j.jobId));
       const latest = newlyConfirmed[0];
-      const msg = isUr
-        ? `🎉 ${latest.referenceCode} confirm ho gaya! Customer ne rate accept karke payment kar di.`
-        : `🎉 ${latest.referenceCode} Confirmed! Customer accepted your rate and paid.`;
+      const latestAmt = latest.agreedAmount || latest.partnerRate || latest.baseBidAmount || 0;
+      const latestAdv = computeHandymanEscrowAdvance(latestAmt);
+      const msg =
+        latestAmt > 0
+          ? `🎉 ${latest.referenceCode} Confirmed! Rs. ${latestAdv.advance20Online} advance mil gaya, baqi Rs. ${latestAdv.remaining80AfterWork} kaam ke baad.`
+          : `🎉 ${latest.referenceCode} Confirmed!`;
       setToastAlert(msg);
       if (activeTab !== 'my_jobs') {
         setNewlyConfirmedCount((c) => c + newlyConfirmed.length);
@@ -902,6 +897,37 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     </span>
                   </div>
                 </div>
+
+                {confirmedAmount > 0 && (
+                  <div className="rounded-xl bg-[#131620] border border-emerald-500/30 p-2.5 space-y-1 text-xs tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-300 font-semibold">Total Rate:</span>
+                      <span className="text-white font-extrabold">{formatPKR(adv.totalAmount)}</span>
+                    </div>
+                    <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                      <span className="text-[#F4E4B0] font-bold">
+                        Abhi advance dein:
+                        <span className="block text-[10px] font-normal text-slate-400">
+                          (20%, booking pakki karne ke liye)
+                        </span>
+                      </span>
+                      <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                        {formatPKR(adv.advance20Online)}
+                      </span>
+                    </div>
+                    <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                      <span className="text-emerald-300 font-bold">
+                        Kaam ke baad dein:
+                        <span className="block text-[10px] font-normal text-slate-400">
+                          (80%, partner ko kaam khatam honay par)
+                        </span>
+                      </span>
+                      <span className="text-emerald-400 font-extrabold shrink-0">
+                        {formatPKR(adv.remaining80AfterWork)}
+                      </span>
+                    </div>
+                  </div>
+                )}
 
                 {isExpanded && hasDetails && (
                   <div className="rounded-xl bg-[#131620] border border-emerald-500/25 p-3 space-y-2.5 text-xs">
@@ -1786,7 +1812,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                 const statusBadgeLabel =
                   job.status === SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW
                     ? job.escrowStatus === 'awaiting_verification'
-                      ? isUr ? '20% Escrow Verify Ho Raha Hai' : '20% Escrow Pending Admin Verification'
+                      ? 'Payment Verification Pending'
                       : isUr ? '20% Advance Escrow Ka Intezar' : 'Awaiting Customer 20% Escrow Payment'
                     : job.status === SERVICE_JOB_STATUS.ESCROW_CONFIRMED
                     ? isUr ? '20% Escrow Mehfooz · Kaam Shuru Karein' : '20% Escrow Confirmed · Ready to Start'
@@ -1852,6 +1878,37 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         </p>
                       </div>
                     </div>
+
+                    {split.grossAmount > 0 && (
+                      <div className="rounded-xl bg-[#131620] border border-emerald-500/30 p-2.5 space-y-1 text-xs tabular-nums">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-300 font-semibold">Total Rate:</span>
+                          <span className="text-white font-extrabold">{formatPKR(adv.totalAmount)}</span>
+                        </div>
+                        <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                          <span className="text-[#F4E4B0] font-bold">
+                            Abhi advance dein:
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              (20%, booking pakki karne ke liye)
+                            </span>
+                          </span>
+                          <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                            {formatPKR(adv.advance20Online)}
+                          </span>
+                        </div>
+                        <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                          <span className="text-emerald-300 font-bold">
+                            Kaam ke baad dein:
+                            <span className="block text-[10px] font-normal text-slate-400">
+                              (80%, partner ko kaam khatam honay par)
+                            </span>
+                          </span>
+                          <span className="text-emerald-400 font-extrabold shrink-0">
+                            {formatPKR(adv.remaining80AfterWork)}
+                          </span>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Compact Action Buttons */}
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
