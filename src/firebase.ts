@@ -15,6 +15,8 @@ import {
   setLogLevel as setFirestoreLogLevel,
 } from 'firebase/firestore';
 
+import firebaseAppletConfig from '../firebase-applet-config.json';
+
 setFirebaseAppLogLevel('silent');
 setFirestoreLogLevel('silent');
 
@@ -37,16 +39,25 @@ if (typeof window !== 'undefined') {
   };
 }
 
-const requiredEnvEntries = [
-  ['VITE_FIREBASE_API_KEY', (import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyClLnr9OeAN11nMteRhNZV_-JY2xA195po')],
-  ['VITE_FIREBASE_AUTH_DOMAIN', (import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'ai-studio-applet-webapp-c0d04.firebaseapp.com')],
-  ['VITE_FIREBASE_PROJECT_ID', (import.meta.env.VITE_FIREBASE_PROJECT_ID || 'ai-studio-applet-webapp-c0d04')],
-  ['VITE_FIREBASE_STORAGE_BUCKET', (import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'ai-studio-applet-webapp-c0d04.firebasestorage.app')],
-  ['VITE_FIREBASE_MESSAGING_SENDER_ID', (import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '819197397868')],
-  ['VITE_FIREBASE_APP_ID', (import.meta.env.VITE_FIREBASE_APP_ID || '1:819197397868:web:9d6c157042dfd37956c149')],
+const resolvedFirebaseConfig = {
+  apiKey: firebaseAppletConfig.apiKey.trim(),
+  authDomain: firebaseAppletConfig.authDomain.trim(),
+  projectId: firebaseAppletConfig.projectId.trim(),
+  storageBucket: firebaseAppletConfig.storageBucket.trim(),
+  messagingSenderId: firebaseAppletConfig.messagingSenderId.trim(),
+  appId: firebaseAppletConfig.appId.trim(),
+};
+
+const requiredConfigEntries = [
+  ['apiKey', resolvedFirebaseConfig.apiKey],
+  ['authDomain', resolvedFirebaseConfig.authDomain],
+  ['projectId', resolvedFirebaseConfig.projectId],
+  ['storageBucket', resolvedFirebaseConfig.storageBucket],
+  ['messagingSenderId', resolvedFirebaseConfig.messagingSenderId],
+  ['appId', resolvedFirebaseConfig.appId],
 ] as const;
 
-export const missingFirebaseEnvVars: string[] = requiredEnvEntries
+export const missingFirebaseEnvVars: string[] = requiredConfigEntries
   .filter(([, value]) => typeof value !== 'string' || value.trim().length === 0)
   .map(([key]) => key);
 
@@ -54,34 +65,11 @@ export const isFirebaseConfigured = missingFirebaseEnvVars.length === 0;
 
 export const firebaseConfigError: string | null = isFirebaseConfigured
   ? null
-  : `Firebase is not configured. Missing environment variables: ${missingFirebaseEnvVars.join(', ')}.`;
+  : `Firebase is not configured. Missing config fields: ${missingFirebaseEnvVars.join(', ')}.`;
 
-const envFirebaseConfig = {
-  apiKey: ((import.meta.env.VITE_FIREBASE_API_KEY || 'AIzaSyClLnr9OeAN11nMteRhNZV_-JY2xA195po') || '').trim(),
-  authDomain: ((import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || 'ai-studio-applet-webapp-c0d04.firebaseapp.com') || '').trim(),
-  projectId: ((import.meta.env.VITE_FIREBASE_PROJECT_ID || 'ai-studio-applet-webapp-c0d04') || '').trim(),
-  storageBucket: ((import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || 'ai-studio-applet-webapp-c0d04.firebasestorage.app') || '').trim(),
-  messagingSenderId: ((import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || '819197397868') || '').trim(),
-  appId: ((import.meta.env.VITE_FIREBASE_APP_ID || '1:819197397868:web:9d6c157042dfd37956c149') || '').trim(),
-};
+const app = initializeApp(resolvedFirebaseConfig);
 
-const appConfig = isFirebaseConfigured
-  ? envFirebaseConfig
-  : {
-      apiKey: envFirebaseConfig.apiKey || 'MISSING_VITE_FIREBASE_API_KEY',
-      authDomain: envFirebaseConfig.authDomain || 'missing-firebase-config.invalid',
-      projectId: envFirebaseConfig.projectId || 'missing-firebase-config',
-      storageBucket: envFirebaseConfig.storageBucket || 'missing-firebase-config.invalid',
-      messagingSenderId: envFirebaseConfig.messagingSenderId || '0',
-      appId: envFirebaseConfig.appId || '1:0:web:missing',
-    };
-
-const app = initializeApp(appConfig);
-
-const targetDatabaseId =
-  envFirebaseConfig.projectId === 'ai-studio-applet-webapp-c0d04'
-    ? 'ai-studio-getserve-2261207a-a328-4888-80f3-8ab39cf26700'
-    : (import.meta.env.VITE_FIRESTORE_DATABASE_ID || '(default)').trim();
+const targetDatabaseId = '(default)';
 
 const firestoreSettings = {
   ...(typeof window !== 'undefined'
@@ -95,13 +83,9 @@ const firestoreSettings = {
 
 let dbInstance: Firestore;
 try {
-  if (targetDatabaseId && targetDatabaseId !== '(default)') {
-    dbInstance = initializeFirestore(app, firestoreSettings, targetDatabaseId);
-  } else {
-    dbInstance = initializeFirestore(app, firestoreSettings);
-  }
+  dbInstance = initializeFirestore(app, firestoreSettings);
 } catch {
-  dbInstance = getFirestore(app, targetDatabaseId !== '(default)' ? targetDatabaseId : undefined);
+  dbInstance = getFirestore(app);
 }
 
 export const firebaseApp = app;
@@ -118,8 +102,8 @@ try {
 export const auth = authInstance;
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
-export const firebaseProjectId = envFirebaseConfig.projectId;
-export const firestoreDatabaseId = targetDatabaseId || '(default)';
+export const firebaseProjectId = resolvedFirebaseConfig.projectId;
+export const firestoreDatabaseId = targetDatabaseId;
 
 export function extractFirestoreErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error || 'Unknown Firestore error');
@@ -146,11 +130,10 @@ async function isFirebaseConfigEndpointValid(): Promise<boolean | null> {
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
   const timeoutId = controller ? globalThis.setTimeout(() => controller.abort(), 8000) : null;
   try {
-    const dbId = targetDatabaseId || '(default)';
     const url =
-      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(envFirebaseConfig.projectId)}` +
-      `/databases/${encodeURIComponent(dbId)}` +
-      `/documents/test/connection?key=${encodeURIComponent(envFirebaseConfig.apiKey)}`;
+      `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(resolvedFirebaseConfig.projectId)}` +
+      `/databases/${encodeURIComponent(targetDatabaseId)}` +
+      `/documents/test/connection?key=${encodeURIComponent(resolvedFirebaseConfig.apiKey)}`;
     const response = await fetch(url, {
       method: 'GET',
       signal: controller?.signal,
@@ -185,7 +168,7 @@ async function testConnection() {
   const endpointValid = await isFirebaseConfigEndpointValid();
   if (endpointValid === false) {
     console.error(
-      `Please check your Firebase configuration for project "${envFirebaseConfig.projectId}".`
+      `Please check your Firebase configuration for project "${resolvedFirebaseConfig.projectId}".`
     );
   }
 }

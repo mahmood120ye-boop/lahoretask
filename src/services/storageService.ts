@@ -25,7 +25,7 @@ const ALLOWED_EXTENSIONS = new Set([
 ]);
 
 const MAX_PHOTO_FILE_BYTES = 10 * 1024 * 1024; // 10 MB before browser compression
-const MAX_WORKER_BASE64_BYTES = 150 * 1024; // Keep 3 KYC photos comfortably under 1 MiB Firestore doc limit
+const MAX_WORKER_BASE64_BYTES = 120 * 1024; // Keep 3 KYC photos (~360 KB total) safely under 1 MiB Firestore doc limit
 
 function getExtensionFromName(name: string): string {
   const parts = name.toLowerCase().split('.');
@@ -106,7 +106,7 @@ export async function uploadWorkerPhoto(
     const compressed = await compressImageFileToBase64Jpeg(file, {
       maxDimension: 800,
       maxBytes: MAX_WORKER_BASE64_BYTES,
-      initialQuality: 0.72,
+      initialQuality: 0.7,
     });
     return compressed.dataUrl;
   } catch (err: unknown) {

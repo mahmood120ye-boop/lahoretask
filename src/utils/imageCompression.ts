@@ -181,7 +181,10 @@ export async function compressImageFileToBase64Jpeg(
       }
     }
 
-    if (lastCandidate && getUtf8ByteLength(lastCandidate.dataUrl) <= maxBytes * 1.4) {
+    if (
+      lastCandidate &&
+      getUtf8ByteLength(lastCandidate.dataUrl) <= Math.min(maxBytes * 1.4, 180 * 1024)
+    ) {
       return lastCandidate;
     }
 

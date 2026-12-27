@@ -142,10 +142,10 @@ function isValidPkMobileDigits(raw: string): boolean {
 }
 
 const OTHER_AREA_VALUE = '__other__';
-const OTHER_AREA_LABEL = 'Mera Area List Me Nahi (Other)';
+const OTHER_AREA_LABEL = 'My Area Is Not Listed (Other)';
 const FRIENDLY_SUBMIT_ERROR =
   'Submit nahi ho saka. Dobara try karein ya WhatsApp par rabta karein.';
-const AREA_REQUIRED_ERROR = 'Pehle apna area select karein';
+const AREA_REQUIRED_ERROR = 'Pehle apna area select karein.';
 
 const LISTED_AREA_SET = new Set<string>(LAHORE_AREA_OPTIONS as readonly string[]);
 
@@ -190,14 +190,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   onCancelUnauthenticatedSubmit,
 }) => {
   const isUr = language === 'ur';
-  const specialties = isUr ? SPECIALTIES_UR : SPECIALTIES_EN;
-  const requiredError = getRequiredFieldError(language);
-  const cnicLengthError = isUr
-    ? 'CNIC 13 hindson ka hona chahiye'
-    : 'CNIC must be 13 digits';
-  const mobileFormatError = isUr
-    ? 'Number 11 hindson ka hona chahiye aur 03 se shuru ho'
-    : 'Number must be 11 digits starting with 03';
+  const specialties = SPECIALTIES_EN;
+  const requiredError = 'Yeh khana bharna zaroori hai.';
+  const cnicLengthError = 'CNIC 13 hindson ka hona chahiye.';
+  const mobileFormatError = 'Number 11 hindson ka hona chahiye aur 03 se shuru ho.';
 
   // Pre-fill name & phone from signed-in partner profile when not already saved on application
   const [name, setName] = useState(existingApplication?.name || user?.fullName || '');
@@ -563,13 +559,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   };
 
   const getSlotTitle = (kind: WorkerPhotoKind) => {
-    if (isUr) {
-      return kind === 'front'
-        ? 'CNIC Aage Ki Tasveer'
-        : kind === 'back'
-        ? 'CNIC Peeche Ki Tasveer'
-        : 'Selfie Tasveer';
-    }
     return kind === 'front' ? 'CNIC Front' : kind === 'back' ? 'CNIC Back' : 'Selfie Photo';
   };
 
@@ -626,12 +615,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
         const downloadUrl = await uploadWorkerPhoto(activeUid, kind, file);
         setPhotoState(kind, file, previewUrl, downloadUrl);
       } catch (err: unknown) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : isUr
-            ? `${label} upload nahi ho saki. Dobara koshish karein.`
-            : `Unable to upload ${label}. Please try again.`;
+        console.error(`[PartnerApplication] ${label} compression failed:`, err);
+        const message = `${label} upload nahi ho saki. Dobara koshish karein.`;
         setPhotoState(kind, null, '', '');
         setSlotError((prev) => ({ ...prev, [kind]: message }));
         setFieldErrors((prev) => ({ ...prev, [kind]: message }));
@@ -898,14 +883,14 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       nextErrors.payoutWallet = mobileFormatError;
     }
     if (!specialty) {
-      nextErrors.specialty = isUr
-        ? 'Meharbani kar ke apni service chunein'
-        : 'Please select a service';
+      nextErrors.specialty = 'Pehle apni service select karein.';
     }
     const isOtherAreaSelected = area === OTHER_AREA_VALUE;
     const resolvedArea = isOtherAreaSelected ? customArea.trim() : area.trim();
-    if (!area.trim() || (isOtherAreaSelected && !resolvedArea)) {
+    if (!area.trim()) {
       nextErrors.area = AREA_REQUIRED_ERROR;
+    } else if (isOtherAreaSelected && !resolvedArea) {
+      nextErrors.area = 'Apna area likhein.';
     }
 
     const hasFront = user
@@ -1129,14 +1114,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               <span className="text-xs font-bold text-[#F4E4B0]">
                 {isValidatingThis
                   ? kind === 'selfie'
-                    ? isUr
-                      ? 'Chehra Check Ho Raha Hai...'
-                      : 'Checking Face...'
-                    : isUr
-                    ? 'Tasveer Check Ho Rahi Hai...'
+                    ? 'Checking Face...'
                     : 'Checking Photo...'
-                  : isUr
-                  ? 'Upload Ho Rahi Hai...'
                   : 'Uploading...'}
               </span>
             </div>
@@ -1146,13 +1125,13 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
             <div className="w-full space-y-2">
               <img
                 src={previewUrl}
-                alt={isUr ? `${title} Muaina` : `${title} Preview`}
-                className="w-full h-24 object-cover rounded-xl border border-emerald-500/40"
+                alt={`${title} Preview`}
+                className="w-full h-24 object-contain bg-[#06070A] rounded-xl border border-emerald-500/40"
               />
               <div className="flex items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-400 truncate">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>{isUr ? 'Upload Ho Gayi' : 'Uploaded Successfully'}</span>
+                  <span>Uploaded Successfully</span>
                 </span>
                 <button
                   type="button"
@@ -1164,7 +1143,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-bold text-emerald-200 cursor-pointer shrink-0"
                 >
                   <RotateCcw className="w-3 h-3 text-emerald-400" />
-                  <span>{isUr ? 'Dobara Lein' : 'Retake'}</span>
+                  <span>Retake</span>
                 </button>
               </div>
             </div>
@@ -1189,33 +1168,31 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   hasErrorThis ? 'text-red-300 font-semibold' : 'text-slate-400'
                 }`}
               >
-                {hasErrorThis
-                  ? isUr
-                    ? 'Upload nakam · Dobara chunein'
-                    : 'Upload failed · Tap to try again'
-                  : subtitle}
+                {hasErrorThis ? 'Upload nakam, dobara koshish karein.' : subtitle}
               </span>
             </div>
           )}
         </div>
-        {cardError && (
-          <p
-            role="alert"
-            className="mt-1.5 text-xs font-bold text-red-400 leading-snug flex items-start gap-1.5"
-          >
-            <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
-            <span>{cardError}</span>
-          </p>
-        )}
-        {!cardError && cardWarning && (
-          <p
-            role="status"
-            className="mt-1.5 text-[11px] font-semibold text-amber-300 leading-snug flex items-start gap-1.5"
-          >
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
-            <span>{cardWarning}</span>
-          </p>
-        )}
+        <div className="min-h-[40px] mt-1.5">
+          {cardError && (
+            <p
+              role="alert"
+              className="text-xs font-bold text-red-400 leading-snug flex items-start gap-1.5"
+            >
+              <AlertCircle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+              <span>{cardError}</span>
+            </p>
+          )}
+          {!cardError && cardWarning && (
+            <p
+              role="status"
+              className="text-[11px] font-semibold text-amber-300 leading-snug flex items-start gap-1.5"
+            >
+              <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0 mt-0.5" />
+              <span>{cardWarning}</span>
+            </p>
+          )}
+        </div>
       </div>
     );
   };
@@ -1236,21 +1213,17 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
             className="min-h-[42px] px-3 py-2 rounded-xl border border-[#D4AF37]/35 hover:bg-white/5 text-xs sm:text-sm font-bold text-[#F4E4B0] inline-flex items-center gap-2 cursor-pointer disabled:opacity-40"
           >
             <ArrowLeft className="w-4 h-4 text-[#D4AF37]" />
-            <span>{isUr ? 'Wapis Jayein' : 'Back'}</span>
+            <span>Back</span>
           </button>
 
           <div className="text-right">
             <p className="text-[11px] font-bold tracking-widest uppercase text-[#D4AF37]">
-              {isUr ? 'LahoreTask Sathi' : 'LahoreTask Partner'}
+              LahoreTask Partner
             </p>
             <p className="text-xs font-semibold text-slate-300">
               {specialty === 'Rentals'
-                ? isUr
-                  ? 'Rent: 85% Payout | Sale: 90% Payout | Deposit par 0% commission'
-                  : 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
-                : isUr
-                ? '20% advance company · 80% naqad seedha customer se'
-                : '20% advance to company · 80% cash from customer'}
+                ? 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
+                : 'Customer 20% advance deta hai, 80% naqad kaam ke baad.'}
             </p>
           </div>
         </div>
@@ -1261,14 +1234,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
           <div className="fixed inset-0 z-40 bg-[#06070A]/90 backdrop-blur-sm flex flex-col items-center justify-center p-6 text-center">
             <Loader2 className="w-11 h-11 text-[#D4AF37] animate-spin mb-3" />
             <p className="font-display text-xl font-bold text-white">
-              {isUr
-                ? 'Tasveerein Upload aur Darkhwast Save Ho Rahi Hai...'
-                : 'Uploading Photos & Saving Application...'}
+              Uploading Photos &amp; Saving Application...
             </p>
             <p className="mt-1.5 text-sm text-slate-300">
-              {isUr
-                ? 'Aapki CNIC aur Selfie tasveerein save ho rahi hain, thori der intezar karein...'
-                : 'Your CNIC and Selfie photos are being saved, please wait a moment...'}
+              Aapki CNIC aur selfie tasveerein save ho rahi hain, thori der intezar karein.
             </p>
           </div>
         )}
@@ -1277,18 +1246,16 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
         <div className="rounded-2xl bg-gradient-to-br from-[#171308] via-[#0B0D13] to-[#0B0D13] border border-[#D4AF37]/45 p-5 sm:p-6 mb-5 space-y-4">
           <div>
             <p className="text-[11px] font-bold tracking-widest uppercase text-[#D4AF37]">
-              {isUr ? 'Partner Shartein aur Dakhla' : 'Partner Terms & Registration'}
+              Partner Terms &amp; Registration
             </p>
             <h1
               id="provider-reg-title"
               className="font-display text-2xl sm:text-3xl font-bold text-white mt-1"
             >
-              {isUr ? 'Partner Banein' : 'Join as Partner'}
+              Join as Partner
             </h1>
             <p className="mt-1 text-xs sm:text-sm text-slate-300">
-              {isUr
-                ? 'Pehle neeche likhi 3 asaan shartein parhein, phir form bhar kar jama karein.'
-                : 'Read the 3 simple terms below first, then complete and submit the form.'}
+              Pehle neeche likhi 3 asaan shartein parhein, phir form bhar kar jama karein.
             </p>
           </div>
 
@@ -1296,56 +1263,33 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
             <div className="rounded-xl bg-[#0B0D13]/90 border border-[#D4AF37]/25 p-3.5">
               <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#F4E4B0]">
                 <Briefcase className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                <span>{isUr ? '1. Kaam Kya Hai' : '1. Work Scope'}</span>
+                <span>1. Work Scope</span>
               </p>
               <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
-                {isUr
-                  ? 'Lahore mein Handyman & Home Services (AC, Plumbing, Electrician aur mazeed), Solar Service, Wedding Dress & Jewellery Rental, Mobile Car Wash, ya City Courier ka kaam.'
-                  : 'Handyman & Home Services (AC, Plumbing, Electrician & more), Solar Service, Wedding Dress & Jewellery Rental, Mobile Car Wash, or City Courier jobs in Lahore.'}
+                Lahore me AC, bijli, plumbing, solar, shadi jora kiraya, gari dhulai aur courier ka kaam.
               </p>
             </div>
 
             <div className="rounded-xl bg-[#0B0D13]/90 border border-[#D4AF37]/25 p-3.5">
               <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#F4E4B0]">
                 <CreditCard className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                <span>{isUr ? '2. CNIC Zaroori Hai' : '2. CNIC Required'}</span>
+                <span>2. CNIC Required</span>
               </p>
               <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
-                {isUr ? (
-                  <>
-                    13 hindson ka CNIC number, CNIC Aage/Peeche tasveer aur Selfie zaroori hai. Manzoori par{' '}
-                    <span className="text-emerald-400 font-bold">CNIC Tasdeeq Shuda</span> nishan milega.
-                  </>
-                ) : (
-                  <>
-                    13-digit CNIC number, CNIC Front/Back photos, and live Selfie are required. Upon approval, you earn the{' '}
-                    <span className="text-emerald-400 font-bold">CNIC Verified</span> badge.
-                  </>
-                )}
+                13 hindson ka CNIC number, aage aur peeche ki tasveer, aur live selfie zaroori hai.
               </p>
             </div>
 
             <div className="rounded-xl bg-[#0B0D13]/90 border border-[#D4AF37]/25 p-3.5">
               <p className="flex items-center gap-1.5 text-xs font-extrabold text-[#F4E4B0]">
                 <Wallet className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                <span>{isUr ? '3. Adaigi Ka Tareeqa' : '3. Payment'}</span>
+                <span>3. Payment</span>
               </p>
               <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
-                {isUr ? (
-                  <>
-                    Payment: Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain. Wedding:{' '}
-                    <span className="text-[#F4E4B0] font-bold">85% Rent</span> (15% fee) /{' '}
-                    <span className="text-[#F4E4B0] font-bold">90% Sale</span> (10% fee). Deposit par{' '}
-                    <span className="text-emerald-400 font-bold">0% fee</span>.
-                  </>
-                ) : (
-                  <>
-                    Payment: Customer pays 20% advance to company. You receive 80% cash directly from customer after completing the job. Wedding:{' '}
-                    <span className="text-[#F4E4B0] font-bold">85% Rent</span> (15% fee) /{' '}
-                    <span className="text-[#F4E4B0] font-bold">90% Sale</span> (10% fee). Deposit:{' '}
-                    <span className="text-emerald-400 font-bold">0% commission</span>.
-                  </>
-                )}
+                Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain. Wedding:{' '}
+                <span className="text-[#F4E4B0] font-bold">85% Rent</span> (15% fee) /{' '}
+                <span className="text-[#F4E4B0] font-bold">90% Sale</span> (10% fee). Deposit:{' '}
+                <span className="text-emerald-400 font-bold">0% commission</span>.
               </p>
             </div>
           </div>
@@ -1357,29 +1301,9 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               <div className="p-5 rounded-2xl bg-[#131620] border border-[#D4AF37]/50 flex items-start gap-3.5">
                 <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0 mt-0.5" />
                 <div>
-                  <h2 className="text-lg font-bold text-white">
-                    {isUr ? 'Aapki Darkhwast Jama Ho Gayi!' : 'Application Sent!'}
-                  </h2>
+                  <h2 className="text-lg font-bold text-white">Application Sent!</h2>
                   <p className="mt-1.5 text-sm text-slate-300 leading-relaxed">
-                    {isUr ? (
-                      <>
-                        Shukriya <span className="font-bold text-white">{submittedRecord.name}</span>. Aapki{' '}
-                        <span className="font-bold text-[#F4E4B0]">{submittedRecord.specialty}</span>{' '}
-                        {submittedRecord.area
-                          ? `(${formatAreaOptionLabel(submittedRecord.area, language)}) `
-                          : ''}
-                        profile aur CNIC/Selfie tasveerein Admin jaanch ke liye bhej di gayi hain. Manzoori ke baad aap Partner fehrist mein{' '}
-                        <span className="font-bold text-emerald-400">CNIC Tasdeeq Shuda</span> nishan ke sath nazar aayenge.
-                      </>
-                    ) : (
-                      <>
-                        Thank you <span className="font-bold text-white">{submittedRecord.name}</span>. Your{' '}
-                        <span className="font-bold text-[#F4E4B0]">{submittedRecord.specialty}</span>{' '}
-                        {submittedRecord.area ? `(${submittedRecord.area}) ` : ''}
-                        profile and CNIC/Selfie photos have been sent for Admin review. Once approved, you will appear on the Partners list with the{' '}
-                        <span className="font-bold text-emerald-400">CNIC Verified</span> badge.
-                      </>
-                    )}
+                    Shukriya <span className="font-bold text-white">{submittedRecord.name}</span>. Aapki darkhwast aur tasveerein Admin jaanch ke liye bhej di gayi hain. Manzoori ke baad aap kaam dekh sakenge.
                   </p>
                 </div>
               </div>
@@ -1389,7 +1313,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 onClick={onClose}
                 className="w-full min-h-[52px] px-6 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-base font-bold cursor-pointer transition-colors"
               >
-                {isUr ? 'Home Par Jayein' : 'Back to Home'}
+                Back to Home
               </button>
             </div>
           ) : (
@@ -1408,13 +1332,11 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
                     <div className="space-y-1">
                       <p className="text-sm font-bold text-red-200">
-                        {isUr ? 'Dobara Tasveer Upload Zaroori Hai' : 'Re-upload Needed'}
+                        {isUr ? 'Re-upload Needed' : 'Re-upload Needed'}
                       </p>
                       <p className="text-xs sm:text-sm text-red-200/90 leading-relaxed">
                         {existingApplication.rejectReason ||
-                          (isUr
-                            ? 'Admin ne aapki CNIC ya Selfie tasveer ko dobara upload karne ki darkhwast ki hai. Meharbani kar ke saaf tasveerein lagayein aur jama karein.'
-                            : 'Admin has requested you to re-upload clear CNIC or Selfie photos. Please upload clear images and submit again.')}
+                          'Admin ne saaf CNIC ya selfie dobara upload karne ko kaha hai.'}
                       </p>
                     </div>
                   </div>
@@ -1428,7 +1350,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-1.5"
                   >
                     <User className="w-4 h-4 text-[#D4AF37]" />
-                    <span>{isUr ? 'Poora Naam *' : 'Full Name *'}</span>
+                    <span>Full Name *</span>
                   </label>
                   <input
                     id="provider-name"
@@ -1441,7 +1363,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                         setFieldErrors((prev) => ({ ...prev, name: undefined }));
                       }
                     }}
-                    placeholder={isUr ? 'Apna poora naam likhein' : 'Enter your full name'}
+                    placeholder="Apna poora naam likhein"
                     className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-xl border bg-[#131620] text-base text-white placeholder:text-slate-500 focus:outline-none transition-colors ${
                       fieldErrors.name
                         ? 'border-red-500 ring-1 ring-red-500/60 focus:border-red-500'
@@ -1546,11 +1468,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-1.5"
                   >
                     <Wallet className="w-4 h-4 text-[#D4AF37]" />
-                    <span>
-                      {isUr
-                        ? 'JazzCash / EasyPaisa Number (Optional - bonus/refund ke liye zaroorat par)'
-                        : 'JazzCash / EasyPaisa Number (Optional - for bonus/refund if needed)'}
-                    </span>
+                    <span>JazzCash / EasyPaisa Number (Optional)</span>
                   </label>
                   <input
                     id="provider-wallet"
@@ -1587,8 +1505,11 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                         : 'border-white/20 focus:border-[#D4AF37]'
                     }`}
                   />
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    Bonus ya refund ke liye zaroorat parne par istemal hoga.
+                  </p>
                   {fieldErrors.payoutWallet && (
-                    <p className="mt-1.5 text-xs font-bold text-red-400">
+                    <p className="mt-1 text-xs font-bold text-red-400">
                       {fieldErrors.payoutWallet}
                     </p>
                   )}
@@ -1599,7 +1520,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               <div id="provider-specialty-group">
                 <span className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-2">
                   <Briefcase className="w-4 h-4 text-[#D4AF37]" />
-                  <span>{isUr ? 'Apna Kaam Chunein *' : 'Select Your Service *'}</span>
+                  <span>Select Your Service *</span>
                 </span>
                 <div
                   className={`grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border p-2 transition-colors ${
@@ -1646,16 +1567,12 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 {specialty && (
                   <div className="mt-2.5 rounded-xl bg-[#131620] border border-[#D4AF37]/40 px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold text-[#F4E4B0]">
                     <Wallet className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                    <span>
-                      {specialty === 'Rentals'
-                        ? isUr
-                          ? 'Rent: 85% Payout | Sale: 90% Payout | Deposit par 0% commission'
-                          : 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
-                        : isUr
-                        ? 'Payment: Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain.'
-                        : 'Payment: Customer pays 20% advance to company. You receive 80% cash directly from customer after completing the job.'}
-                    </span>
-                  </div>
+                  <span className="font-normal">
+                    {specialty === 'Rentals'
+                      ? 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
+                      : 'Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain.'}
+                  </span>
+                </div>
                 )}
               </div>
 
@@ -1663,7 +1580,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               <div id="provider-area-group">
                 <span className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-2">
                   <MapPin className="w-4 h-4 text-[#D4AF37]" />
-                  <span>{isUr ? 'Lahore Mein Apna Ilaka Chunein *' : 'Select Area in Lahore *'}</span>
+                  <span>Select Area in Lahore *</span>
                 </span>
                 <div
                   className={`grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl border p-2 transition-colors ${
@@ -1727,8 +1644,11 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                       className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-1.5"
                     >
                       <MapPin className="w-4 h-4 text-[#D4AF37]" />
-                      <span>Apna Area Likhein *</span>
+                      <span>Enter Your Area *</span>
                     </label>
+                    <p className="text-[11px] text-slate-400 mb-1.5">
+                      Agar aapka ilaka oopar list me nahi hai to yahan likhein.
+                    </p>
                     <input
                       id="provider-custom-area"
                       type="text"
@@ -1765,26 +1685,20 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               <div id="provider-photos-group">
                 <span className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-2">
                   <Camera className="w-4 h-4 text-[#D4AF37]" />
-                  <span>
-                    {isUr
-                      ? 'CNIC Aage, CNIC Peeche aur Selfie Tasveer (Ziada se ziada 5 MB) *'
-                      : 'CNIC Front, CNIC Back & Selfie Photo (Max 5 MB each) *'}
-                  </span>
+                  <span>CNIC Front, CNIC Back &amp; Selfie Photo *</span>
                 </span>
                 <div className="mb-3 rounded-xl bg-[#131620] border border-[#D4AF37]/35 px-3.5 py-2.5 flex items-start gap-2.5 text-xs text-[#F4E4B0]">
                   <Info className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
                   <span className="font-semibold leading-relaxed">
-                    {isUr
-                      ? 'Yaqeeni banayein ke CNIC number aur tasveer wazeh nazar aaye'
-                      : 'Please ensure the CNIC number and photo are clearly visible'}
+                    CNIC number aur tasveer saaf nazar aani chahiye.
                   </span>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
                   {renderPhotoUploadCard(
                     'front',
                     'provider-cnic-front',
-                    isUr ? 'CNIC Aage *' : 'CNIC Front *',
-                    isUr ? 'Aage ki tasveer lagayein' : 'Upload front side',
+                    'CNIC Front *',
+                    'Aage ki tasveer lagayein',
                     cnicFrontPreview,
                     cnicFrontUrl,
                     cnicFrontFile,
@@ -1793,8 +1707,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   {renderPhotoUploadCard(
                     'back',
                     'provider-cnic-back',
-                    isUr ? 'CNIC Peeche *' : 'CNIC Back *',
-                    isUr ? 'Peeche ki tasveer lagayein' : 'Upload back side',
+                    'CNIC Back *',
+                    'Peeche ki tasveer lagayein',
                     cnicBackPreview,
                     cnicBackUrl,
                     cnicBackFile,
@@ -1803,8 +1717,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   {renderPhotoUploadCard(
                     'selfie',
                     'provider-selfie-photo',
-                    isUr ? 'Selfie Tasveer *' : 'Selfie Photo *',
-                    isUr ? 'Apni saaf selfie lagayein' : 'Take live selfie',
+                    'Selfie Photo *',
+                    'Saamne camera se selfie lein',
                     selfiePreview,
                     selfieUrl,
                     selfieFile,
@@ -1835,26 +1749,14 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               <div className="rounded-xl bg-[#131620] border border-white/10 p-3.5 flex items-start gap-2.5 text-xs text-slate-300">
                 <ShieldCheck className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
                 <span>
-                  {isUr ? (
-                    <>
-                      Admin aapke CNIC aur Selfie check kar ke manzoor karenge. Manzoor hone par aapki tasveer aur{' '}
-                      <span className="text-emerald-400 font-bold">CNIC Tasdeeq Shuda</span> nishan customer ko nazar aayega.
-                    </>
-                  ) : (
-                    <>
-                      Admin will review and approve your CNIC and Selfie photos. Once approved, your photo and{' '}
-                      <span className="text-emerald-400 font-bold">CNIC Verified</span> badge will be visible to customers.
-                    </>
-                  )}
+                  Admin aapke CNIC aur selfie check kar ke manzoori denge.
                 </span>
               </div>
 
               <div className="pt-4 flex flex-col gap-3 border-t border-white/10">
                 {!user && (
                   <p className="text-xs text-slate-300 text-center sm:text-left">
-                    {isUr
-                      ? 'Partner darkhwast jama karne ke liye Google se login karein:'
-                      : 'Continue with Google to submit your partner application:'}
+                    Darkhwast jama karne ke liye pehle Google se login karein.
                   </p>
                 )}
                 <button
@@ -1869,19 +1771,11 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   )}
                   <span>
                     {anySlotUploading
-                      ? isUr
-                        ? 'Tasveer Upload Ho Rahi Hai...'
-                        : 'Uploading Photo...'
+                      ? 'Uploading Photo...'
                       : busy
-                      ? isUr
-                        ? 'Darkhwast Jama Ho Rahi Hai...'
-                        : 'Submitting...'
+                      ? 'Submitting...'
                       : user
-                      ? isUr
-                        ? 'Darkhwast Jama Karein'
-                        : 'Submit Partner Application'
-                      : isUr
-                      ? 'Continue with Google & Submit'
+                      ? 'Submit Partner Application'
                       : 'Continue with Google & Submit'}
                   </span>
                 </button>
@@ -1895,7 +1789,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   }}
                   className="w-full min-h-[48px] px-5 py-2.5 rounded-xl border border-white/20 text-sm font-bold text-slate-200 hover:bg-white/5 cursor-pointer disabled:opacity-50"
                 >
-                  {isUr ? 'Band Karein' : 'Cancel'}
+                  Cancel
                 </button>
               </div>
             </form>

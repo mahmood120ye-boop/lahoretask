@@ -1334,6 +1334,20 @@ export async function registerAsWorkerSelf(
 
     await setDoc(workerRef, createPayload);
   } catch (error) {
+    console.error('[LahoreTask][PartnerSubmit] Write to workers failed:', {
+      path,
+      projectId: firebaseProjectId,
+      databaseId: firestoreDatabaseId,
+      authUid: auth.currentUser?.uid || null,
+      emailVerified: auth.currentUser?.emailVerified ?? null,
+      frontLen: cleanFront?.length || 0,
+      backLen: cleanBack?.length || 0,
+      selfieLen: cleanSelfie?.length || 0,
+      totalImageBytes:
+        (cleanFront?.length || 0) + (cleanBack?.length || 0) + (cleanSelfie?.length || 0),
+      code: (error as { code?: string })?.code || 'unknown',
+      message: error instanceof Error ? error.message : String(error),
+    });
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 

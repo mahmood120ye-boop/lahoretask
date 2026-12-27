@@ -2,21 +2,17 @@ import type * as FaceApiType from '@vladmandic/face-api';
 import { LanguageMode } from '../types';
 import { getStoredLanguage } from '../utils/i18n';
 
-export function getSelfieNoFaceError(lang: LanguageMode = getStoredLanguage()): string {
-  return lang === 'ur'
-    ? 'Chehra wazeh nahi hai, barah-e-karam saaf selfie lagayein'
-    : 'No face detected. Please upload a clear selfie.';
+export function getSelfieNoFaceError(_lang: LanguageMode = getStoredLanguage()): string {
+  return 'Chehra saaf nazar nahi aa raha, dobara saaf selfie lein.';
 }
 
-export function getCnicAspectRatioWarning(lang: LanguageMode = getStoredLanguage()): string {
-  return lang === 'ur'
-    ? 'CNIC tasveer chaukoor ya khari lag rahi hai. Barah-e-karam seedhi (landscape) aur saaf tasveer lagayein.'
-    : 'CNIC photo looks square or vertical. Please upload a horizontal (landscape) photo so the card is clearly readable.';
+export function getCnicAspectRatioWarning(_lang: LanguageMode = getStoredLanguage()): string {
+  return 'Photo seedhi (horizontal) ho to CNIC saaf parha jayega, lekin aap isi photo ke saath bhi submit kar sakte hain.';
 }
 
-export const SELFIE_NO_FACE_ERROR = 'No face detected. Please upload a clear selfie.';
+export const SELFIE_NO_FACE_ERROR = 'Chehra saaf nazar nahi aa raha, dobara saaf selfie lein.';
 export const CNIC_ASPECT_RATIO_WARNING =
-  'CNIC photo looks square or vertical. Please upload a horizontal (landscape) photo so the card is clearly readable.';
+  'Photo seedhi (horizontal) ho to CNIC saaf parha jayega, lekin aap isi photo ke saath bhi submit kar sakte hain.';
 
 const LOCAL_MODEL_URI = '/models';
 const FALLBACK_CDN_MODEL_URI =
