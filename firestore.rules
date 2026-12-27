@@ -670,7 +670,7 @@ service cloud.firestore {
             !('adminNotes' in incoming())
           ) ||
           (
-            isVerifiedUser() &&
+            isSignedIn() &&
             request.auth.uid == workerId &&
             incoming().active == false &&
             (!('verified' in incoming()) || incoming().verified == false) &&
@@ -695,11 +695,11 @@ service cloud.firestore {
         (
           isValidWorker(incoming())
           && incoming().uid == existing().uid
-          && incoming().createdAt == existing().createdAt
+          && (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt)
           && (!('updatedAt' in incoming().diff(existing()).affectedKeys()) || incoming().updatedAt == request.time)
-          && isVerifiedUser()
+          && isSignedIn()
           && request.auth.uid == workerId
-          && existing().active == false
+          && existing().get('active', false) == false
           && incoming().active == false
           && (!('verified' in incoming()) || incoming().verified == false)
           && (!('status' in incoming()) || incoming().status == 'Pending Verification')

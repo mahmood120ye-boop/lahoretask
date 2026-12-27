@@ -789,14 +789,10 @@ export default function App() {
             setPreservedProviderDraft(null);
             setSubmittedProviderRecord(application);
           } catch (uploadErr) {
+            console.error('[PartnerApplication] Submit failed:', uploadErr);
             setPreservedProviderDraft(draft);
-            const activeLang = getStoredLanguage();
             setProviderUploadError(
-              uploadErr instanceof Error
-                ? uploadErr.message
-                : activeLang === 'ur'
-                ? 'CNIC tasveer upload nahi ho saki. Meharbani kar ke dobara photos chunein.'
-                : 'CNIC image upload failed. Please try selecting your CNIC photos again.'
+              'Submit nahi ho saka. Dobara try karein ya WhatsApp par rabta karein.'
             );
             application = await getMyWorkerApplication(firebaseUser.uid).catch(() => null);
           } finally {

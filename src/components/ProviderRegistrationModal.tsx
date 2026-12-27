@@ -141,6 +141,37 @@ function isValidPkMobileDigits(raw: string): boolean {
   return /^03\d{9}$/.test(raw.replace(/\D/g, ''));
 }
 
+const OTHER_AREA_VALUE = '__other__';
+const OTHER_AREA_LABEL = 'Mera Area List Me Nahi (Other)';
+const FRIENDLY_SUBMIT_ERROR =
+  'Submit nahi ho saka. Dobara try karein ya WhatsApp par rabta karein.';
+const AREA_REQUIRED_ERROR = 'Pehle apna area select karein';
+
+const LISTED_AREA_SET = new Set<string>(LAHORE_AREA_OPTIONS as readonly string[]);
+
+function splitSavedArea(rawArea?: string): { area: string; customArea: string } {
+  const clean = (rawArea || '').trim();
+  if (!clean) return { area: '', customArea: '' };
+  if (LISTED_AREA_SET.has(clean)) return { area: clean, customArea: '' };
+  return { area: OTHER_AREA_VALUE, customArea: clean };
+}
+
+function sanitizeSubmitError(raw: unknown): string {
+  const msg = raw instanceof Error ? raw.message : String(raw || '');
+  const trimmed = msg.trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('{') ||
+    trimmed.includes('Missing or insufficient permissions') ||
+    trimmed.includes('permission-denied') ||
+    trimmed.includes('operationType') ||
+    trimmed.includes('authInfo')
+  ) {
+    return FRIENDLY_SUBMIT_ERROR;
+  }
+  return FRIENDLY_SUBMIT_ERROR;
+}
+
 export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps> = ({
   isOpen,
   user,
@@ -186,7 +217,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const [specialty, setSpecialty] = useState<ProviderSpecialty | ''>(() =>
     inferSpecialty(existingApplication?.specialty)
   );
-  const [area, setArea] = useState<string>(existingApplication?.area || '');
+  const initialAreaSplit = splitSavedArea(existingApplication?.area);
+  const [area, setArea] = useState<string>(initialAreaSplit.area);
+  const [customArea, setCustomArea] = useState<string>(initialAreaSplit.customArea);
+  const isSubmittingRef = useRef(false);
 
   const [cnicFrontFile, setCnicFrontFile] = useState<File | null>(null);
   const [cnicBackFile, setCnicBackFile] = useState<File | null>(null);
@@ -360,7 +394,9 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
         preservedDraft.payoutWallet ? formatPkMobileInput(preservedDraft.payoutWallet) : ''
       );
       setSpecialty(preservedDraft.specialty || '');
-      setArea(preservedDraft.area || '');
+      const draftAreaSplit = splitSavedArea(preservedDraft.area);
+      setArea(draftAreaSplit.area);
+      setCustomArea(draftAreaSplit.customArea);
       setCnicFrontUrl(preservedDraft.cnicFrontUrl || '');
       setCnicBackUrl(preservedDraft.cnicBackUrl || '');
       setSelfieUrl(preservedDraft.selfieUrl || '');
@@ -409,7 +445,9 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
           : ''
       );
       setSpecialty(inferSpecialty(existingApplication.specialty));
-      setArea(existingApplication.area || '');
+      const existingAreaSplit = splitSavedArea(existingApplication.area);
+      setArea(existingAreaSplit.area);
+      setCustomArea(existingAreaSplit.customArea);
       setCnicFrontUrl(existingApplication.cnicFrontUrl || '');
       setCnicBackUrl(existingApplication.cnicBackUrl || '');
       setSelfieUrl(existingApplication.selfieUrl || '');
@@ -423,6 +461,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       setPayoutWallet('');
       setSpecialty('');
       setArea('');
+      setCustomArea('');
       setCnicFrontUrl('');
       setCnicBackUrl('');
       setSelfieUrl('');
@@ -460,7 +499,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
 
   useEffect(() => {
     if (externalError) {
-      setErrorMsg(externalError);
+      console.error('[PartnerApplication] External submit error:', externalError);
+      setErrorMsg(sanitizeSubmitError(externalError));
       setIsSaving(false);
     }
   }, [externalError]);
@@ -499,7 +539,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const anySlotValidating =
     validatingSlot.front || validatingSlot.back || validatingSlot.selfie;
   const busy = isSaving || isUploadingExternal || anySlotUploading || anySlotValidating;
-  const shownError = errorMsg || externalError;
+  const shownError = errorMsg || (externalError ? sanitizeSubmitError(externalError) : '');
 
   const setPhotoState = (
     kind: WorkerPhotoKind,
@@ -862,8 +902,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
         ? 'Meharbani kar ke apni service chunein'
         : 'Please select a service';
     }
-    if (!area.trim()) {
-      nextErrors.area = requiredError;
+    const isOtherAreaSelected = area === OTHER_AREA_VALUE;
+    const resolvedArea = isOtherAreaSelected ? customArea.trim() : area.trim();
+    if (!area.trim() || (isOtherAreaSelected && !resolvedArea)) {
+      nextErrors.area = AREA_REQUIRED_ERROR;
     }
 
     const hasFront = user
@@ -924,11 +966,13 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     return true;
   };
 
+  const resolvedAreaForSave = area === OTHER_AREA_VALUE ? customArea.trim() : area.trim();
+
   const buildDraft = (): ProviderDraft => ({
     name: name.trim(),
     phone: phone.trim(),
     specialty: specialty as ProviderSpecialty,
-    area: area.trim(),
+    area: resolvedAreaForSave,
     cnicNumber: cnicNumber.trim(),
     payoutWallet: payoutWallet.trim(),
     cnicFrontUrl: cnicFrontUrl || undefined,
@@ -954,6 +998,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
 
   const handleSubmitApplicationForm = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingRef.current || busy) return;
     if (!validateFields()) return;
 
     const draft = buildDraft();
@@ -961,21 +1006,18 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     setSetupHint('');
 
     if (user && onSubmitApplication) {
+      isSubmittingRef.current = true;
       setIsSaving(true);
       try {
         const saved = await onSubmitApplication(draft);
         onPreserveDraft?.(null);
         setSubmittedRecord(saved);
       } catch (err: unknown) {
-        setErrorMsg(
-          err instanceof Error && err.message
-            ? err.message
-            : isUr
-            ? 'Darkhwast jama nahi ho saki. Dobara koshish karein.'
-            : 'Unable to submit partner application right now. Please try again.'
-        );
+        console.error('[PartnerApplication] Submit failed:', err);
+        setErrorMsg(FRIENDLY_SUBMIT_ERROR);
         playErrorBeep();
       } finally {
+        isSubmittingRef.current = false;
         setIsSaving(false);
       }
       return;
@@ -1073,7 +1115,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               setPickerSlot(kind);
             }
           }}
-          className={`group relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-[#131620] p-3 text-center cursor-pointer transition-colors min-h-[156px] overflow-hidden ${
+          className={`group relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-[#131620] p-3 text-center cursor-pointer transition-colors h-[168px] overflow-hidden ${
             hasErrorThis
               ? 'border-red-500 ring-1 ring-red-500/40 bg-red-950/25'
               : isReady && !isCardBusy
@@ -1560,10 +1602,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   <span>{isUr ? 'Apna Kaam Chunein *' : 'Select Your Service *'}</span>
                 </span>
                 <div
-                  className={`grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl transition-colors ${
+                  className={`grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border p-2 transition-colors ${
                     fieldErrors.specialty
-                      ? 'border border-red-500 ring-1 ring-red-500/60 p-2 bg-red-950/15'
-                      : ''
+                      ? 'border-red-500 ring-1 ring-red-500/60 bg-red-950/15'
+                      : 'border-transparent bg-transparent'
                   }`}
                 >
                   {specialties.map((item) => {
@@ -1578,7 +1620,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                             setFieldErrors((prev) => ({ ...prev, specialty: undefined }));
                           }
                         }}
-                        className={`min-h-[60px] px-4 py-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                        className={`h-[68px] px-4 py-2.5 rounded-xl border text-left flex flex-col justify-center overflow-hidden transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
                             : 'bg-[#131620] border-white/15 text-white hover:border-[#D4AF37]'
@@ -1624,10 +1666,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   <span>{isUr ? 'Lahore Mein Apna Ilaka Chunein *' : 'Select Area in Lahore *'}</span>
                 </span>
                 <div
-                  className={`grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl transition-colors ${
+                  className={`grid grid-cols-2 sm:grid-cols-4 gap-2 rounded-xl border p-2 transition-colors ${
                     fieldErrors.area
-                      ? 'border border-red-500 ring-1 ring-red-500/60 p-2 bg-red-950/15'
-                      : ''
+                      ? 'border-red-500 ring-1 ring-red-500/60 bg-red-950/15'
+                      : 'border-transparent bg-transparent'
                   }`}
                 >
                   {LAHORE_AREA_OPTIONS.map((areaName) => {
@@ -1642,20 +1684,81 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                             setFieldErrors((prev) => ({ ...prev, area: undefined }));
                           }
                         }}
-                        className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold transition-colors cursor-pointer ${
+                        className={`h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center text-center leading-tight transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
                             : 'bg-[#131620] border-white/15 text-white hover:border-[#D4AF37]'
                         }`}
                       >
-                        {formatAreaOptionLabel(areaName, language)}
+                        <span className="truncate">{formatAreaOptionLabel(areaName, language)}</span>
                       </button>
                     );
                   })}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setArea(OTHER_AREA_VALUE);
+                      if (fieldErrors.area && customArea.trim()) {
+                        setFieldErrors((prev) => ({ ...prev, area: undefined }));
+                      }
+                    }}
+                    className={`col-span-2 sm:col-span-4 h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-bold flex items-center justify-center text-center transition-colors cursor-pointer ${
+                      area === OTHER_AREA_VALUE
+                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                        : 'bg-[#131620] border-white/15 text-white hover:border-[#D4AF37]'
+                    }`}
+                  >
+                    <span className="truncate">{OTHER_AREA_LABEL}</span>
+                  </button>
                 </div>
-                {fieldErrors.area && (
-                  <p className="mt-1.5 text-xs font-bold text-red-400">{fieldErrors.area}</p>
-                )}
+
+                {/* Smooth height transition for Other Area text field */}
+                <div
+                  className={`grid transition-[grid-template-rows,opacity] duration-200 ease-out ${
+                    area === OTHER_AREA_VALUE
+                      ? 'grid-rows-[1fr] opacity-100 mt-2.5'
+                      : 'grid-rows-[0fr] opacity-0 mt-0'
+                  }`}
+                  aria-hidden={area !== OTHER_AREA_VALUE}
+                >
+                  <div className="overflow-hidden">
+                    <label
+                      htmlFor="provider-custom-area"
+                      className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-1.5"
+                    >
+                      <MapPin className="w-4 h-4 text-[#D4AF37]" />
+                      <span>Apna Area Likhein *</span>
+                    </label>
+                    <input
+                      id="provider-custom-area"
+                      type="text"
+                      autoComplete="off"
+                      tabIndex={area === OTHER_AREA_VALUE ? 0 : -1}
+                      value={customArea}
+                      onChange={(e) => {
+                        setCustomArea(e.target.value);
+                        if (fieldErrors.area && e.target.value.trim()) {
+                          setFieldErrors((prev) => ({ ...prev, area: undefined }));
+                        }
+                      }}
+                      placeholder="e.g. Mughalpura, Baghbanpura"
+                      required={area === OTHER_AREA_VALUE}
+                      className={`w-full h-[48px] px-3.5 py-2.5 rounded-xl border bg-[#131620] text-base text-white placeholder:text-slate-500 focus:outline-none transition-colors ${
+                        fieldErrors.area && area === OTHER_AREA_VALUE
+                          ? 'border-red-500 ring-1 ring-red-500/60 focus:border-red-500'
+                          : 'border-white/20 focus:border-[#D4AF37]'
+                      }`}
+                    />
+                  </div>
+                </div>
+
+                <div className="min-h-[22px] mt-1">
+                  {fieldErrors.area && (
+                    <p role="alert" className="text-xs font-bold text-red-400">
+                      {fieldErrors.area}
+                    </p>
+                  )}
+                </div>
               </div>
 
               {/* CNIC Front, CNIC Back & Selfie Photo Uploads */}
@@ -1710,19 +1813,24 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 </div>
               </div>
 
-              {shownError && (
-                <div className="text-sm font-medium text-red-200 bg-red-950/60 border border-red-500/40 rounded-xl px-4 py-3 flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
-                  <span>{shownError}</span>
-                </div>
-              )}
+              <div className="min-h-[52px] flex flex-col justify-center">
+                {shownError && (
+                  <div
+                    role="alert"
+                    className="text-sm font-medium text-red-200 bg-red-950/60 border border-red-500/40 rounded-xl px-4 py-3 flex items-start gap-2 transition-opacity duration-200"
+                  >
+                    <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+                    <span>{shownError}</span>
+                  </div>
+                )}
 
-              {setupHint && (
-                <div className="p-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-xs sm:text-sm text-slate-200 flex items-start gap-2">
-                  <Info className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
-                  <p className="leading-relaxed">{setupHint}</p>
-                </div>
-              )}
+                {!shownError && setupHint && (
+                  <div className="p-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-xs sm:text-sm text-slate-200 flex items-start gap-2">
+                    <Info className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
+                    <p className="leading-relaxed">{setupHint}</p>
+                  </div>
+                )}
+              </div>
 
               <div className="rounded-xl bg-[#131620] border border-white/10 p-3.5 flex items-start gap-2.5 text-xs text-slate-300">
                 <ShieldCheck className="w-4 h-4 text-[#D4AF37] shrink-0 mt-0.5" />
@@ -1752,7 +1860,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 <button
                   type="submit"
                   disabled={busy}
-                  className="w-full min-h-[54px] px-6 py-3.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2.5 cursor-pointer shadow-[0_8px_24px_rgba(212,175,55,0.28)] transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+                  className="w-full h-[54px] px-6 py-3.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm sm:text-base font-extrabold inline-flex items-center justify-center gap-2.5 cursor-pointer shadow-[0_8px_24px_rgba(212,175,55,0.28)] transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
                 >
                   {busy ? (
                     <Loader2 className="w-5 h-5 animate-spin" />
