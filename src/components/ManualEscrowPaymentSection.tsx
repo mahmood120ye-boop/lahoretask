@@ -81,13 +81,11 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
 }) => {
   const isUr = language === 'ur';
   const breakdownLabels = getEscrowBreakdownLabels(language);
-  const [copiedSource, setCopiedSource] = useState<
-    'jazzcash-btn' | 'easypaisa-btn' | 'jazzcash-num' | 'easypaisa-num' | null
-  >(null);
+  const [copiedSource, setCopiedSource] = useState<'jazzcash-num' | 'easypaisa-num' | null>(null);
   const [copyFeedback, setCopyFeedback] = useState<{ line1: string; line2: string } | null>(null);
 
   const triggerCopyFeedback = (
-    source: 'jazzcash-btn' | 'easypaisa-btn' | 'jazzcash-num' | 'easypaisa-num',
+    source: 'jazzcash-num' | 'easypaisa-num',
     appLabel: 'JazzCash' | 'EasyPaisa'
   ) => {
     setCopiedSource(source);
@@ -111,14 +109,6 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
   const handleCopyNumberOnly = async (source: 'jazzcash-num' | 'easypaisa-num') => {
     await copyTextSafely(ADMIN_WALLET_NUMBER);
     triggerCopyFeedback(source, source === 'jazzcash-num' ? 'JazzCash' : 'EasyPaisa');
-  };
-
-  const handleSendViaAppCopy = async (app: 'jazzcash' | 'easypaisa') => {
-    await copyTextSafely(ADMIN_WALLET_NUMBER);
-    triggerCopyFeedback(
-      app === 'jazzcash' ? 'jazzcash-btn' : 'easypaisa-btn',
-      app === 'jazzcash' ? 'JazzCash' : 'EasyPaisa'
-    );
   };
 
   const txnInputId = `${idPrefix}-txn-id`;
@@ -212,14 +202,14 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
         </span>
       </div>
 
-      {/* Branded JazzCash & EasyPaisa Pay Buttons + Small Copy Number Buttons */}
+      {/* Manual Wallet Selection & Copy Number Cards */}
       <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-3.5 space-y-3">
         <p className="text-xs font-bold text-[#F4E4B0] flex items-center gap-1.5">
           <CreditCard className="w-4 h-4 text-[#D4AF37]" />
           <span>
             {isUr
-              ? `Asaan Adaigi — Advance Bhejein (${formatPKR(advanceAmount)})`
-              : `Easy Pay — Send Advance Booking (${formatPKR(advanceAmount)})`}
+              ? `Tareeqa Chunein — Advance (${formatPKR(advanceAmount)})`
+              : `Select Payment Method — Advance (${formatPKR(advanceAmount)})`}
           </span>
         </p>
 
@@ -266,8 +256,8 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
             <button
               type="button"
               aria-pressed={selectedMethod !== undefined ? selectedMethod === 'JazzCash' : undefined}
-              onClick={() => void handleSendViaAppCopy('jazzcash')}
-              className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#D91E18] to-[#F26522] hover:from-[#C41914] hover:to-[#DF5717] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all"
+              onClick={() => onPaymentMethodSelect?.('JazzCash')}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-gradient-to-r from-[#D91E18] to-[#F26522] hover:from-[#C41914] hover:to-[#DF5717] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all"
             >
               <svg
                 className="w-7 h-7 shrink-0"
@@ -294,7 +284,7 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
                   JC
                 </text>
               </svg>
-              <span>{isUr ? 'JazzCash Se Bhejein' : 'Send via JazzCash'}</span>
+              <span>JazzCash</span>
             </button>
 
             <button
@@ -344,8 +334,8 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
             <button
               type="button"
               aria-pressed={selectedMethod !== undefined ? selectedMethod === 'EasyPaisa' : undefined}
-              onClick={() => void handleSendViaAppCopy('easypaisa')}
-              className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-[#00A859] hover:bg-[#00944E] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all"
+              onClick={() => onPaymentMethodSelect?.('EasyPaisa')}
+              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#00A859] hover:bg-[#00944E] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all"
             >
               <svg
                 className="w-7 h-7 shrink-0"
@@ -370,7 +360,7 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
                   ep
                 </text>
               </svg>
-              <span>{isUr ? 'EasyPaisa Se Bhejein' : 'Send via EasyPaisa'}</span>
+              <span>EasyPaisa</span>
             </button>
 
             <button
@@ -423,6 +413,14 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
 
         {/* TXN ID Input */}
         <div className="pt-1 space-y-3">
+          <div
+            role="note"
+            className="rounded-xl bg-[#0B0D13] border border-[#D4AF37]/40 px-3.5 py-2.5 text-xs font-semibold text-slate-200 leading-relaxed"
+          >
+            {isUr
+              ? `JazzCash / EasyPaisa app khol kar is number (${ADMIN_CONTACT_PHONE}) par ${formatPKR(advanceAmount)} bhejein, phir Transaction ID (TID) neeche likhein.`
+              : `Open your JazzCash / EasyPaisa app, send ${formatPKR(advanceAmount)} to this number (${ADMIN_CONTACT_PHONE}), then enter the Transaction ID (TID) below.`}
+          </div>
           <div>
             <label
               htmlFor={txnInputId}
