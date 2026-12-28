@@ -1436,129 +1436,187 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   </div>
                 )}
 
-                {/* Compact Main Action Buttons */}
-                <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                  <button
-                    type="button"
-                    onClick={() => setChatJob(job)}
-                    className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-[#D4AF37]/50 hover:bg-[#1A2030] text-[#F4E4B0] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                  >
-                    <MessageCircle className="w-4 h-4 text-[#D4AF37]" />
-                    <span>{isUr ? 'Customer Se Chat' : 'Chat with Customer'}</span>
-                    {chatUnread > 0 && (
-                      <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
-                        {chatUnread}
-                      </span>
-                    )}
-                  </button>
-
-                  {isEscrowConfirmed && privatePhone && (
-                    <>
-                      <a
-                        href={`tel:${privatePhone}`}
-                        className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <Phone className="w-3.5 h-3.5" />
-                        <span>{isUr ? 'Call Karein' : 'Call'}</span>
-                      </a>
-                      <a
-                        href={`https://wa.me/${privatePhone.replace(/\D/g, '')}?text=${encodeURIComponent(`Salam, I am your LahoreTask service partner for booking ${job.referenceCode}.`)}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="min-h-[38px] px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        <span>WhatsApp</span>
-                      </a>
-                    </>
-                  )}
-
-                  {isEscrowConfirmed && !isJobCompleted && job.status !== 'in_progress' && (
+                {/* Structured Job Card Action Rows */}
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  {/* Row 1: Chat, Call, WhatsApp (small, equal width) */}
+                  <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
-                      disabled={busyId === `${job.jobId}-start`}
-                      onClick={() =>
-                        void runJobAction(
-                          job.jobId,
-                          `${job.jobId}-start`,
-                          () => partnerDirectStartJob(job.jobId),
-                          isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
-                          'Unable to start the job. Please try again.',
-                          'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
-                          { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
-                        )
-                      }
-                      className="min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      onClick={() => setChatJob(job)}
+                      className="min-h-[34px] px-2 rounded-lg bg-[#131620] border border-[#D4AF37]/50 hover:bg-[#1A2030] text-[#F4E4B0] font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
                     >
-                      {busyId === `${job.jobId}-start` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                      <span>{isUr ? 'Kaam Shuru Karein' : 'Start Job'}</span>
+                      <MessageCircle className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                      <span>Chat</span>
+                      {chatUnread > 0 && (
+                        <span className="px-1 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-extrabold leading-none tabular-nums">
+                          {chatUnread}
+                        </span>
+                      )}
                     </button>
-                  )}
 
+                    {isEscrowConfirmed && privatePhone ? (
+                      <>
+                        <a
+                          href={`tel:${privatePhone}`}
+                          className="min-h-[34px] px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <Phone className="w-3.5 h-3.5 shrink-0" />
+                          <span>Call</span>
+                        </a>
+                        <a
+                          href={`https://wa.me/${privatePhone.replace(/\D/g, '')}?text=${encodeURIComponent(`Salam, I am your LahoreTask service partner for booking ${job.referenceCode}.`)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="min-h-[34px] px-2 rounded-lg bg-[#25D366] hover:bg-[#20ba5a] text-black font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>WhatsApp</span>
+                        </a>
+                      </>
+                    ) : (
+                      <>
+                        <button
+                          type="button"
+                          disabled
+                          aria-disabled="true"
+                          className="min-h-[34px] px-2 rounded-lg bg-slate-200/80 text-slate-500 font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-not-allowed"
+                        >
+                          <Phone className="w-3.5 h-3.5 shrink-0" />
+                          <span>Call</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled
+                          aria-disabled="true"
+                          className="min-h-[34px] px-2 rounded-lg bg-slate-200/80 text-slate-500 font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-not-allowed"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>WhatsApp</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Row 2: Start Job, Complete Job (large, equal width) */}
                   {isEscrowConfirmed && !isJobCompleted && (() => {
+                    const canStartJob = job.status !== 'in_progress';
                     const canCompleteJob = job.status === 'in_progress';
                     return (
-                      <button
-                        type="button"
-                        aria-disabled={!canCompleteJob}
-                        disabled={busyId === `${job.jobId}-complete`}
-                        onClick={() => {
-                          if (!canCompleteJob) {
-                            notifyStartJobFirst(job.jobId);
-                            return;
-                          }
-                          void runJobAction(
-                            job.jobId,
-                            `${job.jobId}-complete`,
-                            async () => {
-                              const cSplit = await partnerDirectCompleteJob(job);
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={!canStartJob || busyId === `${job.jobId}-start`}
+                          aria-disabled={!canStartJob}
+                          onClick={() => {
+                            if (!canStartJob) return;
+                            void runJobAction(
+                              job.jobId,
+                              `${job.jobId}-start`,
+                              () => partnerDirectStartJob(job.jobId),
+                              isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
+                              'Unable to start the job. Please try again.',
+                              'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
+                              { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
+                            );
+                          }}
+                          className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
+                            canStartJob
+                              ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
+                              : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {busyId === `${job.jobId}-start` ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Play className="w-4 h-4" />
+                          )}
+                          <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          aria-disabled={!canCompleteJob}
+                          disabled={busyId === `${job.jobId}-complete`}
+                          onClick={() => {
+                            if (!canCompleteJob) {
+                              notifyStartJobFirst(job.jobId);
+                              return;
+                            }
+                            if (!job.afterWorkPhotoUrl) {
                               setJobFeedback(
                                 job.jobId,
-                                'info',
+                                'error',
                                 isUr
-                                  ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                  : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                  ? 'Pehle Kaam Ke Baad photo upload karein.'
+                                  : 'Please upload After Work photo first'
                               );
-                            },
-                            isUr ? 'Kaam mukammal ho gaya!' : 'Job marked Completed!',
-                            'Unable to complete the job. Please try again.',
-                            'Kaam mukammal karne mein masla aaya. Dobara koshish karein.',
-                            { status: 'completed_awaiting_release', completeOtpVerifiedAt: new Date().toISOString() }
-                          );
-                        }}
-                        className={`min-h-[38px] px-3 rounded-xl font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition-all ${
-                          canCompleteJob
-                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                            : 'bg-slate-700/70 text-slate-400 border border-white/10 opacity-60 cursor-not-allowed'
-                        }`}
-                      >
-                        {busyId === `${job.jobId}-complete` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                        <span>{isUr ? 'Kaam Mukammal Karein' : 'Complete Job'}</span>
-                      </button>
+                              return;
+                            }
+                            if (!job.completeOtpVerifiedAt && onOpenMyJobs) {
+                              onOpenMyJobs();
+                              openJobDetails(`my-${job.jobId}`);
+                              return;
+                            }
+                            void runJobAction(
+                              job.jobId,
+                              `${job.jobId}-complete`,
+                              async () => {
+                                const cSplit = await partnerDirectCompleteJob(job);
+                                setJobFeedback(
+                                  job.jobId,
+                                  'info',
+                                  isUr
+                                    ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                    : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                );
+                              },
+                              isUr ? 'Kaam mukammal ho gaya!' : 'Job completed!',
+                              'Unable to complete the job. Please try again.',
+                              'Kaam mukammal karne mein masla aaya. Dobara koshish karein.',
+                              { status: 'completed_awaiting_release', completeOtpVerifiedAt: new Date().toISOString() }
+                            );
+                          }}
+                          className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
+                            canCompleteJob
+                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                              : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                          }`}
+                        >
+                          {busyId === `${job.jobId}-complete` ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Check className="w-4 h-4" />
+                          )}
+                          <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
+                        </button>
+                      </div>
                     );
                   })()}
 
+                  {/* Row 3: Plain small text link for View / Hide Details */}
                   {hasDetails && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        isExpanded
-                          ? closeJobDetails(`conf-${job.jobId}`)
-                          : openJobDetails(`conf-${job.jobId}`)
-                      }
-                      className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
-                    >
-                      {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                      <span>
-                        {isExpanded
-                          ? isUr
-                            ? 'Chhupayein'
-                            : 'Hide Details'
-                          : isUr
-                          ? 'Tafseel Dekhein'
-                          : 'View Details'}
-                      </span>
-                    </button>
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isExpanded
+                            ? closeJobDetails(`conf-${job.jobId}`)
+                            : openJobDetails(`conf-${job.jobId}`)
+                        }
+                        className="bg-transparent border-0 p-0 text-[11px] font-medium text-slate-400 hover:text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        <span>
+                          {isExpanded
+                            ? isUr
+                              ? 'Chhupayein'
+                              : 'Hide Details'
+                            : isUr
+                            ? 'Tafseel Dekhein'
+                            : 'View Details'}
+                        </span>
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -2427,135 +2485,185 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       );
                     })()}
 
-                    {/* Compact Action Buttons */}
-                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                      <button
-                        type="button"
-                        onClick={() => setChatJob(job)}
-                        className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-[#D4AF37]/50 hover:bg-[#1A2030] text-[#F4E4B0] font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
-                      >
-                        <MessageCircle className="w-4 h-4 text-[#D4AF37]" />
-                        <span>{isUr ? 'Chat' : 'Chat'}</span>
-                        {myJobUnread > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
-                            {myJobUnread}
-                          </span>
-                        )}
-                      </button>
-
-                      {isEscrowConfirmed && privatePhone && (
-                        <>
-                          <a
-                            href={`tel:${privatePhone}`}
-                            className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                          >
-                            <Phone className="w-3.5 h-3.5 text-white" />
-                            <span>{isUr ? 'Call Karein' : 'Call'}</span>
-                          </a>
-                          <a
-                            href={`https://wa.me/${privatePhone.replace(/\D/g, '')}?text=${encodeURIComponent(`Salam, I am your LahoreTask service partner for booking ${job.referenceCode}.`)}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="min-h-[38px] px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                          >
-                            <MessageCircle className="w-3.5 h-3.5 text-black" />
-                            <span>WhatsApp</span>
-                          </a>
-                        </>
-                      )}
-
-                      {isEscrowConfirmed && job.status === 'in_progress' && (
-                        <div className="min-h-[38px] px-3 rounded-xl bg-blue-950/80 border border-blue-500/50 text-blue-200 font-extrabold text-xs inline-flex items-center justify-center gap-1.5">
-                          <Play className="w-3.5 h-3.5 text-blue-400" />
-                          <span>{isUr ? 'Kaam Jaari Hai' : 'In Progress'}</span>
-                        </div>
-                      )}
-
-                      {isEscrowConfirmed && job.status !== 'in_progress' && !isJobCompleted && (
+                    {/* Structured Job Card Action Rows */}
+                    <div className="space-y-2 pt-2 border-t border-white/10">
+                      {/* Row 1: Chat, Call, WhatsApp (small, equal width) */}
+                      <div className="grid grid-cols-3 gap-1.5">
                         <button
                           type="button"
-                          disabled={busyId === `${job.jobId}-start`}
-                          onClick={() =>
-                            void runJobAction(
-                              job.jobId,
-                              `${job.jobId}-start`,
-                              () => partnerDirectStartJob(job.jobId),
-                              isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
-                              'Unable to start the job. Please try again.',
-                              'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
-                              { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
-                            )
-                          }
-                          className="min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                          onClick={() => setChatJob(job)}
+                          className="min-h-[34px] px-2 rounded-lg bg-[#131620] border border-[#D4AF37]/50 hover:bg-[#1A2030] text-[#F4E4B0] font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
                         >
-                          {busyId === `${job.jobId}-start` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
-                          <span>{isUr ? 'Kaam Shuru Karein' : 'Start Job'}</span>
+                          <MessageCircle className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                          <span>Chat</span>
+                          {myJobUnread > 0 && (
+                            <span className="px-1 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-extrabold leading-none tabular-nums">
+                              {myJobUnread}
+                            </span>
+                          )}
                         </button>
-                      )}
 
+                        {isEscrowConfirmed && privatePhone ? (
+                          <>
+                            <a
+                              href={`tel:${privatePhone}`}
+                              className="min-h-[34px] px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <Phone className="w-3.5 h-3.5 text-white shrink-0" />
+                              <span>Call</span>
+                            </a>
+                            <a
+                              href={`https://wa.me/${privatePhone.replace(/\D/g, '')}?text=${encodeURIComponent(`Salam, I am your LahoreTask service partner for booking ${job.referenceCode}.`)}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="min-h-[34px] px-2 rounded-lg bg-[#25D366] hover:bg-[#20ba5a] text-black font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5 text-black shrink-0" />
+                              <span>WhatsApp</span>
+                            </a>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              disabled
+                              aria-disabled="true"
+                              className="min-h-[34px] px-2 rounded-lg bg-slate-200/80 text-slate-500 font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-not-allowed"
+                            >
+                              <Phone className="w-3.5 h-3.5 shrink-0" />
+                              <span>Call</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled
+                              aria-disabled="true"
+                              className="min-h-[34px] px-2 rounded-lg bg-slate-200/80 text-slate-500 font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-not-allowed"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                              <span>WhatsApp</span>
+                            </button>
+                          </>
+                        )}
+                      </div>
+
+                      {/* Row 2: Start Job, Complete Job (large, equal width) */}
                       {isEscrowConfirmed && !isJobCompleted && (() => {
+                        const canStartJob = job.status !== 'in_progress';
                         const canCompleteJob = job.status === 'in_progress';
                         return (
-                          <button
-                            type="button"
-                            aria-disabled={!canCompleteJob}
-                            disabled={busyId === `${job.jobId}-complete`}
-                            onClick={() => {
-                              if (!canCompleteJob) {
-                                notifyStartJobFirst(job.jobId);
-                                return;
-                              }
-                              void runJobAction(
-                                job.jobId,
-                                `${job.jobId}-complete`,
-                                async () => {
-                                  const cSplit = await partnerDirectCompleteJob(job);
+                          <div className="grid grid-cols-2 gap-2">
+                            <button
+                              type="button"
+                              disabled={!canStartJob || busyId === `${job.jobId}-start`}
+                              aria-disabled={!canStartJob}
+                              onClick={() => {
+                                if (!canStartJob) return;
+                                void runJobAction(
+                                  job.jobId,
+                                  `${job.jobId}-start`,
+                                  () => partnerDirectStartJob(job.jobId),
+                                  isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
+                                  'Unable to start the job. Please try again.',
+                                  'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
+                                  { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
+                                );
+                              }}
+                              className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
+                                canStartJob
+                                  ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
+                                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              {busyId === `${job.jobId}-start` ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Play className="w-4 h-4" />
+                              )}
+                              <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
+                            </button>
+
+                            <button
+                              type="button"
+                              aria-disabled={!canCompleteJob}
+                              disabled={busyId === `${job.jobId}-complete`}
+                              onClick={() => {
+                                if (!canCompleteJob) {
+                                  notifyStartJobFirst(job.jobId);
+                                  return;
+                                }
+                                if (!job.afterWorkPhotoUrl) {
                                   setJobFeedback(
                                     job.jobId,
-                                    'info',
+                                    'error',
                                     isUr
-                                      ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                      : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                      ? 'Pehle Kaam Ke Baad photo upload karein.'
+                                      : 'Please upload After Work photo first'
                                   );
-                                },
-                                isUr ? 'Kaam mukammal ho gaya!' : 'Job marked Completed!',
-                                'Unable to complete the job. Please try again.',
-                                'Kaam mukammal karne mein masla aaya. Dobara koshish karein.',
-                                { status: 'completed_awaiting_release', completeOtpVerifiedAt: new Date().toISOString() }
-                              );
-                            }}
-                            className={`min-h-[38px] px-3 rounded-xl font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition-all ${
-                              canCompleteJob
-                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                                : 'bg-slate-700/70 text-slate-400 border border-white/10 opacity-60 cursor-not-allowed'
-                            }`}
-                          >
-                            {busyId === `${job.jobId}-complete` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                            <span>{isUr ? 'Kaam Mukammal Karein' : 'Complete Job'}</span>
-                          </button>
+                                  return;
+                                }
+                                if (!job.completeOtpVerifiedAt) {
+                                  openJobDetails(`my-${job.jobId}`);
+                                  return;
+                                }
+                                void runJobAction(
+                                  job.jobId,
+                                  `${job.jobId}-complete`,
+                                  async () => {
+                                    const cSplit = await partnerDirectCompleteJob(job);
+                                    setJobFeedback(
+                                      job.jobId,
+                                      'info',
+                                      isUr
+                                        ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                        : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                    );
+                                  },
+                                  isUr ? 'Kaam mukammal ho gaya!' : 'Job completed!',
+                                  'Unable to complete the job. Please try again.',
+                                  'Kaam mukammal karne mein masla aaya. Dobara koshish karein.',
+                                  { status: 'completed_awaiting_release', completeOtpVerifiedAt: new Date().toISOString() }
+                                );
+                              }}
+                              className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
+                                canCompleteJob
+                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                              }`}
+                            >
+                              {busyId === `${job.jobId}-complete` ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <Check className="w-4 h-4" />
+                              )}
+                              <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
+                            </button>
+                          </div>
                         );
                       })()}
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isExpanded
-                            ? closeJobDetails(`my-${job.jobId}`)
-                            : openJobDetails(`my-${job.jobId}`)
-                        }
-                        className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
-                      >
-                        {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                        <span>
-                          {isExpanded
-                            ? isUr
-                              ? 'Chhupayein'
-                              : 'Hide Details'
-                            : isUr
-                            ? 'Tafseel Dekhein'
-                            : 'View Details'}
-                        </span>
-                      </button>
+                      {/* Row 3: Plain small text link for View / Hide Details */}
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isExpanded
+                              ? closeJobDetails(`my-${job.jobId}`)
+                              : openJobDetails(`my-${job.jobId}`)
+                          }
+                          className="bg-transparent border-0 p-0 text-[11px] font-medium text-slate-400 hover:text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                        >
+                          {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                          <span>
+                            {isExpanded
+                              ? isUr
+                                ? 'Chhupayein'
+                                : 'Hide Details'
+                              : isUr
+                              ? 'Tafseel Dekhein'
+                              : 'View Details'}
+                          </span>
+                        </button>
+                      </div>
                     </div>
 
                     {jobFeedbackByJob[job.jobId] && (
@@ -2980,7 +3088,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       );
                     })()}
 
-                    {/* Complete Job OTP */}
+                    {/* One-Step Verify & Complete Job */}
                     {job.startOtpVerifiedAt && !job.completeOtpVerifiedAt && (
                       <div className="space-y-2 rounded-xl bg-[#131620] p-3">
                         <div className="flex flex-wrap items-center gap-2">
@@ -3004,6 +3112,18 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             type="button"
                             disabled={busyId === `${job.jobId}-complete`}
                             onClick={() => {
+                              if (!job.afterWorkPhotoUrl) {
+                                setOtpErrorByJob((prev) => ({
+                                  ...prev,
+                                  [job.jobId]: {
+                                    kind: 'complete',
+                                    text: isUr
+                                      ? 'Pehle Kaam Ke Baad photo upload karein.'
+                                      : 'Please upload After Work photo first',
+                                  },
+                                }));
+                                return;
+                              }
                               const code = (completeOtpByJob[job.jobId] || '').replace(/\D/g, '');
                               if (code.length !== 4) {
                                 setOtpErrorByJob((prev) => ({
@@ -3022,12 +3142,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                 `${job.jobId}-complete`,
                                 async () => {
                                   await partnerVerifyCompleteOtp(job.jobId, code);
+                                  await partnerDirectCompleteJob(job);
                                   setCompleteOtpByJob((prev) => ({ ...prev, [job.jobId]: '' }));
                                 },
-                                isUr ? 'Complete OTP verify ho gaya!' : 'Complete Job OTP verified!',
+                                isUr ? 'Kaam mukammal ho gaya!' : 'Job completed!',
                                 'Incorrect OTP. Please check and try again.',
                                 'OTP ghalat hai, dobara check karein.',
-                                { completeOtpVerifiedAt: new Date().toISOString() },
+                                {
+                                  status: 'completed_awaiting_release',
+                                  completeOtpVerifiedAt: new Date().toISOString(),
+                                },
                                 'complete'
                               );
                             }}
@@ -3036,7 +3160,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             {busyId === `${job.jobId}-complete` && (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             )}
-                            <span>{isUr ? 'Complete OTP Verify' : 'Verify Completion OTP'}</span>
+                            <span>{isUr ? 'OTP Verify & Kaam Mukammal' : 'Verify & Complete Job'}</span>
                           </button>
                         </div>
                         {otpErrorByJob[job.jobId]?.kind === 'complete' && (

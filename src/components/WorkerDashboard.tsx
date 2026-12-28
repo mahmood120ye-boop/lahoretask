@@ -510,84 +510,64 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
 
       <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 pb-24 md:pb-8 space-y-6">
         {/* Strict Partner Mode Navigation: New Tasks / My Bids / My Jobs */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/25 rounded-xl">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="grid grid-cols-3 gap-1.5 w-full sm:flex-1 p-1 bg-[#131620] border border-[#D4AF37]/25 rounded-xl">
             <button
               type="button"
               onClick={() => setPartnerTab('new_tasks')}
-              className={`min-h-[42px] px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+              className={`min-h-[54px] px-1.5 sm:px-3 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'new_tasks'
                   ? 'bg-[#D4AF37] text-[#06070A]'
-                  : 'text-slate-300 hover:text-[#F4E4B0]'
+                  : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>{isUr ? 'Pending Kaam' : 'Pending Jobs'}</span>
+              <span>{isUr ? 'Pending Jobs' : 'Pending Jobs'}</span>
               {tabCounts.isLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
               ) : (
-                tabCounts.newTasks > 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
-                      partnerTab === 'new_tasks'
-                        ? 'bg-[#06070A] text-[#F4E4B0]'
-                        : 'bg-[#D4AF37] text-[#06070A]'
-                    }`}
-                  >
-                    {tabCounts.newTasks}
-                  </span>
-                )
+                <span className="text-xs sm:text-sm font-extrabold tabular-nums">
+                  {tabCounts.newTasks}
+                </span>
               )}
             </button>
             <button
               type="button"
               onClick={() => setPartnerTab('my_bids')}
-              className={`min-h-[42px] px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+              className={`min-h-[54px] px-1.5 sm:px-3 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'my_bids'
                   ? 'bg-[#D4AF37] text-[#06070A]'
-                  : 'text-slate-300 hover:text-[#F4E4B0]'
+                  : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>{isUr ? 'Rate Sent' : 'Rate Sent'}</span>
+              <span>{isUr ? 'Rate Sent Jobs' : 'Rate Sent Jobs'}</span>
               {tabCounts.isLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
               ) : (
-                tabCounts.myBids > 0 && (
-                  <span className="text-[11px] opacity-80 tabular-nums">({tabCounts.myBids})</span>
-                )
+                <span className="text-xs sm:text-sm font-extrabold tabular-nums">
+                  {tabCounts.myBids}
+                </span>
               )}
             </button>
             <button
               type="button"
               onClick={() => setPartnerTab('my_jobs')}
-              className={`min-h-[42px] px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold cursor-pointer transition-colors inline-flex items-center gap-1.5 ${
+              className={`relative min-h-[54px] px-1.5 sm:px-3 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'my_jobs'
                   ? 'bg-[#D4AF37] text-[#06070A]'
-                  : tabCounts.newlyConfirmedCount > 0
-                  ? 'bg-emerald-600/20 border border-emerald-500/60 text-emerald-200'
-                  : 'text-slate-300 hover:text-[#F4E4B0]'
+                  : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>{isUr ? 'Confirmed Kaam' : 'Confirmed Jobs'}</span>
+              <span>{isUr ? 'Confirmed Jobs' : 'Confirmed Jobs'}</span>
               {tabCounts.isAcceptedLoading || isLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
               ) : (
-                (unifiedActiveCount + unifiedCompletedCount) > 0 && (
-                  <span
-                    className={`px-1.5 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
-                      tabCounts.newlyConfirmedCount > 0
-                        ? 'bg-emerald-500 text-black'
-                        : partnerTab === 'my_jobs'
-                        ? 'bg-[#06070A] text-[#F4E4B0]'
-                        : 'bg-white/10 text-white'
-                    }`}
-                  >
-                    {unifiedActiveCount}
-                  </span>
-                )
+                <span className="text-xs sm:text-sm font-extrabold tabular-nums">
+                  {unifiedActiveCount}
+                </span>
               )}
               {tabCounts.newlyConfirmedCount > 0 && (
-                <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-extrabold">
-                  +{tabCounts.newlyConfirmedCount} New
+                <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-extrabold leading-none">
+                  +{tabCounts.newlyConfirmedCount}
                 </span>
               )}
             </button>
