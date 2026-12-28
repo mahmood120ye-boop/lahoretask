@@ -125,6 +125,13 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
   const [showDisputeJobId, setShowDisputeJobId] = useState<string | null>(null);
   const [ratingByJob, setRatingByJob] = useState<Record<string, number>>({});
   const [reviewByJob, setReviewByJob] = useState<Record<string, string>>({});
+  const [ratingToast, setRatingToast] = useState<string>('');
+
+  useEffect(() => {
+    if (!ratingToast) return;
+    const t = window.setTimeout(() => setRatingToast(''), 4500);
+    return () => window.clearTimeout(t);
+  }, [ratingToast]);
 
   useEffect(() => {
     setJobs([]);
@@ -1300,7 +1307,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                                       item.jobId === job.jobId ? releasedJob : item
                                     )
                                   );
-                                  setReleaseSuccessJob(releasedJob);
+                                  if (!releasedJob.customerRating && !releasedJob.feedbackSubmittedAt) {
+                                    setReleaseSuccessJob(releasedJob);
+                                  }
                                 },
                                 '',
                                 job.jobId
@@ -1370,7 +1379,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                     )}
 
                     {/* Rating & Review after completion */}
-                    {job.status === 'released' && !job.customerRating && (
+                    {job.status === 'released' && !job.customerRating && !job.feedbackSubmittedAt && (
                       <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 space-y-2">
                         <p className="text-xs font-bold text-[#F4E4B0]">
                           {isUr ? 'Tasdeeq Shuda Partner Ko Rate Dein' : 'Rate Verified Partner'}
@@ -1397,7 +1406,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         </div>
                         <input
                           type="text"
-                          placeholder={isUr ? 'Chhota review likhein (optional)' : 'Short review (optional)'}
+                          placeholder={isUr ? 'Chhota review likhein (zaroori nahi)' : 'Short review (optional)'}
                           value={reviewByJob[job.jobId] || ''}
                           onChange={(e) =>
                             setReviewByJob((prev) => ({ ...prev, [job.jobId]: e.target.value }))
@@ -1407,21 +1416,44 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         <button
                           type="button"
                           disabled={!ratingByJob[job.jobId] || busyId === job.jobId}
-                          onClick={() =>
+                          onClick={() => {
+                            const selectedStars = ratingByJob[job.jobId] || 0;
+                            const cleanReview = (reviewByJob[job.jobId] || '').trim().slice(0, 400);
+                            if (selectedStars < 1) return;
+                            const successMsg = isUr
+                              ? 'Shukriya! Aap ki rating jama ho gayi.'
+                              : 'Thank you! Your rating has been submitted.';
                             void runAction(
                               job.jobId,
-                              () =>
-                                customerRateCompletedJob(
+                              async () => {
+                                await customerRateCompletedJob(
                                   job.jobId,
-                                  ratingByJob[job.jobId] || 5,
-                                  reviewByJob[job.jobId] || ''
-                                ),
-                              isUr ? 'Shukriya! Aapki rating save ho gayi.' : 'Thank you! Your rating has been saved.'
-                            )
-                          }
-                          className="min-h-[38px] px-4 rounded-lg bg-[#D4AF37] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-40"
+                                  selectedStars,
+                                  cleanReview
+                                );
+                                const submittedAt = new Date().toISOString();
+                                setJobs((prev) =>
+                                  prev.map((item) =>
+                                    item.jobId === job.jobId
+                                      ? {
+                                          ...item,
+                                          customerRating: selectedStars,
+                                          customerReview: cleanReview,
+                                          feedbackSubmittedAt: submittedAt,
+                                        }
+                                      : item
+                                  )
+                                );
+                                setRatingToast(successMsg);
+                              },
+                              successMsg,
+                              job.jobId
+                            );
+                          }}
+                          className="min-h-[38px] px-4 rounded-lg bg-[#D4AF37] text-[#09090B] text-xs font-extrabold cursor-pointer disabled:opacity-40 inline-flex items-center gap-1.5"
                         >
-                          {isUr ? 'Review Jama Karein' : 'Submit Review'}
+                          {busyId === job.jobId && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          <span>{isUr ? 'Rating Jama Karein' : 'Submit Rating'}</span>
                         </button>
                       </div>
                     )}
@@ -1525,6 +1557,12 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                 : item
             )
           );
+          const successMsg = isUr
+            ? 'Shukriya! Aap ki rating jama ho gayi.'
+            : 'Thank you! Your rating has been submitted.';
+          setInfoMsg(successMsg);
+          setRatingToast(successMsg);
+          setReleaseSuccessJob(null);
         }}
       />
 
@@ -1533,6 +1571,17 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
         caption={lightbox?.caption}
         onClose={() => setLightbox(null)}
       />
+
+      {ratingToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 md:bottom-6 left-1/2 -translate-x-1/2 z-50 px-5 py-3 rounded-2xl bg-[#0B0D13] border border-emerald-400/60 ring-1 ring-[#D4AF37]/45 shadow-[0_14px_40px_rgba(0,0,0,0.65),0_0_20px_rgba(212,175,55,0.18)] flex items-center gap-2.5 text-sm font-bold text-[#F4E4B0] max-w-[92vw]"
+        >
+          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span>{ratingToast}</span>
+        </div>
+      )}
     </section>
   );
 };
