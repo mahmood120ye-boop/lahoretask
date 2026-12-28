@@ -1327,7 +1327,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
               job.issueDescription || job.photos.length > 0 || job.voiceNoteUrl
             );
             const advState: 'pending' | 'submitted' = isAwaitingVerification ? 'submitted' : 'pending';
-            const pendingLabels = getEscrowBreakdownLabels(language, advState);
+            const pendingLabels = getEscrowBreakdownLabels(language, advState, 'partner');
 
             return (
               <article
@@ -1390,7 +1390,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     {isAwaitingVerification
                       ? getPartnerAwaitingVerificationLabel(language)
                       : isUr
-                      ? 'Customer ne offer accept kar li hai. Advance payment jama hone aur admin tasdeeq ka intezar hai.'
+                      ? 'Customer ne offer accept kar li hai. Customer ki taraf se advance payment bhejne aur admin tasdeeq ka intezar hai.'
                       : 'Customer accepted your offer. Waiting for advance payment and Admin verification.'}
                   </span>
                 </div>
@@ -1665,7 +1665,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       : isAwaitingVerification
                       ? 'submitted'
                       : 'pending';
-                  const confLabels = getEscrowBreakdownLabels(language, confAdvState);
+                  const confLabels = getEscrowBreakdownLabels(language, confAdvState, 'partner');
                   return (
                   <div className="rounded-xl bg-[#131620] border border-emerald-500/30 p-2.5 space-y-1 text-xs tabular-nums">
                     <div className="flex items-center justify-between gap-2">
@@ -2847,7 +2847,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           : isAwaitingVerification
                           ? 'submitted'
                           : 'pending';
-                      const myJobLabels = getEscrowBreakdownLabels(language, myJobAdvState);
+                      const myJobLabels = getEscrowBreakdownLabels(language, myJobAdvState, 'partner');
                       return (
                       <div className="rounded-xl bg-[#131620] border border-emerald-500/30 p-2.5 space-y-1 text-xs tabular-nums">
                         <div className="flex items-center justify-between gap-2">

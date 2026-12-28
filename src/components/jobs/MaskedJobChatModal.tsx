@@ -1199,7 +1199,8 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                             : 'pending';
                         const partnerBreakdownLabels = getEscrowBreakdownLabels(
                           language,
-                          partnerAdvanceState
+                          partnerAdvanceState,
+                          'partner'
                         );
                         return (
                           <div className="rounded-xl bg-[#0A0D14] border border-emerald-500/35 p-3 space-y-1.5 text-xs tabular-nums">

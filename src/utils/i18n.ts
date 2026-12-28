@@ -42,10 +42,20 @@ export interface EscrowBreakdownLabels {
 
 export function getEscrowBreakdownLabels(
   lang: LanguageMode,
-  advanceState: EscrowAdvanceDisplayState = 'pending'
+  advanceState: EscrowAdvanceDisplayState = 'pending',
+  audience: 'customer' | 'partner' = 'customer'
 ): EscrowBreakdownLabels {
   if (lang === 'ur') {
     if (advanceState === 'submitted') {
+      if (audience === 'partner') {
+        return {
+          totalRate: 'Kul Rate:',
+          advanceTitle: 'Company Ko Advance (20%):',
+          advanceSub: '(TID bheja gaya hai, admin tasdeeq baqi hai)',
+          afterWorkTitle: 'Partner Ko Cash Dein (80%):',
+          afterWorkSub: '(kaam mukammal hone par naqad)',
+        };
+      }
       return {
         totalRate: 'Kul Rate:',
         advanceTitle: 'Company Ko Advance Jama (20%):',
@@ -63,6 +73,15 @@ export function getEscrowBreakdownLabels(
         afterWorkSub: '(kaam mukammal hone par naqad)',
       };
     }
+    if (audience === 'partner') {
+      return {
+        totalRate: 'Kul Rate:',
+        advanceTitle: 'Company Ko Advance (20%):',
+        advanceSub: '(admin tasdeeq baqi hai)',
+        afterWorkTitle: 'Partner Ko Cash Dein (80%):',
+        afterWorkSub: '(kaam mukammal hone par naqad)',
+      };
+    }
     return {
       totalRate: 'Kul Rate:',
       advanceTitle: 'Company Ko Advance (20%):',
@@ -72,6 +91,15 @@ export function getEscrowBreakdownLabels(
     };
   }
   if (advanceState === 'submitted') {
+    if (audience === 'partner') {
+      return {
+        totalRate: 'Total Rate:',
+        advanceTitle: 'Advance to Company (20%):',
+        advanceSub: '(TID submitted, Admin verification pending)',
+        afterWorkTitle: 'Pay Cash to Partner (80%):',
+        afterWorkSub: '(cash after work finishes)',
+      };
+    }
     return {
       totalRate: 'Total Rate:',
       advanceTitle: 'Advance Submitted to Company (20%):',
@@ -85,6 +113,15 @@ export function getEscrowBreakdownLabels(
       totalRate: 'Total Rate:',
       advanceTitle: 'Advance Paid to Company (20%) ✓',
       advanceSub: '(confirmed)',
+      afterWorkTitle: 'Pay Cash to Partner (80%):',
+      afterWorkSub: '(cash after work finishes)',
+    };
+  }
+  if (audience === 'partner') {
+    return {
+      totalRate: 'Total Rate:',
+      advanceTitle: 'Advance to Company (20%):',
+      advanceSub: '(Admin verification pending)',
       afterWorkTitle: 'Pay Cash to Partner (80%):',
       afterWorkSub: '(cash after work finishes)',
     };
