@@ -31,6 +31,7 @@ import {
   getKarachiDateOffset,
   isTimeSlotPassedForDate,
   MODAL_TIME_SLOTS,
+  validateFullHouseStreetAddress,
 } from '../../utils/handymanAutoDetect';
 import { PhotoLightboxModal } from '../PhotoLightboxModal';
 
@@ -258,11 +259,11 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
     const trimmedStreet = houseStreet.trim();
     const isOtherArea = lahoreArea === 'Other';
     let resolvedArea = lahoreArea.trim();
-    if (!trimmedStreet || !resolvedArea) {
+    if (!resolvedArea) {
       setErrorMsg(
         isUr
-          ? 'Barah-e-karam apna poora pata darj karein taake partner aap tak pahunch sake.'
-          : 'Please enter your complete address so partners can reach you.'
+          ? 'Barah-e-karam apna ilaqa aur poora pata darj karein.'
+          : 'Please select your area and enter your complete address.'
       );
       return;
     }
@@ -273,6 +274,16 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
         return;
       }
       resolvedArea = check.value;
+    }
+    const fullAddrCheck = validateFullHouseStreetAddress(trimmedStreet, resolvedArea, isUr);
+    if (!fullAddrCheck.valid) {
+      setErrorMsg(
+        fullAddrCheck.error ||
+          (isUr
+            ? 'Barah-e-karam ghar number aur gali samait poora pata darj karein.'
+            : 'Please enter your full address including house number and street.')
+      );
+      return;
     }
     const streetLower = trimmedStreet.toLowerCase();
     const areaLower = resolvedArea.toLowerCase();

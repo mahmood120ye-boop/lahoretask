@@ -66,6 +66,7 @@ import {
   getKarachiDateOffset,
   HANDYMAN_TIME_SLOTS,
   isTimeSlotPassedForDate,
+  validateFullHouseStreetAddress,
 } from '../utils/handymanAutoDetect';
 import {
   formatPreferredDateDisplay,
@@ -1307,8 +1308,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     const trimmedStreet = houseStreet.trim();
     const isOtherArea = area === 'Other';
     let resolvedArea = area.trim();
-    if (!trimmedStreet || !resolvedArea) {
-      showSubmitError('Please enter your complete address so partners can reach you.');
+    if (!resolvedArea) {
+      showSubmitError(
+        isUr
+          ? 'Barah-e-karam apna ilaqa aur poora pata darj karein.'
+          : 'Please select your area and enter your complete address.'
+      );
       return;
     }
     if (isOtherArea) {
@@ -1319,10 +1324,22 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       }
       resolvedArea = areaCheck.value;
     }
+    const fullAddrCheck = validateFullHouseStreetAddress(trimmedStreet, resolvedArea, isUr);
+    if (!fullAddrCheck.valid) {
+      showSubmitError(
+        fullAddrCheck.error ||
+          (isUr
+            ? 'Barah-e-karam ghar number aur gali samait poora pata darj karein.'
+            : 'Please enter your full address including house number and street.')
+      );
+      return;
+    }
     const combinedAddress = buildCombinedAddress(trimmedStreet, resolvedArea);
     if (combinedAddress.length > 200) {
       showSubmitError(
-        `Address is too long (${combinedAddress.length}/200 characters). Please shorten it to 200 characters or fewer.`
+        isUr
+          ? `Pata bohat lamba hai (${combinedAddress.length}/200 harf). Barah-e-karam 200 harf ya kam likhein.`
+          : `Address is too long (${combinedAddress.length}/200 characters). Please shorten it to 200 characters or fewer.`
       );
       return;
     }

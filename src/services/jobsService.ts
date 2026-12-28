@@ -4145,6 +4145,31 @@ export async function ensureAssignedPartnerUid(
  * Job Start OTP Verification (Partner enters 4-digit OTP shown inside Customer's app).
  * Enforced directly in Firestore Security Rules against private/otp!
  */
+function classifyOtpVerifyError(err: unknown, otpType: 'start' | 'complete'): Error {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+  const label = otpType === 'start' ? 'Start Job' : 'Complete Job';
+
+  if (
+    lower.includes('unavailable') ||
+    lower.includes('network') ||
+    lower.includes('offline') ||
+    lower.includes('failed to fetch')
+  ) {
+    return new Error(
+      `Network error while verifying ${label} OTP. Check your internet and try again. (${raw})`
+    );
+  }
+  if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+    return new Error(
+      `OTP verification failed: either the 4-digit ${label} OTP is incorrect, or this booking's OTP/assignment is missing in Firestore. (${raw})`
+    );
+  }
+  return new Error(
+    raw || `Could not verify ${label} OTP. Please try again.`
+  );
+}
+
 export async function partnerVerifyStartOtp(jobId: string, otpInput: string): Promise<void> {
   const clean = otpInput.replace(/\D/g, '').slice(0, 4);
   if (clean.length !== 4) throw new Error('Enter the 4-digit Start Job OTP from the customer.');
@@ -4155,8 +4180,9 @@ export async function partnerVerifyStartOtp(jobId: string, otpInput: string): Pr
       status: 'in_progress',
       updatedAt: serverTimestamp(),
     });
-  } catch {
-    throw new Error('Incorrect Start Job OTP. Please ask the customer for the 4-digit code shown in their app.');
+  } catch (err) {
+    console.error('[partnerVerifyStartOtp] failed:', err);
+    throw classifyOtpVerifyError(err, 'start');
   }
 }
 
@@ -4204,8 +4230,9 @@ export async function partnerVerifyCompleteOtp(jobId: string, otpInput: string):
       completeOtpVerifiedAt: new Date().toISOString(),
       updatedAt: serverTimestamp(),
     });
-  } catch {
-    throw new Error('Incorrect Complete Job OTP. Ask the customer for the 4-digit completion code.');
+  } catch (err) {
+    console.error('[partnerVerifyCompleteOtp] failed:', err);
+    throw classifyOtpVerifyError(err, 'complete');
   }
 }
 

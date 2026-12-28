@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeft,
   Bell,
   Camera,
   Check,
@@ -138,10 +139,20 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [localJobOverrides, setLocalJobOverrides] = useState<
+    Record<string, Partial<ServiceJobRequest>>
+  >({});
+  const [jobFeedbackByJob, setJobFeedbackByJob] = useState<
+    Record<string, { type: 'error' | 'info'; text: string }>
+  >({});
+  const [pendingBeforePreviewByJob, setPendingBeforePreviewByJob] = useState<Record<string, string>>({});
+  const [pendingAfterPreviewByJob, setPendingAfterPreviewByJob] = useState<Record<string, string>>({});
   const [checkingApproval, setCheckingApproval] = useState(false);
   const [toastAlert, setToastAlert] = useState<string | null>(null);
   const [newlyConfirmedCount, setNewlyConfirmedCount] = useState(0);
   const [expandedJobIds, setExpandedJobIds] = useState<Record<string, boolean>>({});
+  const pushedDetailKeysRef = useRef<Set<string>>(new Set());
+  const previewUrlsRef = useRef<string[]>([]);
 
   const [chatUnreadByJob, setChatUnreadByJob] = useState<Record<string, JobChatUnreadSummary>>({});
 
@@ -156,6 +167,67 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
   const [, setTimeTick] = useState(0);
+
+  // Clean up local object URL previews on unmount
+  useEffect(() => {
+    return () => {
+      previewUrlsRef.current.forEach((u) => {
+        try {
+          URL.revokeObjectURL(u);
+        } catch {
+          // ignore
+        }
+      });
+    };
+  }, []);
+
+  // Handle phone/browser Back button so partner returns to dashboard list instead of home
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      const activeDetailKey = (event.state as { partnerJobDetailKey?: string } | null)?.partnerJobDetailKey;
+      if (pushedDetailKeysRef.current.size > 0 && !activeDetailKey) {
+        pushedDetailKeysRef.current.clear();
+        setExpandedJobIds({});
+      } else if (activeDetailKey) {
+        setExpandedJobIds({ [activeDetailKey]: true });
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  const openJobDetails = (detailKey: string) => {
+    setExpandedJobIds((prev) => ({ ...prev, [detailKey]: true }));
+    if (typeof window !== 'undefined' && !pushedDetailKeysRef.current.has(detailKey)) {
+      pushedDetailKeysRef.current.add(detailKey);
+      try {
+        window.history.pushState(
+          { partnerJobDetailKey: detailKey },
+          '',
+          window.location.hash || '#worker'
+        );
+      } catch {
+        // ignore history error
+      }
+    }
+  };
+
+  const closeJobDetails = (detailKey: string) => {
+    if (typeof window !== 'undefined' && pushedDetailKeysRef.current.has(detailKey)) {
+      pushedDetailKeysRef.current.delete(detailKey);
+      setExpandedJobIds((prev) => ({ ...prev, [detailKey]: false }));
+      const stateKey = (window.history.state as { partnerJobDetailKey?: string } | null)?.partnerJobDetailKey;
+      if (stateKey === detailKey) {
+        try {
+          window.history.back();
+        } catch {
+          // ignore
+        }
+      }
+      return;
+    }
+    setExpandedJobIds((prev) => ({ ...prev, [detailKey]: false }));
+  };
 
   const effectivePartnerPhone = workerProfile?.phone || auth.currentUser?.phoneNumber || '';
 
@@ -278,10 +350,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       .filter((j) => doesJobMatchWorker(j, workerMatchCtx) && isAllowedAssignedStatus(j))
       .forEach(insertUnique);
 
-    return Array.from(byKey.values()).sort((a, b) =>
-      b.updatedAt > a.updatedAt ? 1 : -1
-    );
-  }, [allPartnerJobs, acceptedJobs, workerMatchCtx]);
+    return Array.from(byKey.values())
+      .map((j) => {
+        const override = localJobOverrides[j.jobId];
+        return override ? { ...j, ...override } : j;
+      })
+      .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
+  }, [allPartnerJobs, acceptedJobs, workerMatchCtx, localJobOverrides]);
 
   const myAcceptedJobIds = useMemo(
     () => new Set(myAcceptedJobsList.map((j) => j.jobId)),
@@ -785,21 +860,190 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     );
   }, [myAcceptedJobsList, statusFilter]);
 
-  const runAction = async (id: string, fn: () => Promise<void>, successText: string) => {
+  const formatPartnerActionError = (err: unknown, fallbackEn: string, fallbackUr: string): string => {
+    const raw = extractFirestoreErrorMessage(err) || (err instanceof Error ? err.message : String(err || ''));
+    const lower = raw.toLowerCase();
+    if (
+      lower.includes('unavailable') ||
+      lower.includes('network') ||
+      lower.includes('offline') ||
+      lower.includes('failed to fetch')
+    ) {
+      return isUr
+        ? 'Internet connection ka masla hai. Net check karein aur dobara koshish karein.'
+        : 'Network error. Please check your internet connection and try again.';
+    }
+    if (lower.includes('incorrect') || lower.includes('otp verification failed')) {
+      return isUr
+        ? 'OTP tasdeeq nahi ho saka: ya to 4-digit OTP ghalat hai, ya is booking ka OTP/assignment Firestore mein mojood nahi hai.'
+        : 'OTP verification failed: either the 4-digit OTP is incorrect, or this booking\'s OTP/assignment is missing in Firestore.';
+    }
+    if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
+      return isUr
+        ? 'Ijazat nahi mili (Permission denied). Barah-e-karam dobara login karein ya admin se partner assignment check karwayein.'
+        : 'Permission denied. Please sign in again or ask Admin to verify your partner assignment on this booking.';
+    }
+    if (lower.includes('too large') || lower.includes('size') || lower.includes('exceeds')) {
+      return isUr
+        ? 'Tasveer ka size bohat bara hai. Chhoti ya saaf photo chunein.'
+        : 'Photo is too large to upload. Please select a smaller or simpler image.';
+    }
+    if (lower.includes('decode') || lower.includes('could not read image') || lower.includes('empty')) {
+      return isUr
+        ? 'Ye tasveer open nahi ho saki. Dobara koi JPG/PNG photo chunein.'
+        : 'This photo could not be read. Please choose a valid JPG or PNG image.';
+    }
+    if (raw && !raw.trim().startsWith('{')) {
+      return raw;
+    }
+    return isUr ? fallbackUr : fallbackEn;
+  };
+
+  const setJobFeedback = (jobId: string, type: 'error' | 'info', text: string) => {
+    setJobFeedbackByJob((prev) => ({ ...prev, [jobId]: { type, text } }));
+    if (type === 'error') {
+      setErrorMsg(text);
+      setInfoMsg('');
+    } else {
+      setInfoMsg(text);
+      setErrorMsg('');
+    }
+  };
+
+  const clearJobFeedback = (jobId: string) => {
+    setJobFeedbackByJob((prev) => {
+      if (!prev[jobId]) return prev;
+      const next = { ...prev };
+      delete next[jobId];
+      return next;
+    });
+  };
+
+  const notifyStartJobFirst = (jobId: string) => {
+    setJobFeedback(
+      jobId,
+      'error',
+      isUr ? 'Pehle kaam shuru karein.' : 'Start the job first.'
+    );
+  };
+
+  const runJobAction = async (
+    jobId: string,
+    busyKey: string,
+    fn: () => Promise<void>,
+    successText: string,
+    fallbackEn: string,
+    fallbackUr: string,
+    optimisticPatch?: Partial<ServiceJobRequest>
+  ) => {
+    clearJobFeedback(jobId);
     setErrorMsg('');
     setInfoMsg('');
-    setBusyId(id);
+    setBusyId(busyKey);
     try {
       await fn();
-      setInfoMsg(successText);
+      if (optimisticPatch) {
+        setLocalJobOverrides((prev) => ({
+          ...prev,
+          [jobId]: { ...(prev[jobId] || {}), ...optimisticPatch },
+        }));
+      }
+      setJobFeedback(jobId, 'info', successText);
     } catch (err) {
       console.error('[PartnerBiddingJobsPanel] action error:', err);
-      const raw = extractFirestoreErrorMessage(err);
-      setErrorMsg(
-        raw ||
-          (isUr
-            ? 'Ye action abhi mukammal nahi ho saka. Dobara koshish karein.'
-            : 'Unable to complete this action right now. Please try again.')
+      setJobFeedback(jobId, 'error', formatPartnerActionError(err, fallbackEn, fallbackUr));
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handlePhotoUpload = async (
+    jobId: string,
+    kind: 'before' | 'after',
+    file: File
+  ) => {
+    const busyKey = `${jobId}-${kind}`;
+    clearJobFeedback(jobId);
+    setErrorMsg('');
+    setInfoMsg('');
+
+    let localPreview = '';
+    try {
+      if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        localPreview = URL.createObjectURL(file);
+        previewUrlsRef.current.push(localPreview);
+      }
+    } catch {
+      localPreview = '';
+    }
+
+    if (localPreview) {
+      if (kind === 'before') {
+        setPendingBeforePreviewByJob((prev) => ({ ...prev, [jobId]: localPreview }));
+      } else {
+        setPendingAfterPreviewByJob((prev) => ({ ...prev, [jobId]: localPreview }));
+      }
+    }
+
+    setBusyId(busyKey);
+    try {
+      const uploadedUrl =
+        kind === 'before'
+          ? await partnerUploadBeforeWorkPhoto(jobId, file)
+          : await partnerUploadAfterWorkPhoto(jobId, file);
+
+      setLocalJobOverrides((prev) => ({
+        ...prev,
+        [jobId]: {
+          ...(prev[jobId] || {}),
+          ...(kind === 'before'
+            ? { beforeWorkPhotoUrl: uploadedUrl, beforeWorkUploadedAt: new Date().toISOString() }
+            : {
+                afterWorkPhotoUrl: uploadedUrl,
+                afterWorkUploadedAt: new Date().toISOString(),
+                status: 'completed_awaiting_release',
+              }),
+        },
+      }));
+
+      setJobFeedback(
+        jobId,
+        'info',
+        kind === 'before'
+          ? isUr
+            ? 'Before photo upload ho gayi.'
+            : 'Before-work photo uploaded.'
+          : isUr
+          ? 'After photo upload ho gayi! 24 ghante customer check timer shuru.'
+          : 'After-work photo uploaded! 24-hour customer inspection timer started.'
+      );
+    } catch (err) {
+      console.error(`[PartnerBiddingJobsPanel] ${kind} photo upload failed:`, err);
+      if (kind === 'before') {
+        setPendingBeforePreviewByJob((prev) => {
+          const next = { ...prev };
+          delete next[jobId];
+          return next;
+        });
+      } else {
+        setPendingAfterPreviewByJob((prev) => {
+          const next = { ...prev };
+          delete next[jobId];
+          return next;
+        });
+      }
+      setJobFeedback(
+        jobId,
+        'error',
+        formatPartnerActionError(
+          err,
+          kind === 'before'
+            ? 'Failed to upload before-work photo. Please try again.'
+            : 'Failed to upload after-work photo. Please try again.',
+          kind === 'before'
+            ? 'Kaam se pehle ki photo upload nahi ho saki. Dobara koshish karein.'
+            : 'Kaam ke baad ki photo upload nahi ho saki. Dobara koshish karein.'
+        )
       );
     } finally {
       setBusyId(null);
@@ -957,6 +1201,20 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
                 {isExpanded && hasDetails && (
                   <div className="rounded-xl bg-[#131620] border border-emerald-500/25 p-3 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => closeJobDetails(`conf-${job.jobId}`)}
+                        aria-label={isUr ? 'Wapas jayein' : 'Go back'}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#090B10] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:bg-[#1A2030] text-[#F4E4B0] hover:text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
+                      >
+                        <ArrowLeft className="w-4 h-4 shrink-0" />
+                        <span>{isUr ? 'Wapas' : 'Back'}</span>
+                      </button>
+                      <span className="text-[11px] font-bold text-slate-400 truncate">
+                        {job.referenceCode}
+                      </span>
+                    </div>
                     {job.issueDescription && (
                       <p className="text-slate-200 leading-relaxed">{job.issueDescription}</p>
                     )}
@@ -1107,70 +1365,74 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     <button
                       type="button"
                       disabled={busyId === `${job.jobId}-start`}
-                      onClick={async () => {
-                        setBusyId(`${job.jobId}-start`);
-                        try {
-                          await partnerDirectStartJob(job.jobId);
-                          setInfoMsg(isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!');
-                        } catch (e) {
-                          setErrorMsg(
-                            e instanceof Error
-                              ? e.message
-                              : isUr
-                              ? 'Kaam shuru karne mein masla aaya'
-                              : 'Error starting job'
-                          );
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                      onClick={() =>
+                        void runJobAction(
+                          job.jobId,
+                          `${job.jobId}-start`,
+                          () => partnerDirectStartJob(job.jobId),
+                          isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
+                          'Unable to start the job. Please try again.',
+                          'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
+                          { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
+                        )
+                      }
+                      className="min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       {busyId === `${job.jobId}-start` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                       <span>{isUr ? 'Kaam Shuru Karein' : 'Start Job'}</span>
                     </button>
                   )}
 
-                  {isEscrowConfirmed && !isJobCompleted && (
-                    <button
-                      type="button"
-                      disabled={busyId === `${job.jobId}-complete`}
-                      onClick={async () => {
-                        setBusyId(`${job.jobId}-complete`);
-                        try {
-                          const cSplit = await partnerDirectCompleteJob(job);
-                          setInfoMsg(
-                            isUr
-                              ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                              : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                  {isEscrowConfirmed && !isJobCompleted && (() => {
+                    const canCompleteJob = job.status === 'in_progress';
+                    return (
+                      <button
+                        type="button"
+                        aria-disabled={!canCompleteJob}
+                        disabled={busyId === `${job.jobId}-complete`}
+                        onClick={() => {
+                          if (!canCompleteJob) {
+                            notifyStartJobFirst(job.jobId);
+                            return;
+                          }
+                          void runJobAction(
+                            job.jobId,
+                            `${job.jobId}-complete`,
+                            async () => {
+                              const cSplit = await partnerDirectCompleteJob(job);
+                              setJobFeedback(
+                                job.jobId,
+                                'info',
+                                isUr
+                                  ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                  : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                              );
+                            },
+                            isUr ? 'Kaam mukammal ho gaya!' : 'Job marked Completed!',
+                            'Unable to complete the job. Please try again.',
+                            'Kaam mukammal karne mein masla aaya. Dobara koshish karein.',
+                            { status: 'completed_awaiting_release', completeOtpVerifiedAt: new Date().toISOString() }
                           );
-                        } catch (e) {
-                          setErrorMsg(
-                            e instanceof Error
-                              ? e.message
-                              : isUr
-                              ? 'Kaam mukammal karne mein masla aaya'
-                              : 'Error completing job'
-                          );
-                        } finally {
-                          setBusyId(null);
-                        }
-                      }}
-                      className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                    >
-                      {busyId === `${job.jobId}-complete` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                      <span>{isUr ? 'Kaam Mukammal Karein' : 'Complete Job'}</span>
-                    </button>
-                  )}
+                        }}
+                        className={`min-h-[38px] px-3 rounded-xl font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition-all ${
+                          canCompleteJob
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                            : 'bg-slate-700/70 text-slate-400 border border-white/10 opacity-60 cursor-not-allowed'
+                        }`}
+                      >
+                        {busyId === `${job.jobId}-complete` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                        <span>{isUr ? 'Kaam Mukammal Karein' : 'Complete Job'}</span>
+                      </button>
+                    );
+                  })()}
 
                   {hasDetails && (
                     <button
                       type="button"
                       onClick={() =>
-                        setExpandedJobIds((prev) => ({
-                          ...prev,
-                          [`conf-${job.jobId}`]: !prev[`conf-${job.jobId}`],
-                        }))
+                        isExpanded
+                          ? closeJobDetails(`conf-${job.jobId}`)
+                          : openJobDetails(`conf-${job.jobId}`)
                       }
                       className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
                     >
@@ -1187,6 +1449,19 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     </button>
                   )}
                 </div>
+
+                {jobFeedbackByJob[job.jobId] && (
+                  <div
+                    role={jobFeedbackByJob[job.jobId].type === 'error' ? 'alert' : 'status'}
+                    className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
+                      jobFeedbackByJob[job.jobId].type === 'error'
+                        ? 'bg-red-950/75 border-red-500/60 text-red-100'
+                        : 'bg-emerald-950/60 border-emerald-500/45 text-emerald-200'
+                    }`}
+                  >
+                    {jobFeedbackByJob[job.jobId].text}
+                  </div>
+                )}
               </article>
             );
           })}
@@ -1800,42 +2075,6 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       {/* TAB 3: CONFIRMED JOBS / MY JOBS */}
       {activeTab === 'my_jobs' && (
         <div className="space-y-4">
-          {/* DEBUG DIAGNOSTIC BOX */}
-          <div className="p-4 rounded-2xl bg-amber-950/80 border-2 border-amber-400 text-amber-200 text-xs font-mono space-y-1.5 shadow-2xl overflow-x-auto">
-            <p className="font-bold text-amber-300 text-sm">🛠 PARTNER DEBUG DIAGNOSTICS (LTJ-11037)</p>
-            <p><strong>1. Logged-in Worker:</strong> name={workerProfile?.name || 'none'}, phone={effectivePartnerPhone || 'none'}, uid={partnerUid}, workerId={partnerUid}</p>
-            <p><strong>2. Total Loaded:</strong> service_job_requests (all={allPartnerJobs.length}, accepted={acceptedJobs.length})</p>
-            {(() => {
-              const ltjMatchAll = allPartnerJobs.find(j => j.referenceCode === 'LTJ-11037' || j.jobId === 'LTJ-11037');
-              const ltjMatchAcc = acceptedJobs.find(j => j.referenceCode === 'LTJ-11037' || j.jobId === 'LTJ-11037');
-              const ltjTarget = ltjMatchAll || ltjMatchAcc;
-              const matchesWorker = ltjTarget ? doesJobMatchWorker(ltjTarget, workerMatchCtx) : false;
-              const isAllowedStatus = ltjTarget ? (
-                isConfirmedActiveServiceJob(ltjTarget.status) ||
-                isCompletedServiceJob(ltjTarget.status) ||
-                ACTIVE_ASSIGNED_STATUSES.includes(ltjTarget.status as any)
-              ) : false;
-
-              let reason = 'LTJ-11037 not found in loaded service_job_requests or acceptedJobs buckets.';
-              if (ltjTarget) {
-                if (!matchesWorker) {
-                  reason = `Found in data, but doesJobMatchWorker returned FALSE. (workerId=${ltjTarget.workerId || 'none'}, acceptedPartnerUid=${ltjTarget.acceptedPartnerUid || 'none'}, workerPhone=${ltjTarget.workerPhone || 'none'})`;
-                } else if (!isAllowedStatus) {
-                  reason = `Matched worker, but status "${ltjTarget.status}" is not allowed by isAllowedAssignedStatus.`;
-                } else {
-                  reason = 'PASSED ALL FILTERS! Should appear in myAcceptedJobsList.';
-                }
-              }
-
-              return (
-                <>
-                  <p><strong>3. LTJ-11037 Status:</strong> {ltjTarget ? 'FOUND' : 'NOT FOUND'} | collection=service_job_requests | status={ltjTarget?.status || 'N/A'} | escrowStatus={ltjTarget?.escrowStatus || 'N/A'} | assignedWorkerId={ltjTarget?.workerId || 'N/A'} | assignedWorkerPhone={ltjTarget?.workerPhone || 'N/A'} | assignedWorkerName={ltjTarget?.workerName || 'N/A'} | acceptedWorker={ltjTarget?.acceptedPartnerUid || 'N/A'}</p>
-                  <p className="text-amber-100"><strong>4. Filter Reason:</strong> {reason}</p>
-                </>
-              );
-            })()}
-            <p><strong>5. Shown Job IDs:</strong> [{myAcceptedJobsList.map(j => j.referenceCode || j.jobId).join(', ') || 'None'}]</p>
-          </div>
 
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
@@ -2074,69 +2313,73 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         <button
                           type="button"
                           disabled={busyId === `${job.jobId}-start`}
-                          onClick={async () => {
-                            setBusyId(`${job.jobId}-start`);
-                            try {
-                              await partnerDirectStartJob(job.jobId);
-                              setInfoMsg(isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!');
-                            } catch (e) {
-                              setErrorMsg(
-                                e instanceof Error
-                                  ? e.message
-                                  : isUr
-                                  ? 'Kaam shuru karne mein masla aaya'
-                                  : 'Error starting job'
-                              );
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
-                          className="min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                          onClick={() =>
+                            void runJobAction(
+                              job.jobId,
+                              `${job.jobId}-start`,
+                              () => partnerDirectStartJob(job.jobId),
+                              isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
+                              'Unable to start the job. Please try again.',
+                              'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
+                              { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
+                            )
+                          }
+                          className="min-h-[38px] px-3 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
                         >
                           {busyId === `${job.jobId}-start` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Play className="w-3.5 h-3.5" />}
                           <span>{isUr ? 'Kaam Shuru Karein' : 'Start Job'}</span>
                         </button>
                       )}
 
-                      {isEscrowConfirmed && !isJobCompleted && (
-                        <button
-                          type="button"
-                          disabled={busyId === `${job.jobId}-complete`}
-                          onClick={async () => {
-                            setBusyId(`${job.jobId}-complete`);
-                            try {
-                              const cSplit = await partnerDirectCompleteJob(job);
-                              setInfoMsg(
-                                isUr
-                                  ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                  : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                      {isEscrowConfirmed && !isJobCompleted && (() => {
+                        const canCompleteJob = job.status === 'in_progress';
+                        return (
+                          <button
+                            type="button"
+                            aria-disabled={!canCompleteJob}
+                            disabled={busyId === `${job.jobId}-complete`}
+                            onClick={() => {
+                              if (!canCompleteJob) {
+                                notifyStartJobFirst(job.jobId);
+                                return;
+                              }
+                              void runJobAction(
+                                job.jobId,
+                                `${job.jobId}-complete`,
+                                async () => {
+                                  const cSplit = await partnerDirectCompleteJob(job);
+                                  setJobFeedback(
+                                    job.jobId,
+                                    'info',
+                                    isUr
+                                      ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                      : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+                                  );
+                                },
+                                isUr ? 'Kaam mukammal ho gaya!' : 'Job marked Completed!',
+                                'Unable to complete the job. Please try again.',
+                                'Kaam mukammal karne mein masla aaya. Dobara koshish karein.',
+                                { status: 'completed_awaiting_release', completeOtpVerifiedAt: new Date().toISOString() }
                               );
-                            } catch (e) {
-                              setErrorMsg(
-                                e instanceof Error
-                                  ? e.message
-                                  : isUr
-                                  ? 'Kaam mukammal karne mein masla aaya'
-                                  : 'Error completing job'
-                              );
-                            } finally {
-                              setBusyId(null);
-                            }
-                          }}
-                          className="min-h-[38px] px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                        >
-                          {busyId === `${job.jobId}-complete` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-                          <span>{isUr ? 'Kaam Mukammal Karein' : 'Complete Job'}</span>
-                        </button>
-                      )}
+                            }}
+                            className={`min-h-[38px] px-3 rounded-xl font-extrabold text-xs inline-flex items-center justify-center gap-1.5 transition-all ${
+                              canCompleteJob
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                                : 'bg-slate-700/70 text-slate-400 border border-white/10 opacity-60 cursor-not-allowed'
+                            }`}
+                          >
+                            {busyId === `${job.jobId}-complete` ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                            <span>{isUr ? 'Kaam Mukammal Karein' : 'Complete Job'}</span>
+                          </button>
+                        );
+                      })()}
 
                       <button
                         type="button"
                         onClick={() =>
-                          setExpandedJobIds((prev) => ({
-                            ...prev,
-                            [`my-${job.jobId}`]: !prev[`my-${job.jobId}`],
-                          }))
+                          isExpanded
+                            ? closeJobDetails(`my-${job.jobId}`)
+                            : openJobDetails(`my-${job.jobId}`)
                         }
                         className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
                       >
@@ -2153,9 +2396,36 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </button>
                     </div>
 
+                    {jobFeedbackByJob[job.jobId] && (
+                      <div
+                        role={jobFeedbackByJob[job.jobId].type === 'error' ? 'alert' : 'status'}
+                        className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
+                          jobFeedbackByJob[job.jobId].type === 'error'
+                            ? 'bg-red-950/75 border-red-500/60 text-red-100'
+                            : 'bg-emerald-950/60 border-emerald-500/45 text-emerald-200'
+                        }`}
+                      >
+                        {jobFeedbackByJob[job.jobId].text}
+                      </div>
+                    )}
+
                     {/* Expandable Details (Description, Address, Voice Note, Photos, OTP, Quotes) */}
                     {isExpanded && (
                       <div className="space-y-3 pt-2 border-t border-white/10">
+                        <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                          <button
+                            type="button"
+                            onClick={() => closeJobDetails(`my-${job.jobId}`)}
+                            aria-label={isUr ? 'Wapas jayein' : 'Go back'}
+                            className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#090B10] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:bg-[#1A2030] text-[#F4E4B0] hover:text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
+                          >
+                            <ArrowLeft className="w-4 h-4 shrink-0" />
+                            <span>{isUr ? 'Wapas' : 'Back'}</span>
+                          </button>
+                          <span className="text-[11px] font-bold text-slate-400 truncate">
+                            {job.referenceCode}
+                          </span>
+                        </div>
                         {job.issueDescription && (
                           <p className="text-xs text-slate-200 leading-relaxed">{job.issueDescription}</p>
                         )}
@@ -2278,154 +2548,261 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     )}
 
                     {/* Start Job OTP */}
-                    {!job.startOtpVerifiedAt && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#131620] p-3">
-                        <KeyRound className="w-4 h-4 text-[#D4AF37]" />
-                        <input
-                          type="text"
-                          maxLength={4}
-                          placeholder={isUr ? '4-digit Start OTP' : '4-digit Start OTP'}
-                          value={startOtpByJob[job.jobId] || ''}
-                          onChange={(e) =>
-                            setStartOtpByJob((prev) => ({
-                              ...prev,
-                              [job.jobId]: e.target.value.replace(/\D/g, ''),
-                            }))
-                          }
-                          className="w-36 min-h-[38px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white tracking-widest tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          disabled={busyId === `${job.jobId}-start`}
-                          onClick={() =>
-                            void runAction(
-                              `${job.jobId}-start`,
-                              () => partnerVerifyStartOtp(job.jobId, startOtpByJob[job.jobId] || ''),
-                              isUr
-                                ? 'Start OTP verify ho gaya! Kaam shuru.'
-                                : 'Start Job OTP verified! Job marked In Progress.'
-                            )
-                          }
-                          className="min-h-[38px] px-4 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
-                        >
-                          {isUr ? 'Kaam Shuru OTP Verify' : 'Verify & Start Job'}
-                        </button>
+                    {!job.startOtpVerifiedAt && job.status !== 'in_progress' && (
+                      <div className="space-y-2 rounded-xl bg-[#131620] p-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <KeyRound className="w-4 h-4 text-[#D4AF37]" />
+                          <input
+                            type="text"
+                            maxLength={4}
+                            inputMode="numeric"
+                            placeholder={isUr ? '4-digit Start OTP' : '4-digit Start OTP'}
+                            value={startOtpByJob[job.jobId] || ''}
+                            onChange={(e) => {
+                              clearJobFeedback(job.jobId);
+                              setStartOtpByJob((prev) => ({
+                                ...prev,
+                                [job.jobId]: e.target.value.replace(/\D/g, ''),
+                              }));
+                            }}
+                            className="w-36 min-h-[38px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white tracking-widest tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === `${job.jobId}-start`}
+                            onClick={() => {
+                              const code = (startOtpByJob[job.jobId] || '').replace(/\D/g, '');
+                              if (code.length !== 4) {
+                                setJobFeedback(
+                                  job.jobId,
+                                  'error',
+                                  isUr
+                                    ? 'Customer se 4-digit Start Job OTP le kar darj karein.'
+                                    : 'Enter the 4-digit Start Job OTP from the customer.'
+                                );
+                                return;
+                              }
+                              void runJobAction(
+                                job.jobId,
+                                `${job.jobId}-start`,
+                                async () => {
+                                  await partnerVerifyStartOtp(job.jobId, code);
+                                  setStartOtpByJob((prev) => ({ ...prev, [job.jobId]: '' }));
+                                },
+                                isUr
+                                  ? 'Start OTP verify ho gaya! Kaam shuru ho gaya hai.'
+                                  : 'Start Job OTP verified! Job marked In Progress.',
+                                'Could not verify Start Job OTP. Please try again.',
+                                'Start OTP verify nahi ho saka. Dobara koshish karein.',
+                                {
+                                  status: 'in_progress',
+                                  startOtpVerifiedAt: new Date().toISOString(),
+                                }
+                              );
+                            }}
+                            className="min-h-[38px] px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            {busyId === `${job.jobId}-start` && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            <span>{isUr ? 'Kaam Shuru OTP Verify' : 'Verify & Start Job'}</span>
+                          </button>
+                        </div>
+                        <p className="text-[11px] text-slate-400">
+                          {isUr
+                            ? 'Before-work photo lazmi nahi, lekin saboot ke liye upload karna behtar hai.'
+                            : 'Before-work photo is optional, though recommended as proof before starting.'}
+                        </p>
                       </div>
                     )}
 
                     {/* Before & After Photos */}
-                    <div className="space-y-2.5">
-                      {(job.beforeWorkPhotoUrl || job.afterWorkPhotoUrl) && (
-                        <div className="flex flex-wrap gap-3">
-                          {job.beforeWorkPhotoUrl && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setLightbox({
-                                  url: job.beforeWorkPhotoUrl || '',
-                                  caption: isUr ? 'Kaam Se Pehle Photo' : 'Before Work Photo',
-                                })
-                              }
-                              className="relative w-20 h-20 rounded-xl overflow-hidden border border-[#D4AF37]/45 cursor-pointer group"
-                            >
-                              <img
-                                src={job.beforeWorkPhotoUrl}
-                                alt="Before work"
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                              <span className="absolute bottom-0 inset-x-0 bg-black/75 text-[9px] font-bold text-[#F4E4B0] text-center py-0.5">
-                                {isUr ? 'Pehle' : 'Before'}
-                              </span>
-                            </button>
+                    {(() => {
+                      const beforePreview = job.beforeWorkPhotoUrl || pendingBeforePreviewByJob[job.jobId];
+                      const afterPreview = job.afterWorkPhotoUrl || pendingAfterPreviewByJob[job.jobId];
+                      const isUploadingBefore = busyId === `${job.jobId}-before`;
+                      const isUploadingAfter = busyId === `${job.jobId}-after`;
+                      const isJobInProgress = job.status === 'in_progress';
+
+                      return (
+                        <div className="space-y-2.5">
+                          {(beforePreview || afterPreview) && (
+                            <div className="flex flex-wrap gap-3">
+                              {beforePreview && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setLightbox({
+                                      url: beforePreview,
+                                      caption: isUr ? 'Kaam Se Pehle Photo' : 'Before Work Photo',
+                                    })
+                                  }
+                                  className="relative w-20 h-20 rounded-xl overflow-hidden border border-[#D4AF37]/45 cursor-pointer group"
+                                >
+                                  <img
+                                    src={beforePreview}
+                                    alt="Before work"
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  {isUploadingBefore && (
+                                    <span className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                                      <Loader2 className="w-5 h-5 text-[#F4E4B0] animate-spin" />
+                                    </span>
+                                  )}
+                                  <span className="absolute bottom-0 inset-x-0 bg-black/75 text-[9px] font-bold text-[#F4E4B0] text-center py-0.5">
+                                    {isUploadingBefore
+                                      ? isUr
+                                        ? 'Upload...'
+                                        : 'Uploading...'
+                                      : isUr
+                                      ? 'Pehle'
+                                      : 'Before'}
+                                  </span>
+                                </button>
+                              )}
+                              {afterPreview && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setLightbox({
+                                      url: afterPreview,
+                                      caption: isUr ? 'Kaam Ke Baad Photo' : 'After Work Photo',
+                                    })
+                                  }
+                                  className="relative w-20 h-20 rounded-xl overflow-hidden border border-emerald-500/50 cursor-pointer group"
+                                >
+                                  <img
+                                    src={afterPreview}
+                                    alt="After work"
+                                    referrerPolicy="no-referrer"
+                                    className="w-full h-full object-cover"
+                                  />
+                                  {isUploadingAfter && (
+                                    <span className="absolute inset-0 bg-black/60 flex items-center justify-center">
+                                      <Loader2 className="w-5 h-5 text-emerald-300 animate-spin" />
+                                    </span>
+                                  )}
+                                  <span className="absolute bottom-0 inset-x-0 bg-emerald-950/90 text-[9px] font-bold text-emerald-300 text-center py-0.5">
+                                    {isUploadingAfter
+                                      ? isUr
+                                        ? 'Upload...'
+                                        : 'Uploading...'
+                                      : isUr
+                                      ? 'Baad'
+                                      : 'After'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
                           )}
-                          {job.afterWorkPhotoUrl && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setLightbox({
-                                  url: job.afterWorkPhotoUrl || '',
-                                  caption: isUr ? 'Kaam Ke Baad Photo' : 'After Work Photo',
-                                })
-                              }
-                              className="relative w-20 h-20 rounded-xl overflow-hidden border border-emerald-500/50 cursor-pointer group"
+                          <div className="flex flex-wrap items-center gap-3">
+                            <label
+                              className={`min-h-[38px] px-3.5 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1.5 ${
+                                isUploadingBefore ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:border-[#D4AF37]'
+                              }`}
                             >
-                              <img
-                                src={job.afterWorkPhotoUrl}
-                                alt="After work"
-                                referrerPolicy="no-referrer"
-                                className="w-full h-full object-cover"
-                              />
-                              <span className="absolute bottom-0 inset-x-0 bg-emerald-950/90 text-[9px] font-bold text-emerald-300 text-center py-0.5">
-                                {isUr ? 'Baad' : 'After'}
+                              {isUploadingBefore ? (
+                                <Loader2 className="w-4 h-4 text-[#D4AF37] animate-spin" />
+                              ) : (
+                                <Camera className="w-4 h-4 text-[#D4AF37]" />
+                              )}
+                              <span>
+                                {isUploadingBefore
+                                  ? isUr
+                                    ? 'Upload ho rahi hai...'
+                                    : 'Uploading...'
+                                  : isUr
+                                  ? job.beforeWorkPhotoUrl
+                                    ? 'Pehle Photo Badlein'
+                                    : 'Kaam Se Pehle Photo'
+                                  : job.beforeWorkPhotoUrl
+                                  ? 'Replace Before Photo'
+                                  : 'Upload Before Work Photo'}
                               </span>
-                            </button>
-                          )}
+                              <input
+                                type="file"
+                                accept="image/*"
+                                disabled={isUploadingBefore}
+                                className="hidden"
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  e.currentTarget.value = '';
+                                  if (f) {
+                                    void handlePhotoUpload(job.jobId, 'before', f);
+                                  }
+                                }}
+                              />
+                            </label>
+
+                            {isJobInProgress ? (
+                              <label
+                                className={`min-h-[38px] px-3.5 py-2 rounded-xl bg-[#131620] border border-emerald-500/45 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5 ${
+                                  isUploadingAfter ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:border-emerald-400'
+                                }`}
+                              >
+                                {isUploadingAfter ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Camera className="w-4 h-4" />
+                                )}
+                                <span>
+                                  {isUploadingAfter
+                                    ? isUr
+                                      ? 'Upload ho rahi hai...'
+                                      : 'Uploading...'
+                                    : isUr
+                                    ? job.afterWorkPhotoUrl
+                                      ? 'Baad Photo Badlein'
+                                      : 'Kaam Ke Baad Photo'
+                                    : job.afterWorkPhotoUrl
+                                    ? 'Replace After Photo'
+                                    : 'Upload After Work Photo'}
+                                </span>
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={isUploadingAfter}
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    e.currentTarget.value = '';
+                                    if (f) {
+                                      void handlePhotoUpload(job.jobId, 'after', f);
+                                    }
+                                  }}
+                                />
+                              </label>
+                            ) : (
+                              <button
+                                type="button"
+                                aria-disabled="true"
+                                onClick={() => notifyStartJobFirst(job.jobId)}
+                                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-slate-800/70 border border-white/10 text-xs font-bold text-slate-400 opacity-60 inline-flex items-center gap-1.5 cursor-not-allowed"
+                              >
+                                <Camera className="w-4 h-4" />
+                                <span>
+                                  {isUr ? 'Kaam Ke Baad Photo' : 'Upload After Work Photo'}
+                                </span>
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      )}
-                      <div className="flex flex-wrap items-center gap-3">
-                        <label className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1.5 cursor-pointer">
-                          <Camera className="w-4 h-4 text-[#D4AF37]" />
-                          <span>
-                            {isUr
-                              ? job.beforeWorkPhotoUrl
-                                ? 'Pehle Photo Badlein'
-                                : 'Kaam Se Pehle Photo'
-                              : job.beforeWorkPhotoUrl
-                              ? 'Replace Before Photo'
-                              : 'Upload Before Work Photo'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) {
-                                void runAction(
-                                  `${job.jobId}-before`,
-                                  async () => {
-                                    await partnerUploadBeforeWorkPhoto(job.jobId, f);
-                                  },
-                                  isUr ? 'Before photo upload ho gayi.' : 'Before-work photo uploaded.'
-                                );
-                              }
-                            }}
-                          />
-                        </label>
-                        <label className="min-h-[38px] px-3.5 py-2 rounded-xl bg-[#131620] border border-emerald-500/45 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer">
-                          <Camera className="w-4 h-4" />
-                          <span>
-                            {isUr
-                              ? job.afterWorkPhotoUrl
-                                ? 'Baad Photo Badlein'
-                                : 'Kaam Ke Baad Photo'
-                              : job.afterWorkPhotoUrl
-                              ? 'Replace After Photo'
-                              : 'Upload After Work Photo'}
-                          </span>
-                          <input
-                            type="file"
-                            accept="image/*"
-                            className="hidden"
-                            onChange={(e) => {
-                              const f = e.target.files?.[0];
-                              if (f) {
-                                void runAction(
-                                  `${job.jobId}-after`,
-                                  async () => {
-                                    await partnerUploadAfterWorkPhoto(job.jobId, f);
-                                  },
-                                  isUr
-                                    ? 'After photo upload ho gayi! 24 ghante customer check timer shuru.'
-                                    : 'After-work photo uploaded! 24-hour customer inspection timer started.'
-                                );
-                              }
-                            }}
-                          />
-                        </label>
+                      );
+                    })()}
+
+                    {jobFeedbackByJob[job.jobId] && (
+                      <div
+                        role={jobFeedbackByJob[job.jobId].type === 'error' ? 'alert' : 'status'}
+                        className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
+                          jobFeedbackByJob[job.jobId].type === 'error'
+                            ? 'bg-red-950/75 border-red-500/60 text-red-100'
+                            : 'bg-emerald-950/60 border-emerald-500/45 text-emerald-200'
+                        }`}
+                      >
+                        {jobFeedbackByJob[job.jobId].text}
                       </div>
-                    </div>
+                    )}
 
                     {/* Complete Job OTP */}
                     {job.startOtpVerifiedAt && !job.completeOtpVerifiedAt && (
@@ -2434,33 +2811,52 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         <input
                           type="text"
                           maxLength={4}
+                          inputMode="numeric"
                           placeholder={isUr ? '4-hindsa Complete OTP' : '4-digit Complete OTP'}
                           value={completeOtpByJob[job.jobId] || ''}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            clearJobFeedback(job.jobId);
                             setCompleteOtpByJob((prev) => ({
                               ...prev,
                               [job.jobId]: e.target.value.replace(/\D/g, ''),
-                            }))
-                          }
+                            }));
+                          }}
                           className="w-36 min-h-[38px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white tracking-widest tabular-nums"
                         />
                         <button
                           type="button"
                           disabled={busyId === `${job.jobId}-complete`}
-                          onClick={() =>
-                            void runAction(
+                          onClick={() => {
+                            const code = (completeOtpByJob[job.jobId] || '').replace(/\D/g, '');
+                            if (code.length !== 4) {
+                              setJobFeedback(
+                                job.jobId,
+                                'error',
+                                isUr
+                                  ? 'Customer se 4-digit Complete Job OTP le kar darj karein.'
+                                  : 'Enter the 4-digit Complete Job OTP from the customer.'
+                              );
+                              return;
+                            }
+                            void runJobAction(
+                              job.jobId,
                               `${job.jobId}-complete`,
-                              () =>
-                                partnerVerifyCompleteOtp(
-                                  job.jobId,
-                                  completeOtpByJob[job.jobId] || ''
-                                ),
-                              isUr ? 'Complete OTP verify ho gaya!' : 'Complete Job OTP verified!'
-                            )
-                          }
-                          className="min-h-[38px] px-4 rounded-lg bg-emerald-600 text-white text-xs font-bold cursor-pointer"
+                              async () => {
+                                await partnerVerifyCompleteOtp(job.jobId, code);
+                                setCompleteOtpByJob((prev) => ({ ...prev, [job.jobId]: '' }));
+                              },
+                              isUr ? 'Complete OTP verify ho gaya!' : 'Complete Job OTP verified!',
+                              'Could not verify Complete Job OTP. Please try again.',
+                              'Complete OTP verify nahi ho saka. Dobara koshish karein.',
+                              { completeOtpVerifiedAt: new Date().toISOString() }
+                            );
+                          }}
+                          className="min-h-[38px] px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                         >
-                          {isUr ? 'Complete OTP Verify' : 'Verify Completion OTP'}
+                          {busyId === `${job.jobId}-complete` && (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          )}
+                          <span>{isUr ? 'Complete OTP Verify' : 'Verify Completion OTP'}</span>
                         </button>
                       </div>
                     )}

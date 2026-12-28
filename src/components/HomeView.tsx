@@ -489,7 +489,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   : 'Offer Handyman, Solar Service, Mobile Car Wash, Wedding Rental, or City Courier in Lahore? Apply with your CNIC.'}
               </p>
             </div>
-            <div className="grid grid-cols-2 gap-3 w-full sm:w-auto shrink-0">
+            <div className={`grid ${!user && onOpenPartnerLogin ? 'grid-cols-2' : 'grid-cols-1'} gap-3 w-full sm:w-auto shrink-0`}>
               <button
                 type="button"
                 onClick={onOpenProviderRegistration}
@@ -498,7 +498,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <span>{isUr ? 'Partner Banein' : 'Join as Partner'}</span>
                 <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
-              {onOpenPartnerLogin && (
+              {!user && onOpenPartnerLogin && (
                 <button
                   type="button"
                   onClick={onOpenPartnerLogin}
@@ -809,7 +809,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 w-full sm:w-auto shrink-0">
+        <div className={`grid ${!user && onOpenPartnerLogin ? 'grid-cols-2' : 'grid-cols-1'} gap-3 w-full sm:w-auto shrink-0`}>
           <button
             type="button"
             onClick={onOpenProviderRegistration}
@@ -818,7 +818,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             <span>{isUr ? 'Partner Banein' : 'Join as Partner'}</span>
             <ArrowRight className="w-4 h-4 shrink-0" />
           </button>
-          {onOpenPartnerLogin && (
+          {!user && onOpenPartnerLogin && (
             <button
               type="button"
               onClick={onOpenPartnerLogin}

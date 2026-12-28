@@ -43,6 +43,7 @@ import {
 import {
   calculateCourierRate,
   estimateLahoreAreaDistanceKm,
+  validateFullHouseStreetAddress,
 } from '../utils/handymanAutoDetect';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -182,8 +183,8 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     ? 'Aane wala din ya waqt chunein'
     : 'Please select a future date/time slot';
   const addressMinLengthError = isUr
-    ? 'Ilake ke naam ke sath mukammal pata likhein'
-    : 'Please enter full address with area name';
+    ? 'Barah-e-karam ghar number aur gali samait poora pata darj karein (maslan: House 12, Street 4).'
+    : 'Please enter your full address including house number and street (e.g. House 12, Street 4).';
   const txnIdMinLengthError = isUr
     ? 'SMS se mukammal Transaction ID likhein'
     : 'Please enter full Transaction ID from SMS';
@@ -572,8 +573,9 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     if (!selectedTime || isTimeSlotInPast(selectedTime, selectedDate, currentNow)) {
       nextErrors.timeSlot = pastTimeSlotError;
     }
-    if (address.trim().length < 10 || address.trim().length > 200) {
-      nextErrors.address = addressMinLengthError;
+    const addrCheck = validateFullHouseStreetAddress(address, selectedArea === 'All Lahore' ? '' : selectedArea, isUr);
+    if (!addrCheck.valid || address.trim().length > 200) {
+      nextErrors.address = addrCheck.error || addressMinLengthError;
     }
     if (!isCourier && !isValidTransactionId(transactionId)) {
       nextErrors.transactionId = txnIdMinLengthError;
@@ -1448,18 +1450,25 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
                 }}
                 onBlur={() => {
                   const trimmed = address.trim();
-                  if (trimmed.length > 0 && trimmed.length < 10) {
-                    setFieldErrors((prev) => ({
-                      ...prev,
-                      address: addressMinLengthError,
-                    }));
-                    playErrorBeep();
+                  if (trimmed.length > 0) {
+                    const addrCheck = validateFullHouseStreetAddress(
+                      trimmed,
+                      selectedArea === 'All Lahore' ? '' : selectedArea,
+                      isUr
+                    );
+                    if (!addrCheck.valid) {
+                      setFieldErrors((prev) => ({
+                        ...prev,
+                        address: addrCheck.error || addressMinLengthError,
+                      }));
+                      playErrorBeep();
+                    }
                   }
                 }}
                 placeholder={
                   isUr
-                    ? 'Apna Lahore ka address likhein'
-                    : 'Enter your Lahore address'
+                    ? 'House #, Street #, Area (maslan: House 12, Street 4, Shadman)'
+                    : 'House #, Street #, Area (e.g. House 12, Street 4, Shadman)'
                 }
                 className={`w-full min-h-[46px] px-3.5 py-2.5 rounded-xl border bg-[#131620] text-sm sm:text-base text-white placeholder:text-slate-500 focus:outline-none transition-colors ${
                   fieldErrors.address

@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ArrowLeft,
+  Briefcase,
   CalendarCheck,
   Home,
   LogOut,
@@ -243,6 +244,9 @@ interface BottomTabBarProps {
   language?: LanguageMode;
   user: UserProfile | null;
   isLoginView?: boolean;
+  isPartner?: boolean;
+  isPartnerJobsActive?: boolean;
+  onOpenPartnerJobs?: () => void;
   onSelectTab: (tab: AppTab) => void;
   onNavigateSection: (section: PublicSectionTarget) => void;
   onOpenSignIn: (targetTabAfterLogin?: AppTab) => void;
@@ -257,6 +261,9 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   language = 'en',
   user,
   isLoginView = false,
+  isPartner = false,
+  isPartnerJobsActive = false,
+  onOpenPartnerJobs,
   onSelectTab,
   onNavigateSection: _onNavigateSection,
   onOpenSignIn,
@@ -318,12 +325,14 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
     );
   }
 
+  const showPartnerJobsTab = Boolean(user && isPartner && onOpenPartnerJobs);
+
   return (
     <nav
       aria-label="Bottom Navigation"
       className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0D13]/95 backdrop-blur-md border-t border-[#D4AF37]/20 pb-safe"
     >
-      <div className="grid grid-cols-3 h-16 items-center">
+      <div className={`grid ${showPartnerJobsTab ? 'grid-cols-4' : 'grid-cols-3'} h-16 items-center`}>
         <button
           type="button"
           onClick={() => {
@@ -331,25 +340,40 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
             onSelectTab('home');
           }}
           className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
-            activeTab === 'home' ? 'text-[#D4AF37]' : 'text-slate-400'
+            !isPartnerJobsActive && activeTab === 'home' ? 'text-[#D4AF37]' : 'text-slate-400'
           }`}
         >
-          <Home className={`w-5 h-5 ${activeTab === 'home' ? 'stroke-[2.25]' : ''}`} />
+          <Home className={`w-5 h-5 ${!isPartnerJobsActive && activeTab === 'home' ? 'stroke-[2.25]' : ''}`} />
           <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
             {isUr ? 'Ghar' : 'Home'}
           </span>
         </button>
 
+        {showPartnerJobsTab && (
+          <button
+            type="button"
+            onClick={() => onOpenPartnerJobs?.()}
+            className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
+              isPartnerJobsActive ? 'text-[#D4AF37]' : 'text-slate-400'
+            }`}
+          >
+            <Briefcase className={`w-5 h-5 ${isPartnerJobsActive ? 'stroke-[2.25]' : ''}`} />
+            <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
+              {isUr ? 'Kaam' : 'Jobs'}
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           onClick={() => onSelectTab('bookings')}
           className={`min-h-[48px] relative flex flex-col items-center justify-center cursor-pointer transition-colors ${
-            activeTab === 'bookings' ? 'text-[#D4AF37]' : 'text-slate-400'
+            !isPartnerJobsActive && activeTab === 'bookings' ? 'text-[#D4AF37]' : 'text-slate-400'
           }`}
         >
           <div className="relative">
             <CalendarCheck
-              className={`w-5 h-5 ${activeTab === 'bookings' ? 'stroke-[2.25]' : ''}`}
+              className={`w-5 h-5 ${!isPartnerJobsActive && activeTab === 'bookings' ? 'stroke-[2.25]' : ''}`}
             />
             {upcomingCount > 0 && (
               <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#09090B] text-[10.5px] font-bold flex items-center justify-center tabular-nums">
@@ -366,10 +390,10 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
           type="button"
           onClick={() => onSelectTab('profile')}
           className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
-            activeTab === 'profile' ? 'text-[#D4AF37]' : 'text-slate-400'
+            !isPartnerJobsActive && activeTab === 'profile' ? 'text-[#D4AF37]' : 'text-slate-400'
           }`}
         >
-          <User className={`w-5 h-5 ${activeTab === 'profile' ? 'stroke-[2.25]' : ''}`} />
+          <User className={`w-5 h-5 ${!isPartnerJobsActive && activeTab === 'profile' ? 'stroke-[2.25]' : ''}`} />
           <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
             {isUr ? 'Khata' : 'Profile'}
           </span>

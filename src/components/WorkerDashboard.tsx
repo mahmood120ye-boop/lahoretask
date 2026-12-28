@@ -504,7 +504,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 space-y-6">
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 pb-24 md:pb-8 space-y-6">
         {/* Strict Partner Mode Navigation: New Tasks / My Bids / My Jobs */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/25 rounded-xl">
@@ -866,7 +866,24 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   </div>
 
                   {isExpanded && (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs text-slate-300 pt-2.5 border-t border-[#D4AF37]/15">
+                    <div className="space-y-2.5 pt-2.5 border-t border-[#D4AF37]/15">
+                      <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedBookingIds((prev) => ({ ...prev, [job.id]: false }))
+                          }
+                          aria-label={isUr ? 'Wapas jayein' : 'Go back'}
+                          className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#090B10] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:bg-[#1A2030] text-[#F4E4B0] hover:text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
+                        >
+                          <ArrowLeft className="w-4 h-4 shrink-0" />
+                          <span>{isUr ? 'Wapas' : 'Back'}</span>
+                        </button>
+                        <span className="text-[11px] font-bold text-slate-400 truncate">
+                          {job.referenceCode}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 text-xs text-slate-300">
                       <p className="flex flex-wrap items-center gap-1.5 font-medium text-white">
                         <UserCheck className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
                         <span>
@@ -898,6 +915,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                           {isUr ? `Gahak ki Hidayat: ${job.notes}` : `Client Notes: ${job.notes}`}
                         </p>
                       )}
+                      </div>
                     </div>
                   )}
 

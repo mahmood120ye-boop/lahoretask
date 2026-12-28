@@ -1713,14 +1713,16 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       </button>
                       <a
                         href={buildOfficialWhatsappSupportUrl(
-                          `Salam LahoreTask Support, inquiry about booking ${job.referenceCode}.`
+                          isUr
+                            ? `Assalam o Alaikum LahoreTask Support, booking ${job.referenceCode} ke baray mein madad chahiye.`
+                            : `Hello LahoreTask Support, inquiry about booking ${job.referenceCode}.`
                         )}
                         target="_blank"
                         rel="noreferrer"
                         className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-sm font-bold text-emerald-300 inline-flex items-center justify-center gap-2"
                       >
                         <ShieldCheck className="w-5 h-5" />
-                        <span>{isUr ? 'Official Madad' : 'Official Support'}</span>
+                        <span>{isUr ? 'Madad' : 'Official Support'}</span>
                       </a>
                     </div>
 
@@ -1876,7 +1878,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               : 'After-Work Photo Uploaded — Inspect Now'}
                           </span>
                           <span className="text-xs font-extrabold text-[#F4E4B0] tabular-nums">
-                            {isUr ? 'Auto-Release' : 'Auto-Release in'}: {autoReleaseCountdown}
+                            {isUr ? 'Khudkar Release' : 'Auto-Release in'}: {autoReleaseCountdown}
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-300">
@@ -1899,7 +1901,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             }
                             className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
                           >
-                            {isUr ? 'Confirm Karein aur Payment Release Karein' : 'Confirm & Release Payment'}
+                            {isUr ? 'Tasdeeq Karein aur Payment Release Karein' : 'Confirm & Release Payment'}
                           </button>
                           <button
                             type="button"
@@ -1907,7 +1909,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             className="min-h-[42px] px-4 py-2 rounded-xl bg-red-600/20 border border-red-500/45 text-red-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
                           >
                             <AlertTriangle className="w-4 h-4" />
-                            <span>{isUr ? 'Dispute Darj Karein (Support)' : 'Raise Dispute (Support)'}</span>
+                            <span>{isUr ? 'Shikayat Darj Karein' : 'Raise Dispute (Support)'}</span>
                           </button>
                         </div>
                       </div>
@@ -1959,7 +1961,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     {job.status === 'released' && !job.customerRating && (
                       <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 space-y-2">
                         <p className="text-xs font-bold text-[#F4E4B0]">
-                          {isUr ? 'Verified Partner Ko Rate Dein' : 'Rate Verified Partner'}
+                          {isUr ? 'Tasdeeq Shuda Partner Ko Rate Dein' : 'Rate Verified Partner'}
                         </p>
                         <div className="flex items-center gap-1">
                           {[1, 2, 3, 4, 5].map((star) => (

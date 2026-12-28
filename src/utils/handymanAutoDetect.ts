@@ -1,7 +1,7 @@
 import { HANDYMAN_SUB_CATEGORIES, HandymanSubCategoryId } from '../data/handyman';
 import { SERVICE_CATEGORIES } from '../data/services';
 import { ServiceCategory } from '../types';
-import { isOpenForBidsStatus } from '../types/jobs';
+import { HANDYMAN_ADDRESS_AREA_OPTIONS, isOpenForBidsStatus } from '../types/jobs';
 
 export type DetectedHandymanCategoryId = HandymanSubCategoryId | 'general_handyman';
 
@@ -909,4 +909,105 @@ export function getFirstValidModalSlot(
   return valid || null;
 }
 
+const KNOWN_BARE_AREA_OR_CITY_NAMES = new Set<string>([
+  'lahore',
+  'lahore pakistan',
+  'pakistan',
+  'punjab',
+  'dha',
+  'defence',
+  'defense',
+  'cantt',
+  'gulberg',
+  'model town',
+  'johar town',
+  'wapda town',
+  'bahria town',
+  'valencia',
+  'valencia town',
+  'iqbal town',
+  'allama iqbal town',
+  'samanabad',
+  'ichhra',
+  'garden town',
+  'faisal town',
+  'township',
+  'cavalry ground',
+  'shadman',
+  'askari',
+  'lake city',
+  'gulshan ravi',
+  'gulshan-e-ravi',
+  'shadbagh',
+  'mughalpura',
+  'garhi shahu',
+  'davis road',
+  'mall road',
+  'harbanspura',
+  'walton',
+  'green town',
+  'sabzazar',
+  'muslim town',
+  'pak arab',
+  'central park',
+  'eme',
+  'lda',
+  'wapda',
+  'canal view',
+  'al rehman garden',
+  ...HANDYMAN_ADDRESS_AREA_OPTIONS.filter((a) => a !== 'Other').map((a) =>
+    a.toLowerCase().trim()
+  ),
+]);
 
+/**
+ * Validates that a booking address contains a house/flat/plot number AND street/block/road detail,
+ * rejecting empty strings, bare area names (e.g. "Shadman"), and city-only entries ("Shadman Lahore").
+ */
+export function validateFullHouseStreetAddress(
+  rawStreet: string,
+  resolvedArea: string = '',
+  isUr: boolean = false
+): { valid: boolean; error?: string } {
+  const errEn =
+    'Please enter your full address including house number and street (e.g. House 12, Street 4).';
+  const errUr =
+    'Barah-e-karam ghar number aur gali samait poora pata darj karein (maslan: House 12, Street 4).';
+  const message = isUr ? errUr : errEn;
+
+  const clean = rawStreet.trim().replace(/[.,]+$/g, '').replace(/\s+/g, ' ');
+  if (!clean || clean.length < 5) {
+    return { valid: false, error: message };
+  }
+
+  const lower = clean.toLowerCase();
+  const areaLower = resolvedArea.trim().toLowerCase();
+  const withoutAreaAndLahore = lower
+    .replace(areaLower ? new RegExp(`\\b${areaLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g') : /$^/, ' ')
+    .replace(/\b(lahore|pakistan|punjab)\b/g, ' ')
+    .replace(/[,.\-/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (
+    !withoutAreaAndLahore ||
+    lower === areaLower ||
+    KNOWN_BARE_AREA_OR_CITY_NAMES.has(lower) ||
+    KNOWN_BARE_AREA_OR_CITY_NAMES.has(withoutAreaAndLahore)
+  ) {
+    return { valid: false, error: message };
+  }
+
+  const hasHouseOrStreetMarker =
+    /\d/.test(withoutAreaAndLahore) ||
+    /\b(house|h#|h\.|flat|apt|apartment|plot|villa|street|st\.?|gali|road|rd\.?|lane|ln\.?|block|blk|sector|sec|phase|building|plaza|floor|near|opposite|opp|chowk|makaan|gahr|ghar)\b/i.test(
+      withoutAreaAndLahore
+    );
+
+  const tokens = withoutAreaAndLahore.split(/\s+/).filter(Boolean);
+  if (!hasHouseOrStreetMarker || tokens.length < 2) {
+    return { valid: false, error: message };
+  }
+
+  return { valid: true };
+}

@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { auth, extractFirestoreErrorMessage } from '../firebase';
 import { BookingRecord, LanguageMode, UserProfile, WorkerProfile } from '../types';
+import { isWorkerProfileApproved } from '../types/jobs';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -394,13 +395,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     · {workerApplication.specialty || (isUr ? 'Partner' : 'Partner')}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={onOpenWorkerConsole}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm font-bold cursor-pointer transition-colors"
-                >
-                  {isUr ? 'Partner Kaam Dekhein' : 'Open Partner Dashboard'}
-                </button>
+                {isWorkerProfileApproved(workerApplication) && (
+                  <button
+                    type="button"
+                    onClick={onOpenWorkerConsole}
+                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm font-bold cursor-pointer transition-colors"
+                  >
+                    {isUr ? 'Partner Kaam Dekhein' : 'Open Partner Dashboard'}
+                  </button>
+                )}
               </div>
             )}
           </div>

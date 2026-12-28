@@ -251,6 +251,8 @@ export default function App() {
   const pendingHandymanDraftRef = useRef<PendingHandymanJobDraft | null>(null);
   const lastAuthUidRef = useRef<string | null>(null);
   const authReadyRef = useRef<boolean>(false);
+  const didAutoRoutePartnerForUidRef = useRef<string | null>(null);
+  const [workerLookupSettled, setWorkerLookupSettled] = useState(false);
   const [freshHandymanFormSignal, setFreshHandymanFormSignal] = useState(0);
   const [restoredHandymanDraft, setRestoredHandymanDraft] =
     useState<PendingHandymanJobDraft | null>(null);
@@ -473,7 +475,7 @@ export default function App() {
 
     const handlePopState = (event: PopStateEvent) => {
       const nextAdmin = isHashAdmin();
-      const nextWorker = isHashWorker();
+      const nextWorker = isHashWorker() || Boolean((event.state as { partnerJobDetailKey?: string } | null)?.partnerJobDetailKey);
       const nextRentalPartner = isHashRentalPartner();
       setIsAdminRoute(nextAdmin);
       setIsWorkerRoute(nextWorker);
@@ -927,6 +929,7 @@ export default function App() {
               console.error('[App] getMyWorkerApplication failed during auth setup:', workerErr);
               return null;
             });
+            setWorkerLookupSettled(true);
           } else {
             // Non-blocking for customer booking flows so Confirm Summary never stalls on worker lookups.
             void getMyWorkerApplication(firebaseUser.uid)
@@ -936,8 +939,31 @@ export default function App() {
                 setIsFirestoreWorkerApproved(bgApproved);
                 setWorkerApplication(bgApp);
                 setWorkerProfile(bgApproved ? bgApp : null);
+                setWorkerLookupSettled(true);
+                const bgHash =
+                  typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
+                if (
+                  bgApproved &&
+                  !adminFlag &&
+                  !pendingBookingDraftRef.current &&
+                  !pendingHandymanDraftRef.current &&
+                  !bgHash.startsWith('#admin') &&
+                  !bgHash.startsWith('#rental-partner') &&
+                  didAutoRoutePartnerForUidRef.current !== firebaseUser.uid
+                ) {
+                  didAutoRoutePartnerForUidRef.current = firebaseUser.uid;
+                  setStoredActiveRole('partner');
+                  window.location.hash = '#worker';
+                  setIsAdminRoute(false);
+                  setIsRentalPartnerRoute(false);
+                  setIsWorkerRoute(true);
+                }
               })
-              .catch(() => undefined);
+              .catch(() => {
+                if (lastAuthUidRef.current === firebaseUser.uid) {
+                  setWorkerLookupSettled(true);
+                }
+              });
           }
         }
 
@@ -1004,11 +1030,13 @@ export default function App() {
           setIsAdminRoute(true);
           setIsWorkerRoute(false);
         } else if (
-          effectiveRole === 'partner' &&
+          (effectiveRole === 'partner' || isApprovedWorker) &&
           !pendingBooking &&
           !draft &&
-          !pendingHandymanDraft
+          !pendingHandymanDraft &&
+          didAutoRoutePartnerForUidRef.current !== firebaseUser.uid
         ) {
+          didAutoRoutePartnerForUidRef.current = firebaseUser.uid;
           setStoredActiveRole('partner');
           if (!hashLower.startsWith('#rental-partner')) {
             window.location.hash = '#worker';
@@ -1441,20 +1469,47 @@ export default function App() {
     const effectiveUid = auth.currentUser?.uid || uid;
     void getMyWorkerApplication(effectiveUid)
       .then((app) => {
-        if (cancelled || !app) return;
+        if (cancelled) return;
         setWorkerApplication(app);
+        setWorkerLookupSettled(true);
         if (isWorkerProfileApproved(app)) {
           setIsFirestoreWorkerApproved(true);
           setWorkerProfile(app);
         }
       })
       .catch((err) => {
+        if (!cancelled) setWorkerLookupSettled(true);
         console.error('[App] Worker route direct UID verification failed:', err);
       });
     return () => {
       cancelled = true;
     };
   }, [authReady, uid, isWorkerRoute, isAdmin, isFirestoreWorkerApproved]);
+
+  // Guard #worker route: redirect regular customer accounts (no partner record) to My Bookings
+  useEffect(() => {
+    if (!authReady || !uid || !isWorkerRoute || !workerLookupSettled || isAdmin) {
+      return;
+    }
+    if (
+      !isWorkerProfileApproved(workerApplication) &&
+      !hasSubmittedPartnerDocuments(workerApplication)
+    ) {
+      try {
+        window.location.hash = '';
+      } catch {
+        // ignore
+      }
+      window.history.replaceState(
+        ROOT_NAV_SNAPSHOT,
+        '',
+        window.location.pathname + window.location.search
+      );
+      setIsWorkerRoute(false);
+      setPublicPage('home');
+      setActiveTab('bookings');
+    }
+  }, [authReady, uid, isWorkerRoute, workerLookupSettled, isAdmin, workerApplication]);
   useEffect(() => {
     if (!authReady || !uid || !isWorkerRoute || (!isAdmin && !isFirestoreWorkerApproved)) {
       setWorkerBookingsLoading(false);
@@ -1585,6 +1640,8 @@ export default function App() {
     clearPendingLoginBookingDraft();
     writeStoredActiveCategoryId(null);
     lastAuthUidRef.current = null;
+    didAutoRoutePartnerForUidRef.current = null;
+    setWorkerLookupSettled(false);
     pendingLoginOriginRef.current = null;
     pendingPostLoginTabRef.current = null;
     pendingSignupMetaRef.current = null;
@@ -2255,23 +2312,7 @@ export default function App() {
       !isWorkerProfileApproved(workerApplication) &&
       !hasSubmittedPartnerDocuments(workerApplication)
     ) {
-      return (
-        <>
-          {globalSystemErrorBanner}
-          <ProviderRegistrationModal
-            isOpen={true}
-            user={user}
-            language={language}
-            existingApplication={workerApplication}
-            externalError={providerUploadError}
-            preservedDraft={preservedProviderDraft}
-            onPreserveDraft={setPreservedProviderDraft}
-            onClose={exitSpecialRoute}
-            onSubmitApplication={handleSubmitProviderApplication}
-          />
-          {globalAlertPopup}
-        </>
-      );
+      return null;
     }
 
     return (
@@ -2304,6 +2345,34 @@ export default function App() {
             }
             return false;
           }}
+        />
+        <BottomTabBar
+          activeTab={activeTab}
+          activePublicPage={publicPage}
+          user={user}
+          language={language}
+          isPartner={isAdmin || isVerifiedWorkerDoc}
+          isPartnerJobsActive={true}
+          onOpenPartnerJobs={enterWorkerRoute}
+          onSelectTab={(tab) => {
+            exitSpecialRoute();
+            setIsPrivacyOpen(false);
+            setSelectedCategoryId(null);
+            if (tab === 'home') setPublicPage('home');
+            setActiveTab(tab);
+          }}
+          onNavigateSection={handleNavigateSection}
+          onOpenSignIn={(tab) => handleOpenSignIn(tab)}
+          onClearCategory={() => setSelectedCategoryId(null)}
+          upcomingCount={
+            bookings.filter((b) => b.status === 'Upcoming').length +
+            handymanJobs.filter(
+              (j) =>
+                j.status !== 'released' &&
+                j.status !== 'cancelled' &&
+                j.status !== 'completed_awaiting_release'
+            ).length
+          }
         />
         {globalAlertPopup}
       </>
@@ -2612,6 +2681,9 @@ export default function App() {
         activePublicPage={publicPage}
         user={user}
         language={language}
+        isPartner={isVerifiedWorkerDoc}
+        isPartnerJobsActive={false}
+        onOpenPartnerJobs={isVerifiedWorkerDoc ? enterWorkerRoute : undefined}
         onSelectTab={(tab) => {
           setIsPrivacyOpen(false);
           setSelectedCategoryId(null);

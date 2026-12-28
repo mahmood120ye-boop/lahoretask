@@ -491,7 +491,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
               type="button"
               onClick={onClose}
               aria-label={isUr ? 'Wapas jayein' : 'Go back'}
-              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#090B10] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:bg-[#1A2030] text-[#F4E4B0] hover:text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
+              className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#090B10] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:bg-[#1A2030] text-[#F4E4B0] hover:text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
             >
               <ArrowLeft className="w-4 h-4 shrink-0" />
               <span>{isUr ? 'Wapas' : 'Back'}</span>
@@ -629,10 +629,10 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                     : 'Booking is confirmed and the rate is locked. Use this chat to coordinate work.'
                   : currentUserRole === 'partner'
                   ? isUr
-                    ? 'Gahak se kaam ki tafseelat poochein aur [Send Offer] se apna offer rate bhejein.'
+                    ? 'Customer se kaam ki tafseel poochein aur [Offer Bhejein] se apna rate bhejein.'
                     : 'Ask details and tap [Send Offer] to send your offer rate.'
                   : isUr
-                  ? 'Worker se kaam discuss karein. Offer aane par accept karein aur escrow se confirm karein.'
+                  ? 'Partner se kaam discuss karein. Offer aane par qubool karein aur advance se confirm karein.'
                   : 'Discuss work with verified workers. Accept an offer to lock the rate and proceed to payment.'}
               </p>
             </div>
@@ -680,9 +680,15 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                   lowerSys.includes('payment rejected') ||
                   lowerSys.includes('mustarad kar di')
                 ) {
-                  displaySysText = isUr
-                    ? 'Admin ne payment mustarad kar di hai. Barah-e-karam valid JazzCash / EasyPaisa TXN ID dobara jama karein.'
-                    : 'Payment rejected by Admin. Please submit a valid JazzCash / EasyPaisa TXN ID.';
+                  if (currentUserRole === 'partner') {
+                    displaySysText = isUr
+                      ? 'Admin ne payment mustarad kar di hai. Customer ki dobara adaigi ka intezar hai.'
+                      : 'Payment was rejected by Admin. Awaiting resubmission from customer.';
+                  } else {
+                    displaySysText = isUr
+                      ? 'Admin ne payment mustarad kar di hai. Barah-e-karam sahih JazzCash / EasyPaisa TXN ID dobara jama karein.'
+                      : 'Payment rejected by Admin. Please submit a valid JazzCash / EasyPaisa TXN ID.';
+                  }
                 } else if (
                   rawSysText.includes('confirm instantly') ||
                   rawSysText.includes('20% advance') ||
@@ -756,8 +762,14 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                 // Final display safeguard: never expose TXN ID / TID to partner in system messages
                 if (currentUserRole === 'partner') {
                   displaySysText = displaySysText
-                    .replace(/\b(?:TXN\s*ID|TID)\b[:\s-]*[A-Za-z0-9-]+/gi, '')
-                    .replace(/\s{2,}/g, ' ')
+                    .replace(
+                      /\s*[—–·:\-|]?\s*\b(?:TXN\s*ID|Transaction\s*ID|TID)\b\s*[:=\s-]*[A-Za-z0-9-]*/gi,
+                      ''
+                    )
+                    .replace(/\(\s*\)/g, '')
+                    .replace(/[ \t]{2,}/g, ' ')
+                    .replace(/\n\s*\n+/g, '\n')
+                    .replace(/^[—–·:\-,\s]+|[—–·:\-,\s]+$/g, '')
                     .trim();
                 }
 
@@ -1012,37 +1024,37 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                 </div>
                               </div>
 
-                              {isEscrowConfirmed ? (
-                                <div className="rounded-lg bg-emerald-950/50 border border-emerald-500/50 p-2.5 text-emerald-200 space-y-1">
-                                  <p className="font-extrabold">
-                                    {isUr
-                                      ? 'Confirm Ho Gayi — Payment Tasdeeq Shuda'
-                                      : 'Confirmed — Payment Verified'}
-                                  </p>
-                                  <p className="text-[11px] text-emerald-100/90">
-                                    {isUr
-                                      ? `Rs. ${offerAdv.advance20Online} advance mil gaya, baqi Rs. ${offerAdv.remaining80AfterWork} kaam ke baad.`
-                                      : `Rs. ${offerAdv.advance20Online} advance received; remaining Rs. ${offerAdv.remaining80AfterWork} payable after work.`}
-                                  </p>
-                                </div>
-                              ) : isAwaitingVerification ? (
-                                <div className="space-y-2 pt-1">
-                                  <div className="rounded-lg bg-amber-950/50 border border-amber-400/50 p-2.5 text-amber-200 space-y-1">
+                                {isEscrowConfirmed ? (
+                                  <div className="rounded-lg bg-emerald-950/50 border border-emerald-500/50 p-2.5 text-emerald-200 space-y-1">
                                     <p className="font-extrabold">
                                       {isUr
-                                        ? 'Payment Tasdeeq Baqi Hai'
-                                        : 'Payment Verification Pending'}
+                                        ? 'Confirm Ho Gayi — Adaigi Tasdeeq Shuda'
+                                        : 'Confirmed — Payment Verified'}
                                     </p>
-                                    <p className="text-[11px] text-amber-100/90">
+                                    <p className="text-[11px] text-emerald-100/90">
                                       {isUr
-                                        ? job.escrowTransactionId
-                                          ? `TXN ID (${job.escrowTransactionId}) jama ho gaya hai. Admin tasdeeq ke baad booking confirm hogi.`
-                                          : 'Aapki TXN ID jama ho gayi hai. Admin tasdeeq ke baad booking confirm hogi.'
-                                        : job.escrowTransactionId
-                                        ? `TXN ID (${job.escrowTransactionId}) submitted. Your booking will confirm after Admin verification.`
-                                        : 'Your TXN ID has been submitted. Your booking will confirm after Admin verification.'}
+                                        ? `Rs. ${offerAdv.advance20Online} advance mil gaya, baqi Rs. ${offerAdv.remaining80AfterWork} kaam ke baad.`
+                                        : `Rs. ${offerAdv.advance20Online} advance received; remaining Rs. ${offerAdv.remaining80AfterWork} payable after work.`}
                                     </p>
                                   </div>
+                                ) : isAwaitingVerification ? (
+                                  <div className="space-y-2 pt-1">
+                                    <div className="rounded-lg bg-amber-950/50 border border-amber-400/50 p-2.5 text-amber-200 space-y-1">
+                                      <p className="font-extrabold">
+                                        {isUr
+                                          ? 'Payment Tasdeeq Baqi Hai'
+                                          : 'Payment Verification Pending'}
+                                      </p>
+                                      <p className="text-[11px] text-amber-100/90">
+                                        {isUr
+                                          ? job.escrowTransactionId
+                                            ? `TXN ID (${job.escrowTransactionId}) jama ho gayi hai. Admin tasdeeq ke baad booking confirm hogi.`
+                                            : 'Aapki TXN ID jama ho gayi hai. Admin tasdeeq ke baad booking confirm hogi.'
+                                          : job.escrowTransactionId
+                                          ? `TXN ID (${job.escrowTransactionId}) submitted. Your booking will confirm after Admin verification.`
+                                          : 'Your TXN ID has been submitted. Your booking will confirm after Admin verification.'}
+                                      </p>
+                                    </div>
                                   <button
                                     type="button"
                                     disabled
@@ -1267,14 +1279,23 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                         : 'bg-[#151A27] border border-white/10 text-slate-100'
                     }`}
                   >
-                    {msg.text}
+                    {(() => {
+                      const matchedChip = SERVICE_QUICK_CHAT_BUTTONS.find(
+                        (q) => q.labelEn === msg.text || q.labelUr === msg.text
+                      );
+                      return matchedChip
+                        ? isUr
+                          ? matchedChip.labelUr
+                          : matchedChip.labelEn
+                        : msg.text;
+                    })()}
                     {msg.wasRedacted && (
                       <span
                         className={`block mt-1 text-[10px] font-bold ${
                           isMine ? 'text-red-900' : 'text-amber-300'
                         }`}
                       >
-                        {isUr ? 'Escrow Safety ke liye filter kiya gaya' : 'Filtered for Escrow Safety'}
+                        {isUr ? 'Hifazat ke liye filter kiya gaya' : 'Filtered for safety'}
                       </span>
                     )}
                   </div>
@@ -1330,7 +1351,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                 {hasActiveOfferForPartner
                   ? offerAlreadySentText
                   : isUr
-                  ? 'Offer Bhejein (Rate)'
+                  ? 'Offer Bhejein'
                   : 'Send Offer'}
               </span>
             </button>
