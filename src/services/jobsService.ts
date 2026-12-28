@@ -83,6 +83,98 @@ function generateFourDigitOtp(): string {
   return String(Math.floor(1000 + Math.random() * 9000));
 }
 
+export function isJobEscrowUnpaid(
+  job: Pick<ServiceJobRequest, 'escrowStatus'>
+): boolean {
+  const esc = String(job.escrowStatus || '').trim().toLowerCase();
+  return !esc || esc === 'not_funded' || esc === 'unpaid';
+}
+
+export function isJobAdvanceAwaitingVerification(
+  job: Pick<ServiceJobRequest, 'escrowStatus'>
+): boolean {
+  return String(job.escrowStatus || '').trim().toLowerCase() === 'awaiting_verification';
+}
+
+export function isJobEscrowConfirmed(
+  job: Pick<ServiceJobRequest, 'status' | 'escrowStatus'>
+): boolean {
+  const esc = String(job.escrowStatus || '').trim().toLowerCase();
+  if (esc === 'held_in_escrow' || esc === 'released' || esc === 'disputed') {
+    return true;
+  }
+  const st = String(job.status || '').trim().toLowerCase();
+  if (
+    st === 'escrow_confirmed' ||
+    st === 'in_progress' ||
+    st === 'completed_awaiting_release' ||
+    st === 'completed' ||
+    st === 'released' ||
+    st === 'disputed'
+  ) {
+    return true;
+  }
+  if (st === 'confirmed' && esc && esc !== 'not_funded' && esc !== 'unpaid' && esc !== 'awaiting_verification') {
+    return true;
+  }
+  return false;
+}
+
+export function isJobOfferAcceptedAwaitingPayment(
+  job: Pick<
+    ServiceJobRequest,
+    'status' | 'escrowStatus' | 'acceptedPartnerUid' | 'agreedAmount' | 'partnerRate' | 'baseBidAmount'
+  >
+): boolean {
+  if (isJobEscrowConfirmed(job)) return false;
+  const st = String(job.status || '').trim().toLowerCase();
+  if (st === 'cancelled' || isOpenForBidsStatus(job.status) || st === 'rate sent') {
+    return false;
+  }
+  if (st === 'bid_accepted_awaiting_escrow' || st === 'payment waiting' || st === 'confirmed') {
+    return true;
+  }
+  const amt = Number(job.agreedAmount || job.partnerRate || job.baseBidAmount || 0);
+  return Boolean(job.acceptedPartnerUid) && amt > 0;
+}
+
+export function getJobEscrowBreakdownAmounts(
+  job: Pick<
+    ServiceJobRequest,
+    | 'agreedAmount'
+    | 'partnerRate'
+    | 'baseBidAmount'
+    | 'escrowAdvanceAmount'
+    | 'remainingAfterWorkAmount'
+  >,
+  fallbackTotal = 0
+): {
+  totalAmount: number;
+  advance20Online: number;
+  remaining80AfterWork: number;
+} {
+  const totalAmount = Math.max(
+    0,
+    Math.round(
+      Number(job.agreedAmount || job.partnerRate || job.baseBidAmount || fallbackTotal || 0)
+    )
+  );
+  const computed = computeHandymanEscrowAdvance(totalAmount);
+  const hasStoredAdvance =
+    typeof job.escrowAdvanceAmount === 'number' && job.escrowAdvanceAmount > 0;
+  const hasStoredRemaining =
+    typeof job.remainingAfterWorkAmount === 'number' && job.remainingAfterWorkAmount > 0;
+  return {
+    totalAmount,
+    advance20Online: hasStoredAdvance
+      ? Math.round(job.escrowAdvanceAmount as number)
+      : computed.advance20Online,
+    remaining80AfterWork: hasStoredRemaining
+      ? Math.round(job.remainingAfterWorkAmount as number)
+      : computed.remaining80AfterWork,
+  };
+}
+
 function mapJobDoc(
   id: string,
   d: Record<string, unknown>,
@@ -2949,6 +3041,16 @@ export async function customerAcceptBid(
     });
   } catch {
     // Non-blocking on databases whose deployed rules omit workerId/workerName
+  }
+
+  // Best-effort sync chat_messages offerStatus if this bid also has a chat offer card
+  try {
+    await updateDoc(
+      doc(db, 'service_job_requests', job.jobId, 'chat_messages', bid.bidId),
+      { offerStatus: 'accepted' }
+    );
+  } catch {
+    // Non-blocking when bid originated strictly from bids subcollection
   }
 
   // Best-effort reject competing pending bids

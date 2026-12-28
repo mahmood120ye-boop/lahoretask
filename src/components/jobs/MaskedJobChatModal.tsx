@@ -24,6 +24,11 @@ import {
   customerRejectJobChatOffer,
   customerSubmitEscrowPayment,
   getChatLastReadTime,
+  getJobEscrowBreakdownAmounts,
+  isJobAdvanceAwaitingVerification,
+  isJobEscrowConfirmed,
+  isJobEscrowUnpaid,
+  isJobOfferAcceptedAwaitingPayment,
   sendJobChatMessage,
   sendJobChatOffer,
   setChatLastReadTime,
@@ -107,25 +112,24 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   const [submittedTxnInSession, setSubmittedTxnInSession] = useState(false);
   const [copiedWallet, setCopiedWallet] = useState(false);
 
+  const [showInlinePayFallback, setShowInlinePayFallback] = useState(false);
+
   useEffect(() => {
     setSubmittedTxnInSession(false);
+    setShowInlinePayFallback(false);
   }, [job.jobId]);
 
   useEffect(() => {
-    if (job.escrowStatus === 'not_funded') {
+    if (isJobEscrowUnpaid(job)) {
       setSubmittedTxnInSession(false);
     }
   }, [job.escrowStatus]);
 
   const isAwaitingVerification =
-    job.escrowStatus === 'awaiting_verification' || submittedTxnInSession;
+    isJobAdvanceAwaitingVerification(job) || submittedTxnInSession;
 
-  const isEscrowConfirmed =
-    job.escrowStatus === 'held_in_escrow' ||
-    job.escrowStatus === 'released' ||
-    job.escrowStatus === 'disputed' ||
-    job.status === 'escrow_confirmed' ||
-    job.status === 'Confirmed';
+  const isEscrowConfirmed = isJobEscrowConfirmed(job);
+  const isOfferAcceptedJob = isJobOfferAcceptedAwaitingPayment(job) || isEscrowConfirmed;
 
   const partnerFilter = currentUserRole === 'partner' ? currentUserUid : undefined;
 
@@ -365,9 +369,14 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
       onJobUpdated?.(updatedJob);
       setSuccessMsg(
         isUr
-          ? 'Aap ne offer accept kar liya hai! Neeche 20% advance payment ki TXN ID submit karein.'
-          : 'Aap ne offer accept kar liya hai! Enter your 20% advance TXN ID below.'
+          ? 'Aap ne offer accept kar liya hai! Booking confirm karne ke liye 20% advance payment karein.'
+          : 'Aap ne offer accept kar liya hai! Submit your 20% advance payment to proceed.'
       );
+      if (onOpenPayment) {
+        onOpenPayment(updatedJob);
+      } else {
+        setShowInlinePayFallback(true);
+      }
       window.setTimeout(() => setSuccessMsg(''), 6000);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to accept offer.');
@@ -579,14 +588,24 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                   msg.text.includes('Customer accepted your rate') ||
                   msg.text.includes('paid via escrow')
                 ) {
-                  displaySysText =
-                    currentUserRole === 'customer'
-                      ? sysAmt > 0
-                        ? `Aap ne offer accept kar liya hai. Rs. ${sysAdv.advance20Online} advance mil gaya, baqi Rs. ${sysAdv.remaining80AfterWork} kaam ke baad.`
-                        : 'Aap ne offer accept kar liya hai.'
-                      : sysAmt > 0
-                      ? `Booking Confirmed! Rs. ${sysAdv.advance20Online} advance mil gaya, baqi Rs. ${sysAdv.remaining80AfterWork} kaam ke baad.`
-                      : 'Booking Confirmed!';
+                  if (isEscrowConfirmed) {
+                    displaySysText =
+                      currentUserRole === 'customer'
+                        ? sysAmt > 0
+                          ? `Aap ne offer accept kar liya hai. Rs. ${sysAdv.advance20Online} advance mil gaya, baqi Rs. ${sysAdv.remaining80AfterWork} kaam ke baad.`
+                          : 'Aap ne offer accept kar liya hai.'
+                        : sysAmt > 0
+                        ? `Booking Confirmed! Rs. ${sysAdv.advance20Online} advance mil gaya, baqi Rs. ${sysAdv.remaining80AfterWork} kaam ke baad.`
+                        : 'Booking Confirmed!';
+                  } else if (isAwaitingVerification) {
+                    displaySysText =
+                      'Payment Verification Pending — Admin verification ke baad booking confirm hogi.';
+                  } else {
+                    displaySysText =
+                      currentUserRole === 'customer'
+                        ? 'Aap ne offer accept kar liya hai — Payment Pending / Advance Baaki Hai.'
+                        : 'Customer ne offer accept kar liya hai — 20% advance payment ka intezar hai.';
+                  }
                 } else if (
                   currentUserRole === 'customer' &&
                   msg.text.includes('confirm instantly')
@@ -607,8 +626,14 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
 
               // Offer Card in Chat
               if (msg.type === 'offer') {
-                const isAccepted = msg.offerStatus === 'accepted';
-                const isRejected = msg.offerStatus === 'rejected';
+                const isAccepted =
+                  msg.offerStatus === 'accepted' ||
+                  (msg.offerStatus !== 'rejected' &&
+                    Boolean(job.acceptedPartnerUid) &&
+                    (msg.partnerUid === job.acceptedPartnerUid ||
+                      msg.senderUid === job.acceptedPartnerUid) &&
+                    isOfferAcceptedJob);
+                const isRejected = !isAccepted && msg.offerStatus === 'rejected';
                 const isPending = !isAccepted && !isRejected;
 
                 return (
@@ -649,13 +674,23 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                         <span
                           className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase tracking-wider ${
                             isAccepted
-                              ? 'bg-emerald-950 border border-emerald-500 text-emerald-300'
+                              ? isEscrowConfirmed
+                                ? 'bg-emerald-950 border border-emerald-500 text-emerald-300'
+                                : 'bg-amber-950/90 border border-amber-400/60 text-amber-200'
                               : isRejected
                               ? 'bg-red-950 border border-red-500/50 text-red-300'
                               : 'bg-amber-950/80 border border-amber-500/50 text-amber-200'
                           }`}
                         >
-                          {isAccepted ? 'Accepted' : isRejected ? 'Declined' : 'Pending Offer'}
+                          {isAccepted
+                            ? isEscrowConfirmed
+                              ? 'Confirmed'
+                              : isAwaitingVerification
+                              ? 'Payment Verification Pending'
+                              : 'Payment Pending / Advance Baaki Hai'
+                            : isRejected
+                            ? 'Declined'
+                            : 'Pending Offer'}
                         </span>
                       </div>
 
@@ -751,9 +786,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                         </div>
                       )}
 
-                      {/* Payment Breakdown & TXN Submission for Customer after accepting offer */}
-                      {currentUserRole === 'customer' && isAccepted && !isEscrowConfirmed && (() => {
-                        const offerAdv = computeHandymanEscrowAdvance(msg.offerAmount || 0);
+                      {/* Payment Breakdown & Persistent Payment Action under ACCEPTED offer (customer) */}
+                      {currentUserRole === 'customer' && isAccepted && (() => {
+                        const offerAdv = getJobEscrowBreakdownAmounts(job, msg.offerAmount || 0);
                         return (
                           <div className="pt-1 space-y-2">
                             <div className="rounded-xl bg-[#0A0D14] border border-[#D4AF37]/40 p-3 space-y-2.5 text-xs">
@@ -788,7 +823,14 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                 </div>
                               </div>
 
-                              {isAwaitingVerification ? (
+                              {isEscrowConfirmed ? (
+                                <div className="rounded-lg bg-emerald-950/50 border border-emerald-500/50 p-2.5 text-emerald-200 space-y-1">
+                                  <p className="font-extrabold">Confirmed — Payment Verified</p>
+                                  <p className="text-[11px] text-emerald-100/90">
+                                    Rs. {offerAdv.advance20Online} advance mil gaya, baqi Rs. {offerAdv.remaining80AfterWork} kaam ke baad.
+                                  </p>
+                                </div>
+                              ) : isAwaitingVerification ? (
                                 <div className="space-y-2 pt-1">
                                   <div className="rounded-lg bg-amber-950/50 border border-amber-400/50 p-2.5 text-amber-200 space-y-1">
                                     <p className="font-extrabold">Payment Verification Pending</p>
@@ -808,83 +850,98 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                   </button>
                                 </div>
                               ) : (
-                                <>
-                                  <div className="flex items-center justify-between gap-2">
-                                    <span className="font-bold text-[#F4E4B0]">
-                                      Abhi bhejein: {formatPKR(offerAdv.advance20Online)}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        navigator.clipboard?.writeText(ADMIN_CONTACT_PHONE).catch(() => {});
-                                        setCopiedWallet(true);
-                                        window.setTimeout(() => setCopiedWallet(false), 2500);
-                                      }}
-                                      className="px-2 py-1 rounded-lg bg-[#181D2B] border border-[#D4AF37]/40 text-[#E5C76B] font-bold cursor-pointer"
-                                    >
-                                      {copiedWallet ? 'Copied!' : `Copy ${ADMIN_CONTACT_PHONE}`}
-                                    </button>
-                                  </div>
-                                  <div className="grid grid-cols-2 gap-2">
-                                    {(['JazzCash', 'EasyPaisa'] as const).map((method) => (
-                                      <button
-                                        key={method}
-                                        type="button"
-                                        onClick={() => setInlinePayMethod(method)}
-                                        className={`min-h-[38px] rounded-lg font-extrabold cursor-pointer border ${
-                                          inlinePayMethod === method
-                                            ? method === 'JazzCash'
-                                              ? 'bg-[#D91E18] text-white border-white/30'
-                                              : 'bg-[#00A859] text-white border-white/30'
-                                            : 'bg-[#121622] text-slate-300 border-white/15'
-                                        }`}
-                                      >
-                                        {method}
-                                      </button>
-                                    ))}
-                                  </div>
-                                  <input
-                                    type="text"
-                                    maxLength={60}
-                                    value={inlineTid}
-                                    onChange={(e) => setInlineTid(e.target.value)}
-                                    placeholder={
-                                      isUr
-                                        ? 'JazzCash/EasyPaisa TXN ID likhein'
-                                        : 'Enter JazzCash/EasyPaisa TXN ID'
-                                    }
-                                    className="w-full min-h-[42px] px-3 rounded-lg bg-[#121622] border border-white/20 text-white placeholder:text-slate-500 text-xs focus:outline-none focus:border-[#D4AF37]"
-                                  />
+                                <div className="space-y-2 pt-1">
+                                  <p className="text-[11px] font-bold text-amber-200">
+                                    Payment Pending / Advance Baaki Hai
+                                  </p>
                                   <button
                                     type="button"
-                                    disabled={payingInline || isAwaitingVerification}
-                                    onClick={() => void handleInlineInstantPay()}
-                                    className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.99] transition-all"
+                                    onClick={() => {
+                                      if (onOpenPayment) {
+                                        onOpenPayment(job);
+                                      } else {
+                                        setShowInlinePayFallback((v) => !v);
+                                      }
+                                    }}
+                                    className="w-full min-h-[50px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg active:scale-[0.99] transition-all"
                                   >
-                                    {payingInline ? (
-                                      <Loader2 className="w-5 h-5 animate-spin" />
-                                    ) : (
-                                      <CheckCircle2 className="w-5 h-5" />
-                                    )}
-                                    <span>
-                                      {payingInline
-                                        ? isUr
-                                          ? 'Submit ho raha hai...'
-                                          : 'Submitting...'
-                                        : 'Advance Bhej Dein'}
-                                    </span>
+                                    <Wallet className="w-4 h-4 shrink-0" />
+                                    <span>{`Advance Bhej Dein: ${formatPKR(offerAdv.advance20Online)}`}</span>
                                   </button>
-                                  {onOpenPayment && (
-                                    <button
-                                      type="button"
-                                      onClick={() => onOpenPayment(job)}
-                                      className="w-full py-1.5 text-[11px] font-bold text-[#E5C76B] hover:underline cursor-pointer inline-flex items-center justify-center gap-1"
-                                    >
-                                      <Wallet className="w-3.5 h-3.5 shrink-0" />
-                                      <span>Payment yahan se kar dein, ya Bookings mein ja kar bhi kar sakte hain</span>
-                                    </button>
+                                  <p className="text-[11px] text-[#E5C76B] text-center font-medium">
+                                    Payment yahan se kar dein, ya Bookings mein ja kar bhi kar sakte hain
+                                  </p>
+
+                                  {!onOpenPayment && showInlinePayFallback && (
+                                    <div className="space-y-2 pt-2 border-t border-white/10">
+                                      <div className="flex items-center justify-between gap-2">
+                                        <span className="font-bold text-[#F4E4B0]">
+                                          Abhi bhejein: {formatPKR(offerAdv.advance20Online)}
+                                        </span>
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            navigator.clipboard?.writeText(ADMIN_CONTACT_PHONE).catch(() => {});
+                                            setCopiedWallet(true);
+                                            window.setTimeout(() => setCopiedWallet(false), 2500);
+                                          }}
+                                          className="px-2 py-1 rounded-lg bg-[#181D2B] border border-[#D4AF37]/40 text-[#E5C76B] font-bold cursor-pointer"
+                                        >
+                                          {copiedWallet ? 'Copied!' : `Copy ${ADMIN_CONTACT_PHONE}`}
+                                        </button>
+                                      </div>
+                                      <div className="grid grid-cols-2 gap-2">
+                                        {(['JazzCash', 'EasyPaisa'] as const).map((method) => (
+                                          <button
+                                            key={method}
+                                            type="button"
+                                            onClick={() => setInlinePayMethod(method)}
+                                            className={`min-h-[38px] rounded-lg font-extrabold cursor-pointer border ${
+                                              inlinePayMethod === method
+                                                ? method === 'JazzCash'
+                                                  ? 'bg-[#D91E18] text-white border-white/30'
+                                                  : 'bg-[#00A859] text-white border-white/30'
+                                                : 'bg-[#121622] text-slate-300 border-white/15'
+                                            }`}
+                                          >
+                                            {method}
+                                          </button>
+                                        ))}
+                                      </div>
+                                      <input
+                                        type="text"
+                                        maxLength={60}
+                                        value={inlineTid}
+                                        onChange={(e) => setInlineTid(e.target.value)}
+                                        placeholder={
+                                          isUr
+                                            ? 'JazzCash/EasyPaisa TXN ID likhein'
+                                            : 'Enter JazzCash/EasyPaisa TXN ID'
+                                        }
+                                        className="w-full min-h-[42px] px-3 rounded-lg bg-[#121622] border border-white/20 text-white placeholder:text-slate-500 text-xs focus:outline-none focus:border-[#D4AF37]"
+                                      />
+                                      <button
+                                        type="button"
+                                        disabled={payingInline || isAwaitingVerification}
+                                        onClick={() => void handleInlineInstantPay()}
+                                        className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                                      >
+                                        {payingInline ? (
+                                          <Loader2 className="w-5 h-5 animate-spin" />
+                                        ) : (
+                                          <CheckCircle2 className="w-5 h-5" />
+                                        )}
+                                        <span>
+                                          {payingInline
+                                            ? isUr
+                                              ? 'Submit ho raha hai...'
+                                              : 'Submitting...'
+                                            : 'Advance Bhej Dein'}
+                                        </span>
+                                      </button>
+                                    </div>
                                   )}
-                                </>
+                                </div>
                               )}
                             </div>
                           </div>
@@ -893,7 +950,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
 
                       {/* For partner viewing accepted offer: show same dynamic breakdown */}
                       {currentUserRole === 'partner' && isAccepted && (() => {
-                        const offerAdv = computeHandymanEscrowAdvance(msg.offerAmount || 0);
+                        const offerAdv = getJobEscrowBreakdownAmounts(job, msg.offerAmount || 0);
                         return (
                           <div className="rounded-xl bg-[#0A0D14] border border-emerald-500/35 p-3 space-y-1.5 text-xs tabular-nums">
                             <div className="flex items-center justify-between gap-2">
@@ -929,7 +986,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                 ? `Rs. ${offerAdv.advance20Online} advance mil gaya, baqi Rs. ${offerAdv.remaining80AfterWork} kaam ke baad.`
                                 : isAwaitingVerification
                                 ? 'Payment Verification Pending (Admin verification jaari hai)'
-                                : 'Customer offer accept kar chuka hai — 20% advance payment ka intezar hai.'}
+                                : 'Payment Pending / Advance Baaki Hai — Customer se 20% advance ka intezar hai.'}
                             </p>
                           </div>
                         );
@@ -1003,7 +1060,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
 
         {/* Worker Action Bar: [💰 Send Offer] Button */}
         {currentUserRole === 'partner' &&
+          !isOfferAcceptedJob &&
           !isEscrowConfirmed &&
+          !isAwaitingVerification &&
           job.status !== SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW &&
           job.status !== 'cancelled' &&
           job.status !== 'released' &&

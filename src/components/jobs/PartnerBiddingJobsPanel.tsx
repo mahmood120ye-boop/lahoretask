@@ -27,6 +27,9 @@ import { auth, extractFirestoreErrorMessage } from '../../firebase';
 import {
   ensureAssignedPartnerUid,
   fetchEscrowDetails,
+  isJobAdvanceAwaitingVerification,
+  isJobEscrowConfirmed,
+  isJobOfferAcceptedAwaitingPayment,
   JobChatUnreadSummary,
   partnerDirectCompleteJob,
   partnerDirectStartJob,
@@ -583,22 +586,11 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
   // Unlock private address & customer phone ONLY for the assigned partner AFTER payment is verified
   useEffect(() => {
-    const unlockedStatuses = [
-      'Confirmed',
-      'confirmed',
-      'escrow_confirmed',
-      'in_progress',
-      'completed_awaiting_release',
-      'completed',
-      'released',
-      'disputed',
-    ];
-    const unlockedEscrowStatuses = ['held_in_escrow', 'released', 'disputed'];
+    const unlockedEscrowStatuses = new Set(['held_in_escrow', 'released', 'disputed']);
     const unlockedJobs = myAcceptedJobsList.filter(
       (job) =>
         doesJobMatchWorker(job, workerMatchCtx) &&
-        unlockedStatuses.includes(job.status) &&
-        unlockedEscrowStatuses.includes(job.escrowStatus)
+        (isJobEscrowConfirmed(job) || unlockedEscrowStatuses.has(job.escrowStatus))
     );
     unlockedJobs.forEach((job) => {
       if (!fetchedEscrowIdsRef.current.has(job.jobId)) {
@@ -830,11 +822,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             const split = computeServiceCommissionSplit(confirmedAmount);
             const adv = computeHandymanEscrowAdvance(confirmedAmount);
             const isAssignedMatch = doesJobMatchWorker(job, workerMatchCtx);
-            const isEscrowConfirmed =
-              job.escrowStatus === 'held_in_escrow' ||
-              job.escrowStatus === 'released' ||
-              job.escrowStatus === 'disputed' ||
-              ['Confirmed', 'confirmed', 'escrow_confirmed', 'in_progress', 'completed_awaiting_release', 'completed', 'released'].includes(job.status);
+            const isEscrowConfirmed = isJobEscrowConfirmed(job);
+            const isAwaitingVerification = isJobAdvanceAwaitingVerification(job);
             const canViewPrivateContact = isAssignedMatch && isEscrowConfirmed;
 
             const customerFirstName = job.customerFirstName || (isUr ? 'Customer' : 'Customer');
@@ -864,14 +853,22 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       <span className="text-[#E5C76B] tabular-nums">{job.referenceCode}</span>
                       <span className="text-slate-600">·</span>
                       <span className="text-slate-300">{categoryLabel}</span>
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[10px] font-extrabold">
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${
+                          isEscrowConfirmed
+                            ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-300'
+                            : 'bg-amber-950/80 border-amber-400/50 text-amber-200'
+                        }`}
+                      >
                         {isJobCompleted
                           ? 'Completed'
                           : job.status === 'in_progress'
                           ? 'In Progress'
+                          : isAwaitingVerification
+                          ? 'Payment Verification Pending'
                           : isEscrowConfirmed
                           ? 'Confirmed'
-                          : 'Payment Waiting'}
+                          : 'Payment Pending / Advance Baaki Hai'}
                       </span>
                     </div>
                     <h3 className="text-sm sm:text-base font-bold text-white mt-0.5 leading-snug">
@@ -1790,11 +1787,9 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                 const isAssignedMatch =
                   job.acceptedPartnerUid === partnerUid ||
                   (isTestPartner && (job.referenceCode === 'LTJ-11037' || job.jobId === 'LTJ-11037'));
-                const isEscrowConfirmed =
-                  job.escrowStatus === 'held_in_escrow' ||
-                  job.escrowStatus === 'released' ||
-                  job.escrowStatus === 'disputed' ||
-                  ['Confirmed', 'confirmed', 'escrow_confirmed', 'in_progress', 'completed_awaiting_release', 'completed', 'released'].includes(job.status);
+                const isEscrowConfirmed = isJobEscrowConfirmed(job);
+                const isAwaitingVerification = isJobAdvanceAwaitingVerification(job);
+                const isOfferAcceptedAwaitingPay = isJobOfferAcceptedAwaitingPayment(job);
                 const canViewPrivateContact = isAssignedMatch && isEscrowConfirmed;
                 const customerFirstName = job.customerFirstName || (isUr ? 'Customer' : 'Customer');
                 const privatePhone = canViewPrivateContact
@@ -1809,22 +1804,33 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   job.status === 'released' ||
                   (job.status || '').toLowerCase() === 'completed';
 
-                const statusBadgeLabel =
-                  job.status === SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW
-                    ? job.escrowStatus === 'awaiting_verification'
-                      ? 'Payment Verification Pending'
-                      : isUr ? '20% Advance Escrow Ka Intezar' : 'Awaiting Customer 20% Escrow Payment'
-                    : job.status === SERVICE_JOB_STATUS.ESCROW_CONFIRMED
-                    ? isUr ? '20% Escrow Mehfooz · Kaam Shuru Karein' : '20% Escrow Confirmed · Ready to Start'
-                    : job.status === SERVICE_JOB_STATUS.IN_PROGRESS
-                    ? isUr ? 'Kaam Jaari Hai' : 'In Progress'
-                    : job.status === SERVICE_JOB_STATUS.COMPLETED_AWAITING_RELEASE
-                    ? isUr ? 'Kaam Mukammal · Release Ka Intezar' : 'Work Completed · Awaiting Customer Release'
-                    : job.status === SERVICE_JOB_STATUS.RELEASED
-                    ? isUr ? 'Mukammal Aur Paid' : 'Completed & Released'
-                    : job.status === SERVICE_JOB_STATUS.DISPUTED
-                    ? isUr ? 'Dispute / Admin Review' : 'Disputed · Under Review'
-                    : 'Confirmed';
+                const statusBadgeLabel = isAwaitingVerification
+                  ? 'Payment Verification Pending'
+                  : isOfferAcceptedAwaitingPay
+                  ? 'Payment Pending / Advance Baaki Hai'
+                  : job.status === SERVICE_JOB_STATUS.ESCROW_CONFIRMED
+                  ? isUr
+                    ? '20% Escrow Mehfooz · Kaam Shuru Karein'
+                    : '20% Escrow Confirmed · Ready to Start'
+                  : job.status === SERVICE_JOB_STATUS.IN_PROGRESS
+                  ? isUr
+                    ? 'Kaam Jaari Hai'
+                    : 'In Progress'
+                  : job.status === SERVICE_JOB_STATUS.COMPLETED_AWAITING_RELEASE
+                  ? isUr
+                    ? 'Kaam Mukammal · Release Ka Intezar'
+                    : 'Work Completed · Awaiting Customer Release'
+                  : job.status === SERVICE_JOB_STATUS.RELEASED
+                  ? isUr
+                    ? 'Mukammal Aur Paid'
+                    : 'Completed & Released'
+                  : job.status === SERVICE_JOB_STATUS.DISPUTED
+                  ? isUr
+                    ? 'Dispute / Admin Review'
+                    : 'Disputed · Under Review'
+                  : isEscrowConfirmed
+                  ? 'Confirmed'
+                  : 'Payment Pending / Advance Baaki Hai';
 
                 const isExpanded = Boolean(expandedJobIds[`my-${job.jobId}`]);
 
@@ -2322,7 +2328,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     )}
 
                     {/* Rate locked after Confirmed */}
-                    {job.status !== 'released' && job.status !== 'cancelled' && (
+                    {isEscrowConfirmed && job.status !== 'released' && job.status !== 'cancelled' && (
                       <div className="rounded-xl bg-emerald-950/30 border border-emerald-500/35 p-3 text-xs text-emerald-200 flex flex-wrap items-center justify-between gap-2">
                         <span className="font-bold">
                           {isUr

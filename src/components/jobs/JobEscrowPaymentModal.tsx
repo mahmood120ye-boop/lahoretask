@@ -1,0 +1,262 @@
+import React, { useEffect, useState } from 'react';
+import { CheckCircle2, Clock, Loader2, ShieldCheck, X } from 'lucide-react';
+import { formatPKR } from '../../data/services';
+import {
+  customerSubmitEscrowPayment,
+  getJobEscrowBreakdownAmounts,
+  isJobAdvanceAwaitingVerification,
+  isJobEscrowConfirmed,
+} from '../../services/jobsService';
+import { LanguageMode } from '../../types';
+import { ServiceJobRequest } from '../../types/jobs';
+import { ManualEscrowPaymentSection } from '../ManualEscrowPaymentSection';
+
+interface JobEscrowPaymentModalProps {
+  isOpen: boolean;
+  job: ServiceJobRequest | null;
+  language: LanguageMode;
+  onClose: () => void;
+  onPaymentSubmitted: (updatedJob: ServiceJobRequest) => void;
+}
+
+export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
+  isOpen,
+  job,
+  language,
+  onClose,
+  onPaymentSubmitted,
+}) => {
+  const isUr = language === 'ur';
+  const [paymentMethod, setPaymentMethod] = useState<'JazzCash' | 'EasyPaisa'>('JazzCash');
+  const [transactionId, setTransactionId] = useState('');
+  const [senderMobile, setSenderMobile] = useState('');
+  const [txnError, setTxnError] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [submittedInSession, setSubmittedInSession] = useState(false);
+
+  useEffect(() => {
+    setTransactionId('');
+    setSenderMobile('');
+    setTxnError('');
+    setSubmitError('');
+    setSubmitting(false);
+    setSubmittedInSession(false);
+    if (job?.paymentMethod === 'EasyPaisa' || job?.paymentMethod === 'JazzCash') {
+      setPaymentMethod(job.paymentMethod);
+    } else {
+      setPaymentMethod('JazzCash');
+    }
+  }, [job?.jobId, job?.paymentMethod, isOpen]);
+
+  if (!isOpen || !job) return null;
+
+  const breakdown = getJobEscrowBreakdownAmounts(job);
+  const isConfirmed = isJobEscrowConfirmed(job);
+  const isAwaitingVerification =
+    isJobAdvanceAwaitingVerification(job) || submittedInSession;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting || isAwaitingVerification || isConfirmed) return;
+    const cleanTid = transactionId.trim();
+    if (cleanTid.length < 4) {
+      setTxnError(
+        isUr
+          ? 'Barah-e-karam apni valid Transaction ID (kam az kam 4 huroof) darj karein.'
+          : 'Please enter a valid Transaction ID (at least 4 characters).'
+      );
+      return;
+    }
+    setTxnError('');
+    setSubmitError('');
+    setSubmitting(true);
+    try {
+      const updated = await customerSubmitEscrowPayment({
+        job,
+        paymentMethod,
+        transactionId: cleanTid,
+      });
+      setSubmittedInSession(true);
+      onPaymentSubmitted(updated);
+    } catch (err) {
+      setSubmitError(err instanceof Error ? err.message : 'Unable to submit payment TXN.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={isUr ? '20% Advance Payment' : '20% Advance Payment'}
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !submitting) {
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 overflow-y-auto"
+    >
+      <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-3xl bg-[#090B10] border-2 border-[#D4AF37]/60 shadow-[0_20px_50px_rgba(0,0,0,0.85)]">
+        <header className="sticky top-0 z-10 bg-[#121622]/95 backdrop-blur border-b border-[#D4AF37]/25 px-5 py-4 flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="font-bold text-[#E5C76B] tabular-nums">{job.referenceCode}</span>
+              <span className="text-slate-500">·</span>
+              <span
+                className={`font-bold ${
+                  isConfirmed
+                    ? 'text-emerald-400'
+                    : isAwaitingVerification
+                    ? 'text-amber-300'
+                    : 'text-[#F4E4B0]'
+                }`}
+              >
+                {isConfirmed
+                  ? 'Confirmed'
+                  : isAwaitingVerification
+                  ? 'Payment Verification Pending'
+                  : 'Payment Pending / Advance Baaki Hai'}
+              </span>
+            </div>
+            <h2 className="text-base sm:text-lg font-extrabold text-white mt-0.5 truncate">
+              {job.issueTitle}
+            </h2>
+          </div>
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={onClose}
+            aria-label={isUr ? 'Band karein' : 'Close payment page'}
+            className="w-9 h-9 rounded-xl bg-[#090B10] border border-white/20 hover:border-[#D4AF37] text-slate-300 hover:text-white flex items-center justify-center shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </header>
+
+        <div className="p-4 sm:p-5 space-y-4">
+          {isConfirmed ? (
+            <div className="rounded-2xl bg-emerald-950/50 border border-emerald-500/50 p-4 space-y-2 text-sm">
+              <div className="flex items-center gap-2 text-emerald-300 font-extrabold">
+                <ShieldCheck className="w-5 h-5" />
+                <span>Confirmed</span>
+              </div>
+              <p className="text-xs text-slate-200">
+                Rs. {breakdown.advance20Online} advance mil gaya, baqi Rs. {breakdown.remaining80AfterWork} kaam ke baad.
+              </p>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+              >
+                {isUr ? 'Band Karein' : 'Close'}
+              </button>
+            </div>
+          ) : isAwaitingVerification ? (
+            <div
+              role="status"
+              className="rounded-2xl bg-[#131620] border border-amber-400/60 p-4 space-y-3"
+            >
+              <div className="flex items-start gap-2.5">
+                <Clock className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <p className="text-sm font-extrabold text-amber-200">
+                    Payment Verification Pending
+                  </p>
+                  <p className="text-xs text-slate-300">
+                    {isUr
+                      ? 'Aapki TXN ID jama ho gayi hai. Admin verification ke baad booking confirm hogi.'
+                      : 'Your payment TXN ID has been submitted. Admin verification will confirm this booking.'}
+                  </p>
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5 text-xs tabular-nums">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-slate-300 font-semibold">Total Rate:</span>
+                  <span className="text-white font-extrabold">{formatPKR(breakdown.totalAmount)}</span>
+                </div>
+                <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                  <span className="text-[#F4E4B0] font-bold">
+                    Abhi advance dein:
+                    <span className="block text-[10px] font-normal text-slate-400">
+                      (20%, booking pakki karne ke liye)
+                    </span>
+                  </span>
+                  <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                    {formatPKR(breakdown.advance20Online)}
+                  </span>
+                </div>
+                <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                  <span className="text-emerald-300 font-bold">
+                    Kaam ke baad dein:
+                    <span className="block text-[10px] font-normal text-slate-400">
+                      (80%, partner ko kaam khatam honay par)
+                    </span>
+                  </span>
+                  <span className="text-emerald-400 font-extrabold shrink-0">
+                    {formatPKR(breakdown.remaining80AfterWork)}
+                  </span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full min-h-[46px] rounded-xl bg-[#1A2030] border border-[#D4AF37]/45 text-[#F4E4B0] text-xs font-extrabold cursor-pointer"
+              >
+                {isUr ? 'Theek Hai / Band Karein' : 'Done / Close'}
+              </button>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              <ManualEscrowPaymentSection
+                language={language}
+                totalPriceDisplay={formatPKR(breakdown.totalAmount)}
+                advanceAmount={breakdown.advance20Online}
+                remainingAmount={breakdown.remaining80AfterWork}
+                transactionId={transactionId}
+                onTransactionIdChange={(val) => {
+                  setTransactionId(val);
+                  if (txnError) setTxnError('');
+                }}
+                transactionIdError={txnError}
+                senderMobile={senderMobile}
+                onSenderMobileChange={setSenderMobile}
+                onPaymentMethodSelect={setPaymentMethod}
+                idPrefix={`modal-${job.jobId}`}
+              />
+
+              {submitError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-red-950/80 border border-red-500/60 text-xs font-semibold text-red-100"
+                >
+                  {submitError}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting || isAwaitingVerification}
+                className="w-full min-h-[52px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg transition-all"
+              >
+                {submitting ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-5 h-5" />
+                )}
+                <span>
+                  {submitting
+                    ? isUr
+                      ? 'Submit ho raha hai...'
+                      : 'Submitting...'
+                    : 'Advance Bhej Dein'}
+                </span>
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
