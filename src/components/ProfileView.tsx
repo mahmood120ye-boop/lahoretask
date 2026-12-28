@@ -18,7 +18,8 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { BookingRecord, LanguageMode, UserProfile, WorkerProfile } from '../types';
-import { isWorkerProfileApproved } from '../types/jobs';
+import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
+import { isJobTimeExpired } from '../utils/handymanAutoDetect';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -50,6 +51,8 @@ function stripSampleAddress(rawAddress: string): string {
 interface ProfileViewProps {
   user: UserProfile;
   bookings: BookingRecord[];
+  handymanJobs?: ServiceJobRequest[];
+  isCountsLoading?: boolean;
   isAdmin?: boolean;
   language?: LanguageMode;
   workerApplication: WorkerProfile | null;
@@ -66,6 +69,8 @@ interface ProfileViewProps {
 export const ProfileView: React.FC<ProfileViewProps> = ({
   user,
   bookings,
+  handymanJobs = [],
+  isCountsLoading = false,
   isAdmin: _isAdmin = false,
   language = getStoredLanguage(),
   workerApplication,
@@ -154,8 +159,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     return () => window.clearTimeout(timer);
   }, [focusAddressSignal]);
 
-  const upcomingCount = bookings.filter((b) => b.status === 'Upcoming').length;
-  const completedCount = bookings.filter((b) => b.status === 'Completed').length;
+  const mapJobStatus = (job: ServiceJobRequest): 'Upcoming' | 'Completed' | 'Cancelled' | 'Expired' => {
+    if (job.status === 'released' || job.status === 'completed_awaiting_release') return 'Completed';
+    if (job.status === 'cancelled') return 'Cancelled';
+    if (isJobTimeExpired(job)) return 'Expired';
+    return 'Upcoming';
+  };
+  const upcomingCount =
+    bookings.filter((b) => b.status === 'Upcoming').length +
+    handymanJobs.filter((j) => mapJobStatus(j) === 'Upcoming').length;
+  const completedCount =
+    bookings.filter((b) => b.status === 'Completed').length +
+    handymanJobs.filter((j) => mapJobStatus(j) === 'Completed').length;
   const loggedInEmail = (auth.currentUser ? auth.currentUser.email || '' : user.email || '')
     .trim()
     .toLowerCase();
@@ -282,7 +297,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {isUr ? 'Aanay Wali' : 'Upcoming'}
               </span>
               <span className="text-2xl font-bold text-white tabular-nums mt-1 block">
-                {upcomingCount}
+                {isCountsLoading && upcomingCount === 0 && completedCount === 0 ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-[#D4AF37] my-1" />
+                ) : (
+                  upcomingCount
+                )}
               </span>
             </div>
             <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/15 p-4">
@@ -290,7 +309,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {isUr ? 'Mukammal' : 'Completed'}
               </span>
               <span className="text-2xl font-bold text-[#D4AF37] tabular-nums mt-1 block">
-                {completedCount}
+                {isCountsLoading && upcomingCount === 0 && completedCount === 0 ? (
+                  <Loader2 className="w-5 h-5 animate-spin text-[#D4AF37] my-1" />
+                ) : (
+                  completedCount
+                )}
               </span>
             </div>
           </div>

@@ -275,7 +275,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   language = 'en',
   user,
   isLoginView = false,
-  isPartner = false,
+  isPartner: _isPartner = false,
   isPartnerJobsActive = false,
   onOpenPartnerJobs,
   onSelectTab,
@@ -286,110 +286,95 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   upcomingCount,
 }) => {
   const isUr = language === 'ur';
+  const isHomeActive = !user
+    ? !isLoginView && !isPartnerJobsActive
+    : !isPartnerJobsActive && activeTab === 'home';
+  const isJobsActive = isPartnerJobsActive;
+  const isBookingsActive = Boolean(user) && !isPartnerJobsActive && activeTab === 'bookings';
+  const isProfileActive = !user
+    ? isLoginView && !isPartnerJobsActive
+    : !isPartnerJobsActive && activeTab === 'profile';
 
-  if (!user) {
-    return (
-      <nav
-        aria-label="Bottom Navigation"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0D13]/95 backdrop-blur-md border-t border-[#D4AF37]/25 pb-safe"
-      >
-        <div className="grid grid-cols-3 h-16 items-center">
-          <button
-            type="button"
-            onClick={() => {
-              onExitLogin?.();
-              onClearCategory();
-              onSelectTab('home');
-            }}
-            className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
-              !isLoginView ? 'text-[#D4AF37]' : 'text-slate-300 hover:text-white'
-            }`}
-          >
-            <Home className={`w-5 h-5 ${!isLoginView ? 'stroke-[2.25]' : ''}`} />
-            <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
-              {isUr ? 'Ghar' : 'Home'}
-            </span>
-          </button>
+  const handleHomeClick = () => {
+    if (!user) {
+      onExitLogin?.();
+    }
+    onClearCategory();
+    onSelectTab('home');
+  };
 
-          <button
-            type="button"
-            onClick={() => onOpenSignIn('bookings')}
-            className="min-h-[48px] relative flex flex-col items-center justify-center cursor-pointer transition-colors text-slate-300 hover:text-white"
-          >
-            <CalendarCheck className="w-5 h-5" />
-            <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
-              {isUr ? 'Booking' : 'Bookings'}
-            </span>
-          </button>
+  const handleJobsClick = () => {
+    if (onOpenPartnerJobs) {
+      onOpenPartnerJobs();
+      return;
+    }
+    if (!user) {
+      onOpenSignIn();
+      return;
+    }
+    onSelectTab('bookings');
+  };
 
-          <button
-            type="button"
-            onClick={() => onOpenSignIn()}
-            className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
-              isLoginView ? 'text-[#D4AF37]' : 'text-[#F4E4B0] hover:text-white'
-            }`}
-          >
-            <User className={`w-5 h-5 ${isLoginView ? 'stroke-[2.25]' : ''}`} />
-            <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
-              {isUr ? 'Khata' : 'Profile'}
-            </span>
-          </button>
-        </div>
-      </nav>
-    );
-  }
+  const handleBookingsClick = () => {
+    if (!user) {
+      onOpenSignIn('bookings');
+      return;
+    }
+    onSelectTab('bookings');
+  };
 
-  const showPartnerJobsTab = Boolean(user && isPartner && onOpenPartnerJobs);
+  const handleProfileClick = () => {
+    if (!user) {
+      onOpenSignIn();
+      return;
+    }
+    onSelectTab('profile');
+  };
 
   return (
     <nav
       aria-label="Bottom Navigation"
-      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0D13]/95 backdrop-blur-md border-t border-[#D4AF37]/20 pb-safe"
+      className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0D13]/95 backdrop-blur-md border-t border-[#D4AF37]/25 pb-safe"
     >
-      <div className={`grid ${showPartnerJobsTab ? 'grid-cols-4' : 'grid-cols-3'} h-16 items-center`}>
+      <div className="grid grid-cols-4 h-16 items-center">
         <button
           type="button"
-          onClick={() => {
-            onClearCategory();
-            onSelectTab('home');
-          }}
+          onClick={handleHomeClick}
           className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
-            !isPartnerJobsActive && activeTab === 'home' ? 'text-[#D4AF37]' : 'text-slate-400'
+            isHomeActive ? 'text-[#D4AF37]' : 'text-slate-300 hover:text-white'
           }`}
         >
-          <Home className={`w-5 h-5 ${!isPartnerJobsActive && activeTab === 'home' ? 'stroke-[2.25]' : ''}`} />
+          <Home className={`w-5 h-5 ${isHomeActive ? 'stroke-[2.25]' : ''}`} />
           <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
             {isUr ? 'Ghar' : 'Home'}
           </span>
         </button>
 
-        {showPartnerJobsTab && (
-          <button
-            type="button"
-            onClick={() => onOpenPartnerJobs?.()}
-            className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
-              isPartnerJobsActive ? 'text-[#D4AF37]' : 'text-slate-400'
-            }`}
-          >
-            <Briefcase className={`w-5 h-5 ${isPartnerJobsActive ? 'stroke-[2.25]' : ''}`} />
-            <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
-              {isUr ? 'Kaam' : 'Jobs'}
-            </span>
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={handleJobsClick}
+          className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
+            isJobsActive ? 'text-[#D4AF37]' : 'text-slate-300 hover:text-white'
+          }`}
+        >
+          <Briefcase className={`w-5 h-5 ${isJobsActive ? 'stroke-[2.25]' : ''}`} />
+          <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
+            {isUr ? 'Kaam' : 'Jobs'}
+          </span>
+        </button>
 
         <button
           type="button"
-          onClick={() => onSelectTab('bookings')}
+          onClick={handleBookingsClick}
           className={`min-h-[48px] relative flex flex-col items-center justify-center cursor-pointer transition-colors ${
-            !isPartnerJobsActive && activeTab === 'bookings' ? 'text-[#D4AF37]' : 'text-slate-400'
+            isBookingsActive ? 'text-[#D4AF37]' : 'text-slate-300 hover:text-white'
           }`}
         >
           <div className="relative">
             <CalendarCheck
-              className={`w-5 h-5 ${!isPartnerJobsActive && activeTab === 'bookings' ? 'stroke-[2.25]' : ''}`}
+              className={`w-5 h-5 ${isBookingsActive ? 'stroke-[2.25]' : ''}`}
             />
-            {upcomingCount > 0 && (
+            {user && upcomingCount > 0 && (
               <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#09090B] text-[10.5px] font-bold flex items-center justify-center tabular-nums">
                 {upcomingCount}
               </span>
@@ -402,12 +387,12 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
 
         <button
           type="button"
-          onClick={() => onSelectTab('profile')}
+          onClick={handleProfileClick}
           className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
-            !isPartnerJobsActive && activeTab === 'profile' ? 'text-[#D4AF37]' : 'text-slate-400'
+            isProfileActive ? 'text-[#D4AF37]' : 'text-slate-300 hover:text-white'
           }`}
         >
-          <User className={`w-5 h-5 ${!isPartnerJobsActive && activeTab === 'profile' ? 'stroke-[2.25]' : ''}`} />
+          <User className={`w-5 h-5 ${isProfileActive ? 'stroke-[2.25]' : ''}`} />
           <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
             {isUr ? 'Khata' : 'Profile'}
           </span>

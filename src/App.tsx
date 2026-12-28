@@ -274,6 +274,7 @@ export default function App() {
     isHashRentalPartner()
   );
   const [forceAdminPrompt, setForceAdminPrompt] = useState(false);
+  const [partnerHomeSignal, setPartnerHomeSignal] = useState(0);
 
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
   const [bookingsLoading, setBookingsLoading] = useState(false);
@@ -1127,6 +1128,7 @@ export default function App() {
         setBookingsLoading(false);
       },
       (err) => {
+        console.error('[App] Customer bookings listener error:', err);
         setBookingsLoading(false);
         showQueryErrorToast(
           `Could not load bookings: ${extractFirestoreErrorMessage(err)}`
@@ -1172,26 +1174,30 @@ export default function App() {
   }, [authReady, uid, userPhone, isWorkerRoute, isAdmin]);
 
   useEffect(() => {
-    if (!authReady || !uid || activeTab !== 'bookings') return;
+    if (!authReady || !uid || (activeTab !== 'bookings' && activeTab !== 'profile')) return;
     let cancelled = false;
     const effectiveUid = auth.currentUser?.uid || uid;
     const normalizedPhone = getAuthenticatedCustomerPhone(auth.currentUser, userPhone);
-    void fetchCustomerServiceJobsFromServer(effectiveUid, normalizedPhone).then((serverJobs) => {
-      if (cancelled || serverJobs.length === 0) return;
-      setHandymanJobs((prev) => {
-        const byKey = new Map<string, ServiceJobRequest>();
-        [...serverJobs, ...prev].forEach((j) => {
-          const dedupKey = j.referenceCode || j.jobId;
-          const existing = byKey.get(dedupKey);
-          if (!existing || (existing.photos.length === 0 && j.photos.length > 0)) {
-            byKey.set(dedupKey, j);
-          }
+    void fetchCustomerServiceJobsFromServer(effectiveUid, normalizedPhone)
+      .then((serverJobs) => {
+        if (cancelled || serverJobs.length === 0) return;
+        setHandymanJobs((prev) => {
+          const byKey = new Map<string, ServiceJobRequest>();
+          [...serverJobs, ...prev].forEach((j) => {
+            const dedupKey = j.referenceCode || j.jobId;
+            const existing = byKey.get(dedupKey);
+            if (!existing || (existing.photos.length === 0 && j.photos.length > 0)) {
+              byKey.set(dedupKey, j);
+            }
+          });
+          return Array.from(byKey.values()).sort((a, b) =>
+            b.createdAt > a.createdAt ? 1 : -1
+          );
         });
-        return Array.from(byKey.values()).sort((a, b) =>
-          b.createdAt > a.createdAt ? 1 : -1
-        );
+      })
+      .catch((err) => {
+        console.error('[App] Customer service jobs server refresh failed:', err);
       });
-    });
     return () => {
       cancelled = true;
     };
@@ -2350,6 +2356,7 @@ export default function App() {
           onOpenRentalPartnerPortal={enterRentalPartnerRoute}
           onSignOut={handleSignOut}
           isFirestoreApproved={isAdmin || isFirestoreWorkerApproved}
+          homeSignal={partnerHomeSignal}
           onRefreshApproval={async () => {
             const effectiveUid = auth.currentUser?.uid || user.id;
             const app = await getMyWorkerApplication(effectiveUid).catch(() => null);
@@ -2373,12 +2380,23 @@ export default function App() {
           language={language}
           isPartner={isAdmin || isPartnerForNav}
           isPartnerJobsActive={true}
-          onOpenPartnerJobs={enterWorkerRoute}
+          onOpenPartnerJobs={() => {
+            setIsPrivacyOpen(false);
+            setSelectedCategoryId(null);
+            setPartnerHomeSignal((prev) => prev + 1);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
           onSelectTab={(tab) => {
+            if (tab === 'home') {
+              setIsPrivacyOpen(false);
+              setSelectedCategoryId(null);
+              setPartnerHomeSignal((prev) => prev + 1);
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+              return;
+            }
             exitSpecialRoute();
             setIsPrivacyOpen(false);
             setSelectedCategoryId(null);
-            if (tab === 'home') setPublicPage('home');
             setActiveTab(tab);
           }}
           onNavigateSection={handleNavigateSection}
@@ -2390,7 +2408,8 @@ export default function App() {
               (j) =>
                 j.status !== 'released' &&
                 j.status !== 'cancelled' &&
-                j.status !== 'completed_awaiting_release'
+                j.status !== 'completed_awaiting_release' &&
+                !isJobTimeExpired(j)
             ).length
           }
         />
@@ -2502,6 +2521,7 @@ export default function App() {
     handymanJobs.filter(
       (j) =>
         j.status !== 'released' &&
+        j.status !== 'completed_awaiting_release' &&
         j.status !== 'cancelled' &&
         !isJobTimeExpired(j)
     ).length;
@@ -2623,6 +2643,8 @@ export default function App() {
               <ProfileView
                 user={user}
                 bookings={bookings}
+                handymanJobs={handymanJobs}
+                isCountsLoading={bookingsLoading || handymanJobsLoading}
                 isAdmin={isAdmin}
                 language={language}
                 workerApplication={workerApplication}
