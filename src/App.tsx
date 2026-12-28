@@ -2268,6 +2268,7 @@ export default function App() {
 
   if (
     user &&
+    !isAdmin &&
     !isAdminRoute &&
     !(isAdmin && isWorkerRoute) &&
     !hasValidSavedMobile(user.phone)
