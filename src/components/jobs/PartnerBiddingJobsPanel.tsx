@@ -96,6 +96,8 @@ export interface PartnerPanelCounts {
   completedConfirmedPayoutRs: number;
   completedConfirmedFeeRs: number;
   newlyConfirmedCount: number;
+  isLoading?: boolean;
+  isAcceptedLoading?: boolean;
   alertBanner?: string | null;
 }
 
@@ -141,6 +143,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [infoMsg, setInfoMsg] = useState('');
   const [jobsLoadError, setJobsLoadError] = useState(false);
   const [jobsRetryKey, setJobsRetryKey] = useState(0);
+  const [hasLoadedPartnerJobs, setHasLoadedPartnerJobs] = useState(!isFirestoreApproved);
+  const [hasLoadedAcceptedJobs, setHasLoadedAcceptedJobs] = useState(false);
   const [localJobOverrides, setLocalJobOverrides] = useState<
     Record<string, Partial<ServiceJobRequest>>
   >({});
@@ -487,20 +491,25 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   useEffect(() => {
     setErrorMsg('');
     setJobsLoadError(false);
+    setHasLoadedPartnerJobs(!isFirestoreApproved);
+    setHasLoadedAcceptedJobs(false);
     const u1 = isFirestoreApproved
       ? subscribePartnerServiceJobs(
           (jobs) => {
             setJobsLoadError(false);
             setAllPartnerJobs(jobs);
+            setHasLoadedPartnerJobs(true);
           },
           (err) => {
             console.error('[PartnerBiddingJobsPanel] partner jobs error:', err);
             setJobsLoadError(true);
+            setHasLoadedPartnerJobs(true);
           },
           { partnerUid, partnerPhone: effectivePartnerPhone, isVerified }
         )
       : (() => {
           setAllPartnerJobs([]);
+          setHasLoadedPartnerJobs(true);
           return () => {};
         })();
     const u2 = subscribePartnerAcceptedServiceJobs(
@@ -508,10 +517,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       (jobs) => {
         setJobsLoadError(false);
         setAcceptedJobs(jobs);
+        setHasLoadedAcceptedJobs(true);
       },
       (err) => {
         console.error('[PartnerBiddingJobsPanel] accepted jobs error:', err);
         setJobsLoadError(true);
+        setHasLoadedAcceptedJobs(true);
       },
       effectivePartnerPhone
     );
@@ -829,6 +840,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     };
   }, [myAcceptedJobsList]);
 
+  const isPendingLoading =
+    isFirestoreApproved && !hasLoadedPartnerJobs && sortedOpenJobs.length === 0 && !jobsLoadError;
+  const isRateSentLoading =
+    isFirestoreApproved &&
+    !hasLoadedPartnerJobs &&
+    unifiedRateSentCards.length === 0 &&
+    !jobsLoadError;
+  const isAcceptedLoading =
+    !hasLoadedAcceptedJobs && myAcceptedJobsList.length === 0 && !jobsLoadError;
+
   useEffect(() => {
     onCountsChangeRef.current?.({
       newTasks: sortedOpenJobs.length,
@@ -840,6 +861,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       completedConfirmedPayoutRs: confirmedSummary.completedPayout,
       completedConfirmedFeeRs: confirmedSummary.completedFee,
       newlyConfirmedCount,
+      isLoading: isPendingLoading,
+      isAcceptedLoading,
       alertBanner: toastAlert,
     });
   }, [
@@ -848,6 +871,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     myAcceptedJobsList.length,
     confirmedSummary,
     newlyConfirmedCount,
+    isPendingLoading,
+    isAcceptedLoading,
     toastAlert,
   ]);
 
@@ -1115,9 +1140,36 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [rqAmountByJob, setRqAmountByJob] = useState<Record<string, string>>({});
   const [rqReasonByJob, setRqReasonByJob] = useState<Record<string, string>>({});
 
+  const renderJobsLoadingState = (message: string) => (
+    <div className="space-y-4" role="status" aria-live="polite">
+      <div className="flex items-center justify-center gap-2.5 rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 px-4 py-3 text-sm font-semibold text-[#F4E4B0]">
+        <Loader2 className="w-4 h-4 animate-spin text-[#D4AF37] shrink-0" />
+        <span>{message}</span>
+      </div>
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {[1, 2].map((idx) => (
+          <div
+            key={idx}
+            className="rounded-2xl bg-[#0B0D13] border border-white/10 p-4 space-y-3 animate-pulse"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="h-4 w-24 rounded bg-[#1A1F2E]" />
+              <div className="h-4 w-16 rounded bg-[#1A1F2E]" />
+            </div>
+            <div className="h-5 w-3/4 rounded bg-[#1A1F2E]" />
+            <div className="h-3.5 w-1/2 rounded bg-[#131620]" />
+            <div className="h-10 w-full rounded-xl bg-[#131620]" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
   const renderConfirmedSection = () => (
     <section className="space-y-4">
-      {displayedAcceptedJobs.length === 0 ? (
+      {isAcceptedLoading ? (
+        renderJobsLoadingState(isUr ? 'Jobs load ho rahe hain...' : 'Loading jobs...')
+      ) : displayedAcceptedJobs.length === 0 ? (
         statusFilter ? null : (
           <div className="rounded-2xl bg-[#0B0D13] border border-emerald-500/20 p-6 text-center text-xs sm:text-sm text-slate-400">
             {isUr
@@ -1660,8 +1712,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     <span>{isUr ? 'Home' : 'Home'}</span>
                   </button>
                 )}
-                <span className="px-3 py-1 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/45 text-xs font-extrabold text-[#F4E4B0] tabular-nums">
-                  {sortedOpenJobs.length} {isUr ? 'Intezar Mein' : 'Pending'}
+                <span className="px-3 py-1 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/45 text-xs font-extrabold text-[#F4E4B0] tabular-nums inline-flex items-center gap-1.5">
+                  {isPendingLoading ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                      <span>{isUr ? 'Load ho raha hai...' : 'Loading...'}</span>
+                    </>
+                  ) : (
+                    <>
+                      {sortedOpenJobs.length} {isUr ? 'Intezar Mein' : 'Pending'}
+                    </>
+                  )}
                 </span>
               </div>
             </div>
@@ -1672,6 +1733,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   ? 'Rate dene se pehle CNIC Verification zaroori hai.'
                   : 'Partner verification is required before sending rates.'}
               </div>
+            ) : isPendingLoading ? (
+              renderJobsLoadingState(isUr ? 'Jobs load ho rahe hain...' : 'Loading jobs...')
             ) : sortedOpenJobs.length === 0 ? (
               jobsLoadError ? null : (
                 <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-8 text-center text-sm text-slate-400">
@@ -1990,9 +2053,11 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             <div>
               <h1 className="font-display text-2xl font-bold text-white">
                 {isUr ? 'Bheje Gaye Rates' : 'Rate Sent'}{' '}
-                <span className="text-lg font-extrabold text-[#F4E4B0] tabular-nums">
-                  ({unifiedRateSentCards.length})
-                </span>
+                {!isRateSentLoading && (
+                  <span className="text-lg font-extrabold text-[#F4E4B0] tabular-nums">
+                    ({unifiedRateSentCards.length})
+                  </span>
+                )}
               </h1>
               <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
                 {isUr
@@ -2012,7 +2077,9 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             )}
           </div>
 
-          {unifiedRateSentCards.length === 0 ? (
+          {isRateSentLoading ? (
+            renderJobsLoadingState(isUr ? 'Jobs load ho rahe hain...' : 'Loading jobs...')
+          ) : unifiedRateSentCards.length === 0 ? (
             <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-8 text-center text-sm text-slate-400">
               {isUr
                 ? 'Abhi koi Rate Sent booking nahi hai.'
@@ -2183,13 +2250,24 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   <span>{isUr ? 'Home' : 'Home'}</span>
                 </button>
               )}
-              <span className="px-3 py-1 rounded-full bg-emerald-950/75 border border-emerald-500/45 text-xs font-extrabold text-emerald-300 tabular-nums">
-                {myAcceptedJobsList.length} {isUr ? 'Kaam' : 'Jobs'}
+              <span className="px-3 py-1 rounded-full bg-emerald-950/75 border border-emerald-500/45 text-xs font-extrabold text-emerald-300 tabular-nums inline-flex items-center gap-1.5">
+                {isAcceptedLoading ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-300" />
+                    <span>{isUr ? 'Load ho raha hai...' : 'Loading...'}</span>
+                  </>
+                ) : (
+                  <>
+                    {myAcceptedJobsList.length} {isUr ? 'Kaam' : 'Jobs'}
+                  </>
+                )}
               </span>
             </div>
           </div>
 
-          {myAcceptedJobsList.length === 0 ? (
+          {isAcceptedLoading ? (
+            renderJobsLoadingState(isUr ? 'Jobs load ho rahe hain...' : 'Loading jobs...')
+          ) : myAcceptedJobsList.length === 0 ? (
             <div className="rounded-2xl bg-[#0B0D13] border border-emerald-500/20 p-8 text-center text-xs sm:text-sm text-slate-400">
               {isUr
                 ? 'Abhi koi manzoor shuda kaam nahi hai. Gahak aap ka rate ya bid qubool karega to yahan dikhega.'

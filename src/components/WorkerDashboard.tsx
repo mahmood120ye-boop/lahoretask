@@ -175,6 +175,8 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
     completedConfirmedPayoutRs: 0,
     completedConfirmedFeeRs: 0,
     newlyConfirmedCount: 0,
+    isLoading: true,
+    isAcceptedLoading: true,
   });
   const [notifPermission, setNotifPermission] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window
@@ -197,7 +199,9 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         prev.activeConfirmedPayoutRs === counts.activeConfirmedPayoutRs &&
         prev.completedConfirmedPayoutRs === counts.completedConfirmedPayoutRs &&
         prev.completedConfirmedFeeRs === counts.completedConfirmedFeeRs &&
-        prev.newlyConfirmedCount === counts.newlyConfirmedCount
+        prev.newlyConfirmedCount === counts.newlyConfirmedCount &&
+        prev.isLoading === counts.isLoading &&
+        prev.isAcceptedLoading === counts.isAcceptedLoading
       ) {
         return prev;
       }
@@ -518,16 +522,20 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
               }`}
             >
               <span>{isUr ? 'Pending Kaam' : 'Pending Jobs'}</span>
-              {tabCounts.newTasks > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
-                    partnerTab === 'new_tasks'
-                      ? 'bg-[#06070A] text-[#F4E4B0]'
-                      : 'bg-[#D4AF37] text-[#06070A]'
-                  }`}
-                >
-                  {tabCounts.newTasks}
-                </span>
+              {tabCounts.isLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
+              ) : (
+                tabCounts.newTasks > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[10px] font-extrabold tabular-nums ${
+                      partnerTab === 'new_tasks'
+                        ? 'bg-[#06070A] text-[#F4E4B0]'
+                        : 'bg-[#D4AF37] text-[#06070A]'
+                    }`}
+                  >
+                    {tabCounts.newTasks}
+                  </span>
+                )
               )}
             </button>
             <button
@@ -540,8 +548,12 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
               }`}
             >
               <span>{isUr ? 'Rate Sent' : 'Rate Sent'}</span>
-              {tabCounts.myBids > 0 && (
-                <span className="text-[11px] opacity-80 tabular-nums">({tabCounts.myBids})</span>
+              {tabCounts.isLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
+              ) : (
+                tabCounts.myBids > 0 && (
+                  <span className="text-[11px] opacity-80 tabular-nums">({tabCounts.myBids})</span>
+                )
               )}
             </button>
             <button
@@ -556,18 +568,22 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
               }`}
             >
               <span>{isUr ? 'Confirmed Kaam' : 'Confirmed Jobs'}</span>
-              {(unifiedActiveCount + unifiedCompletedCount) > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
-                    tabCounts.newlyConfirmedCount > 0
-                      ? 'bg-emerald-500 text-black'
-                      : partnerTab === 'my_jobs'
-                      ? 'bg-[#06070A] text-[#F4E4B0]'
-                      : 'bg-white/10 text-white'
-                  }`}
-                >
-                  {unifiedActiveCount}
-                </span>
+              {tabCounts.isAcceptedLoading || isLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
+              ) : (
+                (unifiedActiveCount + unifiedCompletedCount) > 0 && (
+                  <span
+                    className={`px-1.5 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
+                      tabCounts.newlyConfirmedCount > 0
+                        ? 'bg-emerald-500 text-black'
+                        : partnerTab === 'my_jobs'
+                        ? 'bg-[#06070A] text-[#F4E4B0]'
+                        : 'bg-white/10 text-white'
+                    }`}
+                  >
+                    {unifiedActiveCount}
+                  </span>
+                )
               )}
               {tabCounts.newlyConfirmedCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-extrabold">
@@ -656,7 +672,13 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                     : 'text-slate-300 hover:text-[#E5C76B]'
                 }`}
               >
-                {isUr ? `Jaari (${unifiedActiveCount})` : `Active (${unifiedActiveCount})`}
+                {isUr
+                  ? isLoading || tabCounts.isAcceptedLoading
+                    ? 'Jaari'
+                    : `Jaari (${unifiedActiveCount})`
+                  : isLoading || tabCounts.isAcceptedLoading
+                  ? 'Active'
+                  : `Active (${unifiedActiveCount})`}
               </button>
               <button
                 type="button"
@@ -669,7 +691,13 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                     : 'text-slate-300 hover:text-[#E5C76B]'
                 }`}
               >
-                {isUr ? `Mukammal (${unifiedCompletedCount})` : `Completed (${unifiedCompletedCount})`}
+                {isUr
+                  ? isLoading || tabCounts.isAcceptedLoading
+                    ? 'Mukammal'
+                    : `Mukammal (${unifiedCompletedCount})`
+                  : isLoading || tabCounts.isAcceptedLoading
+                  ? 'Completed'
+                  : `Completed (${unifiedCompletedCount})`}
               </button>
             </div>
           </div>
@@ -732,8 +760,12 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           </div>
         )}
 
-        {isLoading && currentTabUnifiedCount === 0 ? (
-          <div className="space-y-4">
+        {(isLoading || tabCounts.isAcceptedLoading) && currentTabUnifiedCount === 0 ? (
+          <div className="space-y-4" role="status" aria-live="polite">
+            <div className="flex items-center justify-center gap-2.5 rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 px-4 py-3 text-sm font-semibold text-[#F4E4B0]">
+              <Loader2 className="w-4 h-4 animate-spin text-[#D4AF37] shrink-0" />
+              <span>{isUr ? 'Jobs load ho rahe hain...' : 'Loading jobs...'}</span>
+            </div>
             {[1, 2].map((row) => (
               <div
                 key={row}
