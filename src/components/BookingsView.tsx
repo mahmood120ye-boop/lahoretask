@@ -1733,43 +1733,62 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     )}
 
                     {otps && job.status !== 'released' && job.status !== 'cancelled' && (
-                      <div className="grid grid-cols-2 gap-3 rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5">
-                        <div>
-                          <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
-                            <KeyRound className="w-3.5 h-3.5 text-[#D4AF37]" />
-                            {isUr ? 'Kaam Shuru OTP' : 'Start Work OTP'}
-                          </span>
-                          <p className="text-xl font-extrabold text-[#F4E4B0] tracking-widest tabular-nums mt-0.5">
-                            {otps.startOtp}
-                          </p>
-                          <span className="text-[10px] text-emerald-300">
-                            {job.startOtpVerifiedAt
-                              ? isUr
-                                ? 'Tasdeeq Shuda — Kaam Shuru'
-                                : 'Verified — Work Started'
-                              : isUr
-                              ? 'Partner ke aane par dein'
-                              : 'Share on arrival'}
-                          </span>
+                      <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 space-y-2.5">
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
+                              <KeyRound className="w-3.5 h-3.5 text-[#D4AF37]" />
+                              {isUr ? 'Kaam Shuru OTP' : 'Start Work OTP'}
+                            </span>
+                            <p className="text-xl font-extrabold text-[#F4E4B0] tracking-widest tabular-nums mt-0.5">
+                              {otps.startOtp}
+                            </p>
+                            <span className="text-[10px] text-emerald-300">
+                              {job.startOtpVerifiedAt
+                                ? isUr
+                                  ? 'Tasdeeq Shuda — Kaam Shuru'
+                                  : 'Verified — Work Started'
+                                : isUr
+                                ? 'Partner ke aane par dein'
+                                : 'Share on arrival'}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                              {isUr ? 'Kaam Mukammal OTP' : 'Complete Work OTP'}
+                            </span>
+                            <p className="text-xl font-extrabold text-emerald-400 tracking-widest tabular-nums mt-0.5">
+                              {otps.completeOtp}
+                            </p>
+                            <span className="text-[10px] text-amber-300 font-semibold block">
+                              {job.completeOtpVerifiedAt
+                                ? isUr
+                                  ? 'Tasdeeq Shuda'
+                                  : 'Verified'
+                                : isUr
+                                ? 'SIRF kaam check karne ke baad dein'
+                                : 'Share ONLY after checking work'}
+                            </span>
+                          </div>
                         </div>
-                        <div>
-                          <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                            {isUr ? 'Kaam Mukammal OTP' : 'Complete Work OTP'}
-                          </span>
-                          <p className="text-xl font-extrabold text-emerald-400 tracking-widest tabular-nums mt-0.5">
-                            {otps.completeOtp}
-                          </p>
-                          <span className="text-[10px] text-amber-300 font-semibold block">
-                            {job.completeOtpVerifiedAt
-                              ? isUr
-                                ? 'Tasdeeq Shuda'
-                                : 'Verified'
-                              : isUr
-                              ? `Kaam pasand aye tab hi cash (${formatPKR(escrowSplit.remaining80AfterWork)}) dein aur OTP batayein.`
-                              : `Pay cash (${formatPKR(escrowSplit.remaining80AfterWork)}) and share OTP only when satisfied with the work.`}
-                          </span>
-                        </div>
+                        {!job.completeOtpVerifiedAt && (
+                          <div
+                            role="note"
+                            className="rounded-lg bg-amber-950/55 border border-amber-400/55 px-2.5 py-2 flex items-start gap-2 text-[11px] font-bold text-amber-100"
+                          >
+                            <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                            <span>
+                              {isUr
+                                ? escrowSplit.remaining80AfterWork > 0
+                                  ? `Kaam pasand aye tab hi cash (${formatPKR(escrowSplit.remaining80AfterWork)}) dein aur OTP batayein.`
+                                  : 'Kaam pasand aye tab hi cash dein aur OTP batayein.'
+                                : escrowSplit.remaining80AfterWork > 0
+                                ? `Pay cash (${formatPKR(escrowSplit.remaining80AfterWork)}) and share OTP only when satisfied with the work.`
+                                : 'Pay cash and share OTP only when satisfied with the work.'}
+                            </span>
+                          </div>
+                        )}
                       </div>
                     )}
 

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   KeyRound,
   Loader2,
+  RefreshCw,
   X,
 } from 'lucide-react';
 import { formatPKR } from '../../data/services';
@@ -28,11 +29,64 @@ export interface CompleteJobSheetResult {
   };
 }
 
+export interface CompleteJobSheetDraft {
+  photoUrl?: string;
+  otp?: string;
+  otpVerified?: boolean;
+}
+
 interface CompleteJobSheetProps {
   job: ServiceJobRequest | null;
   language: LanguageMode;
+  initialDraft?: CompleteJobSheetDraft;
+  onDraftChange?: (jobId: string, draft: CompleteJobSheetDraft) => void;
+  onPartialSync?: (jobId: string, patch: Partial<ServiceJobRequest>) => void;
   onClose: () => void;
   onCompleted: (jobId: string, result: CompleteJobSheetResult) => void;
+}
+
+const COMPLETE_SUBMIT_TIMEOUT_MS = 60_000;
+
+function isConnectionOrTimeoutError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  const code = String((err as { code?: string })?.code || '').toLowerCase();
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg === 'otp_network_error' ||
+    msg === 'upload_timeout' ||
+    code === 'unavailable' ||
+    code === 'deadline-exceeded' ||
+    msg.includes('unavailable') ||
+    msg.includes('deadline-exceeded') ||
+    msg.includes('network') ||
+    msg.includes('offline') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('timed out') ||
+    msg.includes('timeout')
+  );
+}
+
+function withDeadline<T>(promise: Promise<T>, ms: number, errorCode = 'UPLOAD_TIMEOUT'): Promise<T> {
+  if (ms <= 0) {
+    return Promise.reject(new Error(errorCode));
+  }
+  return new Promise<T>((resolve, reject) => {
+    const timer = globalThis.setTimeout(() => {
+      reject(new Error(errorCode));
+    }, ms);
+    promise.then(
+      (val) => {
+        globalThis.clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        globalThis.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 function getFriendlyPhotoError(err: unknown, isUr: boolean): string {
@@ -48,16 +102,16 @@ function getFriendlyPhotoError(err: unknown, isUr: boolean): string {
       : 'Photo could not be processed. Please try again or pick another photo.';
   }
   return isUr
-    ? 'Photo upload nahi ho saki. Internet check karein aur dobara koshish karein.'
-    : 'Photo could not be saved. Please check your connection and try again.';
+    ? 'Connection masla hai, dobara koshish karein.'
+    : 'Connection issue. Please try again.';
 }
 
 function getFriendlyOtpError(err: unknown, isUr: boolean): string {
   const code = err instanceof Error ? err.message : '';
-  if (code === 'OTP_NETWORK_ERROR') {
+  if (isConnectionOrTimeoutError(err)) {
     return isUr
-      ? 'Internet slow ya band hai. Dobara koshish karein.'
-      : 'Connection issue. Please check your internet and try again.';
+      ? 'Connection masla hai, dobara koshish karein.'
+      : 'Connection issue. Please try again.';
   }
   if (code === 'OTP_INVALID') {
     return isUr
@@ -72,6 +126,9 @@ function getFriendlyOtpError(err: unknown, isUr: boolean): string {
 export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
   job,
   language,
+  initialDraft,
+  onDraftChange,
+  onPartialSync,
   onClose,
   onCompleted,
 }) => {
@@ -81,18 +138,29 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
   const [photoError, setPhotoError] = useState<string>('');
   const [otpInput, setOtpInput] = useState<string>('');
   const [otpError, setOtpError] = useState<string>('');
+  const [submitError, setSubmitError] = useState<string>('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [uploadStage, setUploadStage] = useState<'idle' | 'verifying_otp' | 'uploading_photo' | 'completing'>('idle');
   const verifiedOtpForJobRef = useRef<string>('');
+  const savedPhotoInSessionRef = useRef<string>('');
+  const submitAttemptIdRef = useRef<number>(0);
+  const initialDraftRef = useRef<CompleteJobSheetDraft | undefined>(initialDraft);
+  initialDraftRef.current = initialDraft;
 
-  // Reset sheet state whenever a different job is opened
+  // Restore draft state only when a different job is opened
   useEffect(() => {
-    setPickedPhotoUrl('');
+    submitAttemptIdRef.current += 1;
+    const draft = initialDraftRef.current;
+    setPickedPhotoUrl(draft?.photoUrl || '');
     setIsCompressing(false);
     setPhotoError('');
-    setOtpInput('');
+    setOtpInput(draft?.otp || '');
     setOtpError('');
+    setSubmitError('');
     setIsSubmitting(false);
-    verifiedOtpForJobRef.current = '';
+    setUploadStage('idle');
+    verifiedOtpForJobRef.current = draft?.otpVerified && draft?.otp ? draft.otp : '';
+    savedPhotoInSessionRef.current = '';
   }, [job?.jobId]);
 
   // Prevent background scroll while open
@@ -110,13 +178,25 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
   const escrowSplit = getJobEscrowBreakdownAmounts(job);
   const cash80Amount = escrowSplit.remaining80AfterWork;
   const cash80Label = cash80Amount > 0 ? formatPKR(cash80Amount) : '';
-  const existingPhotoUrl = job.afterWorkPhotoUrl || '';
+  const existingPhotoUrl = job.afterWorkPhotoUrl || savedPhotoInSessionRef.current || '';
   const activePhotoUrl = existingPhotoUrl || pickedPhotoUrl;
   const hasExistingPhoto = Boolean(existingPhotoUrl);
   const hasPhotoReady = Boolean(activePhotoUrl);
   const cleanOtp = otpInput.replace(/\D/g, '').slice(0, 4);
   const hasOtpReady = cleanOtp.length === 4;
   const canSubmit = hasPhotoReady && hasOtpReady && !isCompressing && !isSubmitting;
+
+  const syncDraft = (nextPhoto: string, nextOtp: string, otpVerified?: boolean) => {
+    onDraftChange?.(job.jobId, {
+      photoUrl: nextPhoto || undefined,
+      otp: nextOtp || undefined,
+      otpVerified: Boolean(
+        otpVerified ||
+          job.completeOtpVerifiedAt ||
+          (verifiedOtpForJobRef.current && verifiedOtpForJobRef.current === nextOtp)
+      ),
+    });
+  };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const inputEl = e.currentTarget;
@@ -127,14 +207,17 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
     }
 
     setPhotoError('');
+    setSubmitError('');
     setIsCompressing(true);
     try {
+      // Aggressive compression for fast, reliable upload on slow mobile data
       const compressed = await compressImageFileToBase64Jpeg(file, {
-        maxDimension: 800,
-        maxBytes: 120 * 1024,
-        initialQuality: 0.72,
+        maxDimension: 720,
+        maxBytes: 75 * 1024,
+        initialQuality: 0.65,
       });
       setPickedPhotoUrl(compressed.dataUrl);
+      syncDraft(compressed.dataUrl, cleanOtp);
     } catch (err) {
       console.error('[CompleteJobSheet] Photo compression failed:', err);
       setPhotoError(getFriendlyPhotoError(err, isUr));
@@ -145,12 +228,27 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const executeCompletion = async () => {
     if (!canSubmit) return;
 
     setOtpError('');
     setPhotoError('');
+    setSubmitError('');
+
+    // Fail fast if offline so the partner keeps photo + OTP and sees Retry immediately
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      setSubmitError(
+        isUr
+          ? 'Connection masla hai, dobara koshish karein.'
+          : 'Connection issue. Please try again.'
+      );
+      return;
+    }
+
+    const attemptId = ++submitAttemptIdRef.current;
+    const deadlineAt = Date.now() + COMPLETE_SUBMIT_TIMEOUT_MS;
+    const getRemainingMs = () => Math.max(0, deadlineAt - Date.now());
+
     setIsSubmitting(true);
 
     try {
@@ -158,33 +256,83 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
       const alreadyVerifiedHere =
         Boolean(job.completeOtpVerifiedAt) || verifiedOtpForJobRef.current === cleanOtp;
       if (!alreadyVerifiedHere) {
+        setUploadStage('verifying_otp');
         try {
-          await partnerVerifyCompleteOtp(job.jobId, cleanOtp);
+          await withDeadline(
+            partnerVerifyCompleteOtp(job.jobId, cleanOtp),
+            getRemainingMs(),
+            'UPLOAD_TIMEOUT'
+          );
+          if (submitAttemptIdRef.current !== attemptId) return;
           verifiedOtpForJobRef.current = cleanOtp;
+          syncDraft(pickedPhotoUrl, cleanOtp, true);
+          onPartialSync?.(job.jobId, {
+            completeOtpAttempt: cleanOtp,
+            completeOtpVerifiedAt: new Date().toISOString(),
+          });
         } catch (err) {
-          setOtpError(getFriendlyOtpError(err, isUr));
+          if (submitAttemptIdRef.current !== attemptId) return;
+          if (isConnectionOrTimeoutError(err)) {
+            setSubmitError(
+              isUr
+                ? 'Connection masla hai, dobara koshish karein.'
+                : 'Connection issue. Please try again.'
+            );
+          } else {
+            setOtpError(getFriendlyOtpError(err, isUr));
+          }
           setIsSubmitting(false);
+          setUploadStage('idle');
           return;
         }
       }
 
-      // 2. Save newly picked photo only if the job did not already have an after-work photo
+      // 2. Save newly picked compressed photo only if not already uploaded
       const nowIso = new Date().toISOString();
       let finalPhotoUrl = existingPhotoUrl;
       if (!hasExistingPhoto && pickedPhotoUrl) {
+        setUploadStage('uploading_photo');
         try {
-          await partnerSaveCompressedAfterWorkPhoto(job.jobId, pickedPhotoUrl);
+          await withDeadline(
+            partnerSaveCompressedAfterWorkPhoto(job.jobId, pickedPhotoUrl),
+            getRemainingMs(),
+            'UPLOAD_TIMEOUT'
+          );
+          if (submitAttemptIdRef.current !== attemptId) return;
           finalPhotoUrl = pickedPhotoUrl;
+          savedPhotoInSessionRef.current = pickedPhotoUrl;
+          onPartialSync?.(job.jobId, {
+            afterWorkPhotoUrl: pickedPhotoUrl,
+            afterWorkUploadedAt: job.afterWorkUploadedAt || nowIso,
+          });
         } catch (err) {
+          if (submitAttemptIdRef.current !== attemptId) return;
           console.error('[CompleteJobSheet] Saving after-work photo failed:', err);
-          setPhotoError(getFriendlyPhotoError(err, isUr));
+          if (isConnectionOrTimeoutError(err)) {
+            setSubmitError(
+              isUr
+                ? 'Connection masla hai, dobara koshish karein.'
+                : 'Connection issue. Please try again.'
+            );
+          } else {
+            setPhotoError(getFriendlyPhotoError(err, isUr));
+          }
           setIsSubmitting(false);
+          setUploadStage('idle');
           return;
         }
       }
 
       // 3. Complete job & compute standard payout split
-      const split = await partnerDirectCompleteJob(job);
+      setUploadStage('completing');
+      const split = await withDeadline(
+        partnerDirectCompleteJob(job),
+        getRemainingMs(),
+        'UPLOAD_TIMEOUT'
+      );
+      if (submitAttemptIdRef.current !== attemptId) return;
+
+      onDraftChange?.(job.jobId, {});
       onCompleted(job.jobId, {
         patch: {
           status: 'completed_awaiting_release',
@@ -199,14 +347,25 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
         split,
       });
     } catch (err) {
+      if (submitAttemptIdRef.current !== attemptId) return;
       console.error('[CompleteJobSheet] Completion failed:', err);
-      setOtpError(
-        isUr
+      setSubmitError(
+        isConnectionOrTimeoutError(err)
+          ? isUr
+            ? 'Connection masla hai, dobara koshish karein.'
+            : 'Connection issue. Please try again.'
+          : isUr
           ? 'Kaam mukammal nahi ho saka. Dobara koshish karein.'
           : 'Could not complete the job. Please try again.'
       );
       setIsSubmitting(false);
+      setUploadStage('idle');
     }
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeCompletion();
   };
 
   return (
@@ -420,6 +579,8 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
                   const digits = e.target.value.replace(/\D/g, '').slice(0, 4);
                   setOtpInput(digits);
                   if (otpError) setOtpError('');
+                  if (submitError) setSubmitError('');
+                  syncDraft(pickedPhotoUrl, digits);
                 }}
                 className={`w-full min-h-[50px] pl-10 pr-4 rounded-xl bg-[#0B0D13] border text-lg font-extrabold text-white tracking-[0.55em] text-center tabular-nums placeholder:tracking-[0.4em] placeholder:text-slate-600 focus:outline-none transition-colors ${
                   otpError
@@ -447,6 +608,41 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
             )}
           </div>
 
+          {/* Upload progress message so partner knows upload is active */}
+          {isSubmitting && (uploadStage === 'uploading_photo' || (!hasExistingPhoto && pickedPhotoUrl)) && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="rounded-xl bg-blue-950/55 border border-blue-400/50 px-3.5 py-2.5 flex items-center gap-2.5 text-xs font-bold text-blue-100"
+            >
+              <Loader2 className="w-4 h-4 text-blue-300 animate-spin shrink-0" />
+              <span>
+                {isUr
+                  ? 'Photo upload ho rahi hai, intezar karein. Window band na karein.'
+                  : 'Photo is uploading, please wait. Do not close this window.'}
+              </span>
+            </div>
+          )}
+
+          {/* Connection / timeout error box with Retry button (keeps photo + OTP intact) */}
+          {submitError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-red-950/65 border border-red-400/60 px-3.5 py-3 flex flex-wrap items-center justify-between gap-2.5 text-xs text-red-100"
+            >
+              <span className="font-bold flex-1 min-w-[180px]">{submitError}</span>
+              <button
+                type="button"
+                disabled={!canSubmit}
+                onClick={() => void executeCompletion()}
+                className="min-h-[36px] px-3.5 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>{isUr ? 'Dobara Koshish Karein' : 'Retry'}</span>
+              </button>
+            </div>
+          )}
+
           {/* Final Action Button */}
           <div className="pt-1 pb-2 sm:pb-0">
             <button
@@ -461,7 +657,15 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
               {isSubmitting ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>{isUr ? 'Mukammal ho raha hai...' : 'Completing...'}</span>
+                  <span>
+                    {uploadStage === 'uploading_photo'
+                      ? isUr
+                        ? 'Photo upload ho rahi hai...'
+                        : 'Uploading photo...'
+                      : isUr
+                      ? 'Mukammal ho raha hai...'
+                      : 'Completing...'}
+                  </span>
                 </>
               ) : (
                 <>

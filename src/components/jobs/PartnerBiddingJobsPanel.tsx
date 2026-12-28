@@ -77,7 +77,7 @@ import {
   isTestPartnerContext,
 } from '../../utils/workerMatching';
 import { PhotoLightboxModal } from '../PhotoLightboxModal';
-import { CompleteJobSheet } from './CompleteJobSheet';
+import { CompleteJobSheet, CompleteJobSheetDraft } from './CompleteJobSheet';
 import { MaskedJobChatModal } from './MaskedJobChatModal';
 import {
   formatJobDisplayStatusLabel,
@@ -142,6 +142,9 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [chatJob, setChatJob] = useState<ServiceJobRequest | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; caption?: string } | null>(null);
   const [completeSheetJob, setCompleteSheetJob] = useState<ServiceJobRequest | null>(null);
+  const [completeDraftByJob, setCompleteDraftByJob] = useState<
+    Record<string, CompleteJobSheetDraft>
+  >({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
@@ -1152,8 +1155,25 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [rqReasonByJob, setRqReasonByJob] = useState<Record<string, string>>({});
 
   const renderCompletionChecklist = (job: ServiceJobRequest) => {
-    const photoReady = Boolean(job.afterWorkPhotoUrl);
-    const otpReady = Boolean(job.completeOtpVerifiedAt);
+    const draft = completeDraftByJob[job.jobId];
+    const override = localJobOverrides[job.jobId];
+    const cleanAttemptOtp = String(
+      override?.completeOtpAttempt || job.completeOtpAttempt || ''
+    ).replace(/\D/g, '');
+    const cleanDraftOtp = String(draft?.otp || '').replace(/\D/g, '');
+    const photoReady = Boolean(
+      override?.afterWorkPhotoUrl ||
+        job.afterWorkPhotoUrl ||
+        pendingAfterPreviewByJob[job.jobId] ||
+        draft?.photoUrl
+    );
+    const otpReady = Boolean(
+      override?.completeOtpVerifiedAt ||
+        job.completeOtpVerifiedAt ||
+        cleanAttemptOtp.length === 4 ||
+        draft?.otpVerified ||
+        cleanDraftOtp.length === 4
+    );
     return (
       <div
         className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] font-semibold"
@@ -3254,14 +3274,49 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       )}
 
       <CompleteJobSheet
-        job={completeSheetJob}
+        job={
+          completeSheetJob
+            ? {
+                ...completeSheetJob,
+                ...(localJobOverrides[completeSheetJob.jobId] || {}),
+              }
+            : null
+        }
         language={language}
+        initialDraft={completeSheetJob ? completeDraftByJob[completeSheetJob.jobId] : undefined}
+        onDraftChange={(jobId, draft) => {
+          setCompleteDraftByJob((prev) => {
+            if (!draft.photoUrl && !draft.otp && !draft.otpVerified) {
+              const next = { ...prev };
+              delete next[jobId];
+              return next;
+            }
+            return { ...prev, [jobId]: draft };
+          });
+        }}
+        onPartialSync={(jobId, patch) => {
+          setLocalJobOverrides((prev) => ({
+            ...prev,
+            [jobId]: { ...(prev[jobId] || {}), ...patch },
+          }));
+          if (patch.afterWorkPhotoUrl) {
+            setPendingAfterPreviewByJob((prev) => ({
+              ...prev,
+              [jobId]: patch.afterWorkPhotoUrl!,
+            }));
+          }
+        }}
         onClose={() => setCompleteSheetJob(null)}
         onCompleted={(jobId, { patch, split: cSplit }) => {
           setLocalJobOverrides((prev) => ({
             ...prev,
             [jobId]: { ...prev[jobId], ...patch },
           }));
+          setCompleteDraftByJob((prev) => {
+            const next = { ...prev };
+            delete next[jobId];
+            return next;
+          });
           if (patch.afterWorkPhotoUrl) {
             setPendingAfterPreviewByJob((prev) => ({
               ...prev,
