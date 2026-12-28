@@ -5,6 +5,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  CheckSquare,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -20,6 +21,7 @@ import {
   Play,
   Send,
   ShieldCheck,
+  Square,
   User,
   X,
 } from 'lucide-react';
@@ -32,11 +34,9 @@ import {
   isJobEscrowConfirmed,
   isJobOfferAcceptedAwaitingPayment,
   JobChatUnreadSummary,
-  partnerDirectCompleteJob,
   partnerDirectStartJob,
   partnerUploadAfterWorkPhoto,
   partnerUploadBeforeWorkPhoto,
-  partnerVerifyCompleteOtp,
   partnerVerifyStartOtp,
   submitRevisedQuote,
   subscribeJobChatUnreadSummary,
@@ -75,6 +75,7 @@ import {
   isTestPartnerContext,
 } from '../../utils/workerMatching';
 import { PhotoLightboxModal } from '../PhotoLightboxModal';
+import { CompleteJobSheet } from './CompleteJobSheet';
 import { MaskedJobChatModal } from './MaskedJobChatModal';
 import {
   formatJobDisplayStatusLabel,
@@ -138,6 +139,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   >({});
   const [chatJob, setChatJob] = useState<ServiceJobRequest | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; caption?: string } | null>(null);
+  const [completeSheetJob, setCompleteSheetJob] = useState<ServiceJobRequest | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
@@ -1144,9 +1146,44 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   };
 
   const [startOtpByJob, setStartOtpByJob] = useState<Record<string, string>>({});
-  const [completeOtpByJob, setCompleteOtpByJob] = useState<Record<string, string>>({});
   const [rqAmountByJob, setRqAmountByJob] = useState<Record<string, string>>({});
   const [rqReasonByJob, setRqReasonByJob] = useState<Record<string, string>>({});
+
+  const renderCompletionChecklist = (job: ServiceJobRequest) => {
+    const photoReady = Boolean(job.afterWorkPhotoUrl);
+    const otpReady = Boolean(job.completeOtpVerifiedAt);
+    return (
+      <div
+        className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] font-semibold"
+        aria-label={isUr ? 'Kaam mukammal karne ki tayyari' : 'Completion checklist'}
+      >
+        <span
+          className={`inline-flex items-center gap-1 ${
+            photoReady ? 'text-emerald-400' : 'text-slate-400'
+          }`}
+        >
+          {photoReady ? (
+            <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <Square className="w-3.5 h-3.5 shrink-0" />
+          )}
+          <span>{isUr ? 'Kaam Ke Baad Photo' : 'After Work Photo'}</span>
+        </span>
+        <span
+          className={`inline-flex items-center gap-1 ${
+            otpReady ? 'text-emerald-400' : 'text-slate-400'
+          }`}
+        >
+          {otpReady ? (
+            <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+          ) : (
+            <Square className="w-3.5 h-3.5 shrink-0" />
+          )}
+          <span>{isUr ? 'Customer OTP' : 'Customer OTP'}</span>
+        </span>
+      </div>
+    );
+  };
 
   const renderJobsLoadingState = (message: string) => (
     <div className="space-y-4" role="status" aria-live="polite">
@@ -1553,94 +1590,62 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     const canStartJob = job.status !== 'in_progress';
                     const canCompleteJob = job.status === 'in_progress';
                     return (
-                      <div className="grid grid-cols-2 gap-2">
-                        <button
-                          type="button"
-                          disabled={!canStartJob || busyId === `${job.jobId}-start`}
-                          aria-disabled={!canStartJob}
-                          onClick={() => {
-                            if (!canStartJob) return;
-                            void runJobAction(
-                              job.jobId,
-                              `${job.jobId}-start`,
-                              () => partnerDirectStartJob(job.jobId),
-                              isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
-                              'Unable to start the job. Please try again.',
-                              'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
-                              { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
-                            );
-                          }}
-                          className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
-                            canStartJob
-                              ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
-                              : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                          }`}
-                        >
-                          {busyId === `${job.jobId}-start` ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Play className="w-4 h-4" />
-                          )}
-                          <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          aria-disabled={!canCompleteJob}
-                          disabled={busyId === `${job.jobId}-complete`}
-                          onClick={() => {
-                            if (!canCompleteJob) {
-                              notifyStartJobFirst(job.jobId);
-                              return;
-                            }
-                            if (!job.afterWorkPhotoUrl) {
-                              setJobFeedback(
+                      <div className="space-y-1.5">
+                        {canCompleteJob && renderCompletionChecklist(job)}
+                        <div className="grid grid-cols-2 gap-2">
+                          <button
+                            type="button"
+                            disabled={!canStartJob || busyId === `${job.jobId}-start`}
+                            aria-disabled={!canStartJob}
+                            onClick={() => {
+                              if (!canStartJob) return;
+                              void runJobAction(
                                 job.jobId,
-                                'error',
-                                isUr
-                                  ? 'Pehle Kaam Ke Baad photo upload karein.'
-                                  : 'Please upload After Work photo first',
-                                'upload_after_photo'
+                                `${job.jobId}-start`,
+                                () => partnerDirectStartJob(job.jobId),
+                                isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
+                                'Unable to start the job. Please try again.',
+                                'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
+                                { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
                               );
-                              return;
-                            }
-                            if (!job.completeOtpVerifiedAt && onOpenMyJobs) {
-                              onOpenMyJobs();
-                              openJobDetails(`my-${job.jobId}`);
-                              return;
-                            }
-                            void runJobAction(
-                              job.jobId,
-                              `${job.jobId}-complete`,
-                              async () => {
-                                const cSplit = await partnerDirectCompleteJob(job);
-                                setJobFeedback(
-                                  job.jobId,
-                                  'info',
-                                  isUr
-                                    ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                    : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                );
-                              },
-                              isUr ? 'Kaam mukammal ho gaya!' : 'Job completed!',
-                              'Unable to complete the job. Please try again.',
-                              'Kaam mukammal karne mein masla aaya. Dobara koshish karein.',
-                              { status: 'completed_awaiting_release', completeOtpVerifiedAt: new Date().toISOString() }
-                            );
-                          }}
-                          className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
-                            canCompleteJob
-                              ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                              : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                          }`}
-                        >
-                          {busyId === `${job.jobId}-complete` ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
+                            }}
+                            className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
+                              canStartJob
+                                ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
+                                : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                            }`}
+                          >
+                            {busyId === `${job.jobId}-start` ? (
+                              <Loader2 className="w-4 h-4 animate-spin" />
+                            ) : (
+                              <Play className="w-4 h-4" />
+                            )}
+                            <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            aria-disabled={!canCompleteJob}
+                            disabled={busyId === `${job.jobId}-complete`}
+                            onClick={() => {
+                              if (!canCompleteJob) {
+                                notifyStartJobFirst(job.jobId);
+                                return;
+                              }
+                              clearJobFeedback(job.jobId);
+                              clearOtpError(job.jobId);
+                              setCompleteSheetJob(job);
+                            }}
+                            className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
+                              canCompleteJob
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                                : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                            }`}
+                          >
                             <Check className="w-4 h-4" />
-                          )}
-                          <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
-                        </button>
+                            <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
+                          </button>
+                        </div>
                       </div>
                     );
                   })()}
@@ -2606,93 +2611,62 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         const canStartJob = job.status !== 'in_progress';
                         const canCompleteJob = job.status === 'in_progress';
                         return (
-                          <div className="grid grid-cols-2 gap-2">
-                            <button
-                              type="button"
-                              disabled={!canStartJob || busyId === `${job.jobId}-start`}
-                              aria-disabled={!canStartJob}
-                              onClick={() => {
-                                if (!canStartJob) return;
-                                void runJobAction(
-                                  job.jobId,
-                                  `${job.jobId}-start`,
-                                  () => partnerDirectStartJob(job.jobId),
-                                  isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
-                                  'Unable to start the job. Please try again.',
-                                  'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
-                                  { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
-                                );
-                              }}
-                              className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
-                                canStartJob
-                                  ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
-                                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                              }`}
-                            >
-                              {busyId === `${job.jobId}-start` ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
-                                <Play className="w-4 h-4" />
-                              )}
-                              <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              aria-disabled={!canCompleteJob}
-                              disabled={busyId === `${job.jobId}-complete`}
-                              onClick={() => {
-                                if (!canCompleteJob) {
-                                  notifyStartJobFirst(job.jobId);
-                                  return;
-                                }
-                                if (!job.afterWorkPhotoUrl) {
-                                  setJobFeedback(
+                          <div className="space-y-1.5">
+                            {canCompleteJob && renderCompletionChecklist(job)}
+                            <div className="grid grid-cols-2 gap-2">
+                              <button
+                                type="button"
+                                disabled={!canStartJob || busyId === `${job.jobId}-start`}
+                                aria-disabled={!canStartJob}
+                                onClick={() => {
+                                  if (!canStartJob) return;
+                                  void runJobAction(
                                     job.jobId,
-                                    'error',
-                                    isUr
-                                      ? 'Pehle Kaam Ke Baad photo upload karein.'
-                                      : 'Please upload After Work photo first',
-                                    'upload_after_photo'
+                                    `${job.jobId}-start`,
+                                    () => partnerDirectStartJob(job.jobId),
+                                    isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
+                                    'Unable to start the job. Please try again.',
+                                    'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
+                                    { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
                                   );
-                                  return;
-                                }
-                                if (!job.completeOtpVerifiedAt) {
-                                  openJobDetails(`my-${job.jobId}`);
-                                  return;
-                                }
-                                void runJobAction(
-                                  job.jobId,
-                                  `${job.jobId}-complete`,
-                                  async () => {
-                                    const cSplit = await partnerDirectCompleteJob(job);
-                                    setJobFeedback(
-                                      job.jobId,
-                                      'info',
-                                      isUr
-                                        ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                        : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-                                    );
-                                  },
-                                  isUr ? 'Kaam mukammal ho gaya!' : 'Job completed!',
-                                  'Unable to complete the job. Please try again.',
-                                  'Kaam mukammal karne mein masla aaya. Dobara koshish karein.',
-                                  { status: 'completed_awaiting_release', completeOtpVerifiedAt: new Date().toISOString() }
-                                );
-                              }}
-                              className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
-                                canCompleteJob
-                                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                                  : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                              }`}
-                            >
-                              {busyId === `${job.jobId}-complete` ? (
-                                <Loader2 className="w-4 h-4 animate-spin" />
-                              ) : (
+                                }}
+                                className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
+                                  canStartJob
+                                    ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
+                                    : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                                }`}
+                              >
+                                {busyId === `${job.jobId}-start` ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Play className="w-4 h-4" />
+                                )}
+                                <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                aria-disabled={!canCompleteJob}
+                                disabled={busyId === `${job.jobId}-complete`}
+                                onClick={() => {
+                                  if (!canCompleteJob) {
+                                    notifyStartJobFirst(job.jobId);
+                                    return;
+                                  }
+                                  clearJobFeedback(job.jobId);
+                                  clearOtpError(job.jobId);
+                                  setCompleteSheetJob(job);
+                                }}
+                                className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
+                                  canCompleteJob
+                                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
+                                    : 'bg-slate-200 text-slate-500 cursor-not-allowed'
+                                }`}
+                              >
                                 <Check className="w-4 h-4" />
-                              )}
-                              <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
-                            </button>
+                                <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
+                              </button>
+                            </div>
                           </div>
                         );
                       })()}
@@ -3147,93 +3121,22 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       );
                     })()}
 
-                    {/* One-Step Verify & Complete Job */}
-                    {job.startOtpVerifiedAt && !job.completeOtpVerifiedAt && (
+                    {/* Unified Complete Job trigger opens the step-by-step bottom sheet */}
+                    {job.status === 'in_progress' && !isJobCompleted && (
                       <div className="space-y-2 rounded-xl bg-[#131620] p-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                          <input
-                            type="text"
-                            maxLength={4}
-                            inputMode="numeric"
-                            placeholder={isUr ? '4-hindsa Complete OTP' : '4-digit Complete OTP'}
-                            value={completeOtpByJob[job.jobId] || ''}
-                            onChange={(e) => {
-                              clearOtpError(job.jobId);
-                              setCompleteOtpByJob((prev) => ({
-                                ...prev,
-                                [job.jobId]: e.target.value.replace(/\D/g, ''),
-                              }));
-                            }}
-                            className="w-36 min-h-[38px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white tracking-widest tabular-nums"
-                          />
-                          <button
-                            type="button"
-                            disabled={busyId === `${job.jobId}-complete`}
-                            onClick={() => {
-                              if (!job.afterWorkPhotoUrl) {
-                                setOtpErrorByJob((prev) => ({
-                                  ...prev,
-                                  [job.jobId]: {
-                                    kind: 'complete',
-                                    text: isUr
-                                      ? 'Pehle Kaam Ke Baad photo upload karein.'
-                                      : 'Please upload After Work photo first',
-                                    action: 'upload_after_photo',
-                                  },
-                                }));
-                                return;
-                              }
-                              const code = (completeOtpByJob[job.jobId] || '').replace(/\D/g, '');
-                              if (code.length !== 4) {
-                                setOtpErrorByJob((prev) => ({
-                                  ...prev,
-                                  [job.jobId]: {
-                                    kind: 'complete',
-                                    text: isUr
-                                      ? 'Customer se 4-digit Complete OTP le kar darj karein.'
-                                      : 'Enter the 4-digit Complete OTP from the customer.',
-                                  },
-                                }));
-                                return;
-                              }
-                              void runJobAction(
-                                job.jobId,
-                                `${job.jobId}-complete`,
-                                async () => {
-                                  await partnerVerifyCompleteOtp(job.jobId, code);
-                                  await partnerDirectCompleteJob(job);
-                                  setCompleteOtpByJob((prev) => ({ ...prev, [job.jobId]: '' }));
-                                },
-                                isUr ? 'Kaam mukammal ho gaya!' : 'Job completed!',
-                                'Incorrect OTP. Please check and try again.',
-                                'OTP ghalat hai, dobara check karein.',
-                                {
-                                  status: 'completed_awaiting_release',
-                                  completeOtpVerifiedAt: new Date().toISOString(),
-                                },
-                                'complete'
-                              );
-                            }}
-                            className="min-h-[38px] px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                          >
-                            {busyId === `${job.jobId}-complete` && (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            )}
-                            <span>{isUr ? 'OTP Verify & Kaam Mukammal' : 'Verify & Complete Job'}</span>
-                          </button>
-                        </div>
-                        {otpErrorByJob[job.jobId]?.kind === 'complete' && (
-                          <div
-                            role="alert"
-                            className="rounded-lg px-3 py-2 text-xs font-semibold bg-red-950/75 border border-red-500/60 text-red-100 flex flex-wrap items-center justify-between gap-2"
-                          >
-                            <span>{otpErrorByJob[job.jobId].text}</span>
-                            {otpErrorByJob[job.jobId].action === 'upload_after_photo' &&
-                              !job.afterWorkPhotoUrl &&
-                              renderInlineUploadAfterPhotoButton(job.jobId)}
-                          </div>
-                        )}
+                        {renderCompletionChecklist(job)}
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearJobFeedback(job.jobId);
+                            clearOtpError(job.jobId);
+                            setCompleteSheetJob(job);
+                          }}
+                          className="w-full min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>{isUr ? 'Job Complete Karein' : 'Complete Job'}</span>
+                        </button>
                       </div>
                     )}
 
@@ -3301,6 +3204,35 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           }}
         />
       )}
+
+      <CompleteJobSheet
+        job={completeSheetJob}
+        language={language}
+        onClose={() => setCompleteSheetJob(null)}
+        onCompleted={(jobId, { patch, split: cSplit }) => {
+          setLocalJobOverrides((prev) => ({
+            ...prev,
+            [jobId]: { ...prev[jobId], ...patch },
+          }));
+          if (patch.afterWorkPhotoUrl) {
+            setPendingAfterPreviewByJob((prev) => ({
+              ...prev,
+              [jobId]: patch.afterWorkPhotoUrl!,
+            }));
+          }
+          clearJobFeedback(jobId);
+          clearOtpError(jobId);
+          setJobFeedback(
+            jobId,
+            'info',
+            isUr
+              ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+              : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+          );
+          setInfoMsg(isUr ? 'Kaam mukammal ho gaya!' : 'Job completed!');
+          setCompleteSheetJob(null);
+        }}
+      />
 
       <PhotoLightboxModal
         imageUrl={lightbox?.url || null}

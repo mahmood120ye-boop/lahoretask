@@ -4219,6 +4219,34 @@ export async function partnerUploadAfterWorkPhoto(jobId: string, file: File): Pr
   return url;
 }
 
+/**
+ * Saves an already client-side compressed base64 JPEG after-work photo using the
+ * exact existing Firestore fields and rules (called after OTP verification in the Complete Job sheet).
+ */
+export async function partnerSaveCompressedAfterWorkPhoto(
+  jobId: string,
+  dataUrl: string
+): Promise<string> {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+    throw new Error('PHOTO_EMPTY');
+  }
+  const now = Date.now();
+  const autoReleaseAt = new Date(now + AUTO_RELEASE_HOURS * 60 * 60 * 1000).toISOString();
+  try {
+    await updateDoc(doc(db, 'service_job_requests', jobId), {
+      afterWorkPhotoUrl: dataUrl,
+      afterWorkUploadedAt: new Date(now).toISOString(),
+      autoReleaseAt,
+      status: 'completed_awaiting_release',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.error('[partnerSaveCompressedAfterWorkPhoto] failed:', err);
+    throw err;
+  }
+  return dataUrl;
+}
+
 export async function partnerVerifyCompleteOtp(jobId: string, otpInput: string): Promise<void> {
   const clean = otpInput.replace(/\D/g, '').slice(0, 4);
   if (clean.length !== 4) throw new Error('Enter the 4-digit Complete Job OTP from the customer.');
