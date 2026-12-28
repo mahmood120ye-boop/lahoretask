@@ -1012,13 +1012,6 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     });
   };
 
-  const notifyStartJobFirst = (jobId: string) => {
-    setJobFeedback(
-      jobId,
-      'error',
-      isUr ? 'Pehle kaam shuru karein.' : 'Start the job first.'
-    );
-  };
 
   const runJobAction = async (
     jobId: string,
@@ -1909,20 +1902,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     )}
                   </div>
 
-                  {/* Row 2: Start Job, Complete Job (large, equal width) */}
-                  {isEscrowConfirmed && !isJobCompleted && (() => {
-                    const canStartJob = job.status !== 'in_progress';
-                    const canCompleteJob = job.status === 'in_progress';
+                  {/* Row 2: State-driven single full-width action button (Start Job OR Complete Job) */}
+                  {isEscrowConfirmed && !isJobCompleted && job.status !== 'disputed' && (() => {
+                    const isJobInProgress = job.status === 'in_progress';
                     return (
                       <div className="space-y-1.5">
-                        {canCompleteJob && renderCompletionChecklist(job)}
-                        <div className="grid grid-cols-2 gap-2">
+                        {isJobInProgress && renderCompletionChecklist(job)}
+                        {!isJobInProgress ? (
                           <button
                             type="button"
-                            disabled={!canStartJob || busyId === `${job.jobId}-start`}
-                            aria-disabled={!canStartJob}
+                            disabled={busyId === `${job.jobId}-start`}
                             onClick={() => {
-                              if (!canStartJob) return;
                               void runJobAction(
                                 job.jobId,
                                 `${job.jobId}-start`,
@@ -1933,11 +1923,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                 { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
                               );
                             }}
-                            className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
-                              canStartJob
-                                ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
-                                : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                            }`}
+                            className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-blue-600 hover:bg-blue-500 text-white cursor-pointer disabled:opacity-60"
                           >
                             {busyId === `${job.jobId}-start` ? (
                               <Loader2 className="w-4 h-4 animate-spin" />
@@ -1946,30 +1932,21 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             )}
                             <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
                           </button>
-
+                        ) : (
                           <button
                             type="button"
-                            aria-disabled={!canCompleteJob}
                             disabled={busyId === `${job.jobId}-complete`}
                             onClick={() => {
-                              if (!canCompleteJob) {
-                                notifyStartJobFirst(job.jobId);
-                                return;
-                              }
                               clearJobFeedback(job.jobId);
                               clearOtpError(job.jobId);
                               setCompleteSheetJob(job);
                             }}
-                            className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
-                              canCompleteJob
-                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                                : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                            }`}
+                            className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-60"
                           >
                             <Check className="w-4 h-4" />
                             <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
                           </button>
-                        </div>
+                        )}
                       </div>
                     );
                   })()}
@@ -2963,20 +2940,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         )}
                       </div>
 
-                      {/* Row 2: Start Job, Complete Job (large, equal width) */}
-                      {isEscrowConfirmed && !isJobCompleted && (() => {
-                        const canStartJob = job.status !== 'in_progress';
-                        const canCompleteJob = job.status === 'in_progress';
+                      {/* Row 2: State-driven single full-width action button (Start Job OR Complete Job) */}
+                      {isEscrowConfirmed && !isJobCompleted && job.status !== 'disputed' && (() => {
+                        const isJobInProgress = job.status === 'in_progress';
                         return (
                           <div className="space-y-1.5">
-                            {canCompleteJob && renderCompletionChecklist(job)}
-                            <div className="grid grid-cols-2 gap-2">
+                            {isJobInProgress && renderCompletionChecklist(job)}
+                            {!isJobInProgress ? (
                               <button
                                 type="button"
-                                disabled={!canStartJob || busyId === `${job.jobId}-start`}
-                                aria-disabled={!canStartJob}
+                                disabled={busyId === `${job.jobId}-start`}
                                 onClick={() => {
-                                  if (!canStartJob) return;
                                   void runJobAction(
                                     job.jobId,
                                     `${job.jobId}-start`,
@@ -2987,11 +2961,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                     { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
                                   );
                                 }}
-                                className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
-                                  canStartJob
-                                    ? 'bg-blue-600 hover:bg-blue-500 text-white cursor-pointer'
-                                    : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                                }`}
+                                className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-blue-600 hover:bg-blue-500 text-white cursor-pointer disabled:opacity-60"
                               >
                                 {busyId === `${job.jobId}-start` ? (
                                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -3000,30 +2970,21 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                 )}
                                 <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
                               </button>
-
+                            ) : (
                               <button
                                 type="button"
-                                aria-disabled={!canCompleteJob}
                                 disabled={busyId === `${job.jobId}-complete`}
                                 onClick={() => {
-                                  if (!canCompleteJob) {
-                                    notifyStartJobFirst(job.jobId);
-                                    return;
-                                  }
                                   clearJobFeedback(job.jobId);
                                   clearOtpError(job.jobId);
                                   setCompleteSheetJob(job);
                                 }}
-                                className={`min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all ${
-                                  canCompleteJob
-                                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer'
-                                    : 'bg-slate-200 text-slate-500 cursor-not-allowed'
-                                }`}
+                                className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-60"
                               >
                                 <Check className="w-4 h-4" />
                                 <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
                               </button>
-                            </div>
+                            )}
                           </div>
                         );
                       })()}
@@ -3233,7 +3194,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     )}
 
                     {/* Start Job OTP */}
-                    {!job.startOtpVerifiedAt && job.status !== 'in_progress' && (
+                    {!isJobCompleted && job.status !== 'disputed' && !job.startOtpVerifiedAt && job.status !== 'in_progress' && (
                       <div className="space-y-2 rounded-xl bg-[#131620] p-3">
                         <div className="flex flex-wrap items-center gap-2">
                           <KeyRound className="w-4 h-4 text-[#D4AF37]" />
@@ -3392,6 +3353,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                               )}
                             </div>
                           )}
+                          {!isJobCompleted && (
                           <div className="flex flex-wrap items-center gap-3">
                             <label
                               className={`min-h-[38px] px-3.5 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1.5 ${
@@ -3435,7 +3397,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                               />
                             </label>
 
-                            {isJobInProgress ? (
+                            {isJobInProgress && (
                               <label
                                 className={`min-h-[38px] px-3.5 py-2 rounded-xl bg-[#131620] border border-emerald-500/45 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5 ${
                                   isUploadingAfter ? 'opacity-60 cursor-wait' : 'cursor-pointer hover:border-emerald-400'
@@ -3477,20 +3439,9 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                   }}
                                 />
                               </label>
-                            ) : (
-                              <button
-                                type="button"
-                                aria-disabled="true"
-                                onClick={() => notifyStartJobFirst(job.jobId)}
-                                className="min-h-[38px] px-3.5 py-2 rounded-xl bg-slate-800/70 border border-white/10 text-xs font-bold text-slate-400 opacity-60 inline-flex items-center gap-1.5 cursor-not-allowed"
-                              >
-                                <Camera className="w-4 h-4" />
-                                <span>
-                                  {isUr ? 'Kaam Ke Baad Photo' : 'Upload After Work Photo'}
-                                </span>
-                              </button>
                             )}
                           </div>
+                          )}
                           {photoErrorByJob[job.jobId] && (
                             <div
                               role="alert"
@@ -3517,7 +3468,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           className="w-full min-h-[42px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                         >
                           <CheckCircle2 className="w-4 h-4" />
-                          <span>{isUr ? 'Job Complete Karein' : 'Complete Job'}</span>
+                          <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
                         </button>
                       </div>
                     )}
