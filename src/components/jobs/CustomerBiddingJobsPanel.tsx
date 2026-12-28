@@ -1168,15 +1168,15 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                             <p className="text-xl font-extrabold text-[#F4E4B0] tracking-widest tabular-nums mt-0.5">
                               {otps.startOtp}
                             </p>
-                            <span className="text-[10px] text-emerald-300">
-                              {job.startOtpVerifiedAt
-                                ? isUr
-                                  ? 'Verified — Kaam Shuru'
-                                  : 'Verified — Job Started'
-                                : isUr
-                                  ? 'Partner ke aane par dein'
-                                  : 'Share on arrival'}
-                            </span>
+                            {job.startOtpVerifiedAt ? (
+                              <span className="text-[10px] text-emerald-300 font-semibold block">
+                                {isUr ? 'Verified — Kaam Shuru' : 'Verified — Job Started'}
+                              </span>
+                            ) : job.status !== 'in_progress' && !isCompletedStage && job.status !== 'disputed' ? (
+                              <span className="text-[10px] text-emerald-300 block">
+                                {isUr ? 'Partner ke aane par dein' : 'Share on arrival'}
+                              </span>
+                            ) : null}
                           </div>
                           <div>
                             <span className="text-[11px] font-semibold text-slate-400 flex items-center gap-1">
@@ -1186,18 +1186,20 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                             <p className="text-xl font-extrabold text-emerald-400 tracking-widest tabular-nums mt-0.5">
                               {otps.completeOtp}
                             </p>
-                            <span className="text-[10px] text-amber-300 font-semibold block">
-                              {job.completeOtpVerifiedAt
-                                ? isUr
-                                  ? 'Tasdeeq Shuda'
-                                  : 'Verified'
-                                : isUr
+                            {job.completeOtpVerifiedAt ? (
+                              <span className="text-[10px] text-emerald-300 font-semibold block">
+                                {isUr ? 'Tasdeeq Shuda' : 'Verified'}
+                              </span>
+                            ) : !isCompletedStage && job.status !== 'disputed' ? (
+                              <span className="text-[10px] text-amber-300 font-semibold block">
+                                {isUr
                                   ? 'SIRF kaam check karne ke baad dein'
                                   : 'Share ONLY after checking work'}
-                            </span>
+                              </span>
+                            ) : null}
                           </div>
                         </div>
-                        {!job.completeOtpVerifiedAt && (
+                        {!job.completeOtpVerifiedAt && !isCompletedStage && job.status !== 'disputed' && (
                           <div
                             role="note"
                             className="rounded-lg bg-amber-950/55 border border-amber-400/55 px-2.5 py-2 flex items-start gap-2 text-[11px] font-bold text-amber-100"
@@ -1262,13 +1264,13 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         </div>
                         <div
                           role="note"
-                          className="rounded-xl bg-amber-950/55 border border-amber-400/60 px-3 py-2 flex items-start gap-2 text-xs font-bold text-amber-100"
+                          className="rounded-xl bg-emerald-950/45 border border-emerald-500/40 px-3 py-2 flex items-start gap-2 text-xs font-semibold text-emerald-100"
                         >
-                          <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                           <span>
                             {isUr
-                              ? `Kaam pasand aye tab hi cash dein aur OTP batayein. (80% Cash: ${formatPKR(escrowSplit.remaining80AfterWork)})`
-                              : `Pay cash (${formatPKR(escrowSplit.remaining80AfterWork)}) and share the OTP only when you are satisfied with the work.`}
+                              ? 'Kaam mukammal ho gaya hai. Photo check karke Tasdeeq Karein dabayein, ya masla ho to Shikayat Darj Karein.'
+                              : 'Work is complete. Check the photo and tap Confirm, or file a complaint if there is a problem.'}
                           </span>
                         </div>
                         <p className="text-[11px] text-slate-300">
