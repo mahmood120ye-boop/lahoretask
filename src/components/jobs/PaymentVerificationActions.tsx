@@ -104,7 +104,7 @@ export const PaymentVerificationActions: React.FC<PaymentVerificationActionsProp
           className="w-full min-h-[44px] px-3.5 py-2 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
         >
           <MessageCircle className="w-3.5 h-3.5 shrink-0" />
-          <span>{isUr ? 'WhatsApp Par Baat Karein' : 'Chat on WhatsApp'}</span>
+          <span>{isUr ? 'WhatsApp Par Rabta Karein' : 'WhatsApp Support'}</span>
         </a>
       </div>
 

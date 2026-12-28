@@ -48,7 +48,7 @@ export function getEscrowBreakdownLabels(
     if (advanceState === 'submitted') {
       return {
         totalRate: 'Kul Rate:',
-        advanceTitle: 'Company Ko Advance Ada (20%):',
+        advanceTitle: 'Company Ko Advance Jama (20%):',
         advanceSub: '(admin tasdeeq ka intezar hai)',
         afterWorkTitle: 'Partner Ko Cash Dein (80%):',
         afterWorkSub: '(kaam mukammal hone par naqad)',
@@ -74,8 +74,8 @@ export function getEscrowBreakdownLabels(
   if (advanceState === 'submitted') {
     return {
       totalRate: 'Total Rate:',
-      advanceTitle: 'Advance Paid to Company (20%):',
-      advanceSub: '(awaiting admin verification)',
+      advanceTitle: 'Advance Submitted to Company (20%):',
+      advanceSub: '(awaiting Admin verification)',
       afterWorkTitle: 'Pay Cash to Partner (80%):',
       afterWorkSub: '(cash after work finishes)',
     };
@@ -115,8 +115,8 @@ export function getPaymentVerificationReassurance(
   referenceCode: string
 ): string {
   return lang === 'ur'
-    ? `Aap ki payment mil gayi hai. Aam tor par 15-30 minute mein confirm ho jati hai. Booking ID: ${referenceCode}`
-    : `Your payment has been received. It is usually confirmed within 15-30 minutes. Booking ID: ${referenceCode}`;
+    ? `Aap ki payment details mil gayi hain. Aam tor par 15-30 minute mein tasdeeq ho jati hai. Booking ID: ${referenceCode}`
+    : `Your payment details have been received. It is usually verified within 15-30 minutes. Booking ID: ${referenceCode}`;
 }
 
 export function getPaymentSupportWhatsAppMessage(

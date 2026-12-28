@@ -1516,8 +1516,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                 </p>
                                 <p className="text-xs text-slate-300">
                                   {isUr
-                                    ? 'Aapki TXN ID jama ho gayi hai. Admin tasdeeq ke baad booking confirm hogi.'
-                                    : 'Your payment TXN ID has been submitted. Admin verification will confirm this booking.'}
+                                    ? 'Aap ka Transaction ID mil gaya hai. Admin tasdeeq ke baad booking confirm ho jayegi.'
+                                    : 'Your Transaction ID has been submitted. Booking will be confirmed after Admin verification.'}
                                 </p>
                               </div>
                             </div>
