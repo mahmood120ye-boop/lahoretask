@@ -95,6 +95,7 @@ export interface PartnerPanelCounts {
   acceptedJobs: number;
   activeConfirmedCount: number;
   completedConfirmedCount: number;
+  pendingVerificationCount?: number;
   activeConfirmedPayoutRs: number;
   completedConfirmedPayoutRs: number;
   completedConfirmedFeeRs: number;
@@ -374,6 +375,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       })
       .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
   }, [allPartnerJobs, acceptedJobs, workerMatchCtx, localJobOverrides]);
+
+  const trulyConfirmedJobsList = useMemo(
+    () => myAcceptedJobsList.filter((j) => isJobEscrowConfirmed(j)),
+    [myAcceptedJobsList]
+  );
+
+  const pendingVerificationJobsList = useMemo(
+    () => myAcceptedJobsList.filter((j) => !isJobEscrowConfirmed(j)),
+    [myAcceptedJobsList]
+  );
 
   const myAcceptedJobIds = useMemo(
     () => new Set(myAcceptedJobsList.map((j) => j.jobId)),
@@ -826,7 +837,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     let completedPayout = 0;
     let completedFee = 0;
 
-    myAcceptedJobsList.forEach((j) => {
+    trulyConfirmedJobsList.forEach((j) => {
       const amt = j.agreedAmount || j.partnerRate || j.baseBidAmount || 0;
       const split = computeServiceCommissionSplit(amt);
       if (isCompletedServiceJob(j.status)) {
@@ -845,7 +856,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       completedPayout,
       completedFee,
     };
-  }, [myAcceptedJobsList]);
+  }, [trulyConfirmedJobsList]);
 
   const isPendingLoading =
     isFirestoreApproved && !hasLoadedPartnerJobs && sortedOpenJobs.length === 0 && !jobsLoadError;
@@ -861,9 +872,10 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     onCountsChangeRef.current?.({
       newTasks: sortedOpenJobs.length,
       myBids: unifiedRateSentCards.length,
-      acceptedJobs: myAcceptedJobsList.length,
+      acceptedJobs: trulyConfirmedJobsList.length,
       activeConfirmedCount: confirmedSummary.activeCount,
       completedConfirmedCount: confirmedSummary.completedCount,
+      pendingVerificationCount: pendingVerificationJobsList.length,
       activeConfirmedPayoutRs: confirmedSummary.activePayout,
       completedConfirmedPayoutRs: confirmedSummary.completedPayout,
       completedConfirmedFeeRs: confirmedSummary.completedFee,
@@ -875,7 +887,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   }, [
     sortedOpenJobs.length,
     unifiedRateSentCards.length,
-    myAcceptedJobsList.length,
+    trulyConfirmedJobsList.length,
+    pendingVerificationJobsList.length,
     confirmedSummary,
     newlyConfirmedCount,
     isPendingLoading,
@@ -884,13 +897,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   ]);
 
   const displayedAcceptedJobs = useMemo(() => {
-    if (!statusFilter) return myAcceptedJobsList;
-    return myAcceptedJobsList.filter((j) =>
+    if (!statusFilter) return trulyConfirmedJobsList;
+    return trulyConfirmedJobsList.filter((j) =>
       statusFilter === 'Completed'
         ? isCompletedServiceJob(j.status)
         : !isCompletedServiceJob(j.status)
     );
-  }, [myAcceptedJobsList, statusFilter]);
+  }, [trulyConfirmedJobsList, statusFilter]);
 
   const formatPartnerActionError = (err: unknown, fallbackEn: string, fallbackUr: string): string => {
     const raw = extractFirestoreErrorMessage(err) || (err instanceof Error ? err.message : String(err || ''));
@@ -1275,6 +1288,270 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     );
   };
 
+  const renderPendingVerificationSection = () => {
+    if (pendingVerificationJobsList.length === 0) return null;
+    return (
+      <section className="space-y-3 pt-4 border-t border-white/10">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 className="font-display text-lg sm:text-xl font-bold text-white flex items-center gap-2">
+              <Clock className="w-5 h-5 text-amber-400 shrink-0" />
+              <span>{isUr ? 'Payment Tasdeeq Baqi Hai' : 'Payment Verification Pending'}</span>
+            </h2>
+            <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
+              {isUr
+                ? 'Admin tasdeeq ke baad mukammal pata aur number khulega.'
+                : 'Full address and phone number will be shown after Admin verification.'}
+            </p>
+          </div>
+          <span className="px-3 py-1 rounded-full bg-amber-950/75 border border-amber-400/50 text-xs font-extrabold text-amber-200 tabular-nums">
+            {pendingVerificationJobsList.length}{' '}
+            {isUr ? 'Tasdeeq Baqi' : 'Pending Verification'}
+          </span>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {pendingVerificationJobsList.map((job) => {
+            const categoryLabel = getJobCategoryDisplayName(
+              job.subCategoryId,
+              job.subCategoryTitle,
+              isUr
+            );
+            const agreedAmt = job.agreedAmount || job.partnerRate || job.baseBidAmount || 0;
+            const split = computeServiceCommissionSplit(agreedAmt);
+            const adv = computeHandymanEscrowAdvance(agreedAmt);
+            const isAwaitingVerification = isJobAdvanceAwaitingVerification(job);
+            const chatUnread = chatUnreadByJob[job.jobId]?.unreadCount || 0;
+            const expandKey = `pendver-${job.jobId}`;
+            const isExpanded = Boolean(expandedJobIds[expandKey]);
+            const hasDetails = Boolean(
+              job.issueDescription || job.photos.length > 0 || job.voiceNoteUrl
+            );
+            const advState: 'pending' | 'submitted' = isAwaitingVerification ? 'submitted' : 'pending';
+            const pendingLabels = getEscrowBreakdownLabels(language, advState);
+
+            return (
+              <article
+                key={expandKey}
+                className="rounded-2xl bg-[#0B0D13] border border-amber-400/50 p-3.5 sm:p-4 space-y-2.5 shadow-[0_6px_18px_rgba(245,158,11,0.06)]"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                      <span className="text-[#E5C76B] tabular-nums">{job.referenceCode}</span>
+                      <span className="text-slate-600">·</span>
+                      <span className="text-slate-300">{categoryLabel}</span>
+                      <span className="px-2 py-0.5 rounded-full bg-amber-950/85 border border-amber-400/55 text-amber-200 text-[10px] font-extrabold">
+                        {formatJobDisplayStatusLabel(
+                          {
+                            isAwaitingVerification,
+                            isOfferAcceptedAwaitingPayment: !isAwaitingVerification,
+                          },
+                          language
+                        )}
+                      </span>
+                    </div>
+                    <h3 className="text-sm sm:text-base font-bold text-white mt-0.5 leading-snug">
+                      {job.issueTitle}
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300 mt-0.5">
+                      <span className="font-semibold text-[#F4E4B0]">
+                        {job.customerFirstName || 'Customer'}
+                      </span>
+                      <span className="text-slate-600">·</span>
+                      <span className="inline-flex items-center gap-1">
+                        <MapPin className="w-3 h-3 text-[#D4AF37]" />
+                        {formatAreaOptionLabel(job.lahoreArea, language)}
+                      </span>
+                      {(job.preferredDate || job.preferredTime) && (
+                        <>
+                          <span className="text-slate-600">·</span>
+                          <span className="inline-flex items-center gap-1 tabular-nums">
+                            <Clock className="w-3 h-3 text-[#D4AF37]" />
+                            {formatPreferredDateDisplay(job.preferredDate, language)} ·{' '}
+                            {formatPreferredTimeDisplay(job.preferredTime, language)}
+                          </span>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <span className="block text-sm sm:text-base font-extrabold text-amber-300 tabular-nums">
+                      Rs. {agreedAmt}
+                    </span>
+                    <span className="block text-[10px] text-slate-400 tabular-nums">
+                      {isUr ? '80% hissa:' : '80%:'} {formatPKR(split.partnerPayout)}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rounded-xl bg-amber-950/45 border border-amber-400/50 px-3 py-2 flex items-center gap-2 text-xs font-bold text-amber-200">
+                  <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>
+                    {isAwaitingVerification
+                      ? getPartnerAwaitingVerificationLabel(language)
+                      : isUr
+                      ? 'Customer ne offer accept kar li hai. Advance payment jama hone aur admin tasdeeq ka intezar hai.'
+                      : 'Customer accepted your offer. Waiting for advance payment and Admin verification.'}
+                  </span>
+                </div>
+
+                {agreedAmt > 0 && (
+                  <div className="rounded-xl bg-[#131620] border border-amber-500/30 p-2.5 space-y-1 text-xs tabular-nums">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-slate-300 font-semibold">{pendingLabels.totalRate}</span>
+                      <span className="text-white font-extrabold">{formatPKR(adv.totalAmount)}</span>
+                    </div>
+                    <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                      <span className="text-[#F4E4B0] font-bold">
+                        {pendingLabels.advanceTitle}
+                        <span className="block text-[10px] font-normal text-slate-400">
+                          {pendingLabels.advanceSub}
+                        </span>
+                      </span>
+                      <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                        {formatPKR(adv.advance20Online)}
+                      </span>
+                    </div>
+                    <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                      <span className="text-emerald-300 font-bold">
+                        {pendingLabels.afterWorkTitle}
+                        <span className="block text-[10px] font-normal text-slate-400">
+                          {pendingLabels.afterWorkSub}
+                        </span>
+                      </span>
+                      <span className="text-emerald-400 font-extrabold shrink-0">
+                        {formatPKR(adv.remaining80AfterWork)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                <div className="text-[11px] text-amber-200/90 flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>
+                    {isUr
+                      ? 'Admin tasdeeq ke baad mukammal pata aur number khulega.'
+                      : 'Full address and phone number will be shown after Admin verification.'}
+                  </span>
+                </div>
+
+                {isExpanded && hasDetails && (
+                  <div className="rounded-xl bg-[#131620] border border-amber-500/25 p-3 space-y-2.5 text-xs">
+                    <div className="flex items-center justify-between gap-2 pb-2 border-b border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => closeJobDetails(expandKey)}
+                        aria-label={isUr ? 'Wapas jayein' : 'Go back'}
+                        className="min-h-[44px] px-3.5 py-2 rounded-xl bg-[#090B10] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:bg-[#1A2030] text-[#F4E4B0] hover:text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
+                      >
+                        <ArrowLeft className="w-4 h-4 shrink-0" />
+                        <span>{isUr ? 'Wapas' : 'Back'}</span>
+                      </button>
+                      <span className="text-[11px] font-bold text-slate-400 truncate">
+                        {job.referenceCode}
+                      </span>
+                    </div>
+                    {job.issueDescription && (
+                      <p className="text-slate-200 leading-relaxed">{job.issueDescription}</p>
+                    )}
+                    {job.voiceNoteUrl && (
+                      <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 p-2 flex items-center gap-2">
+                        <Mic className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                        <audio controls src={job.voiceNoteUrl} className="w-full h-7" />
+                      </div>
+                    )}
+                    {job.photos.length > 0 && (
+                      <div className="flex gap-2 overflow-x-auto pb-1">
+                        {job.photos.map((url: string, idx: number) => (
+                          <button
+                            key={`${job.jobId}-pv-p-${idx}`}
+                            type="button"
+                            onClick={() =>
+                              setLightbox({
+                                url,
+                                caption: `${job.referenceCode} · Photo ${idx + 1} / ${job.photos.length}`,
+                              })
+                            }
+                            className="w-16 h-16 rounded-lg overflow-hidden border border-amber-500/40 hover:border-amber-400 shrink-0 cursor-pointer group"
+                          >
+                            <img
+                              src={url}
+                              alt={`Pending task ${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              className="w-full h-full object-cover transition-transform group-hover:scale-105"
+                            />
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setChatJob(job)}
+                      className="min-h-[34px] px-2 rounded-lg bg-[#131620] border border-[#D4AF37]/50 hover:bg-[#1A2030] text-[#F4E4B0] font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer transition-colors"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                      <span>Chat</span>
+                      {chatUnread > 0 && (
+                        <span className="px-1 py-0.5 rounded-full bg-red-600 text-white text-[9px] font-extrabold leading-none tabular-nums">
+                          {chatUnread}
+                        </span>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      className="min-h-[34px] px-2 rounded-lg bg-slate-200/80 text-slate-500 font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-not-allowed"
+                    >
+                      <Phone className="w-3.5 h-3.5 shrink-0" />
+                      <span>Call</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled
+                      aria-disabled="true"
+                      className="min-h-[34px] px-2 rounded-lg bg-slate-200/80 text-slate-500 font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-not-allowed"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>WhatsApp</span>
+                    </button>
+                  </div>
+                  {hasDetails && (
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          isExpanded ? closeJobDetails(expandKey) : openJobDetails(expandKey)
+                        }
+                        className="bg-transparent border-0 p-0 text-[11px] font-medium text-slate-400 hover:text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer transition-colors"
+                      >
+                        {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        <span>
+                          {isExpanded
+                            ? isUr
+                              ? 'Chhupayein'
+                              : 'Hide Details'
+                            : isUr
+                            ? 'Tafseel Dekhein'
+                            : 'View Details'}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
+
   const renderConfirmedSection = () => (
     <section className="space-y-4">
       {isAcceptedLoading ? (
@@ -1283,8 +1560,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         statusFilter ? null : (
           <div className="rounded-2xl bg-[#0B0D13] border border-emerald-500/20 p-6 text-center text-xs sm:text-sm text-slate-400">
             {isUr
-              ? 'Abhi koi confirmed job nahi hai. Offer accept aur payment karne ke baad foran yahan dikhega.'
-              : 'No confirmed jobs yet. Once a customer accepts your offer and pays, it appears here right away.'}
+              ? 'Abhi koi confirmed job nahi hai. Admin ki payment tasdeeq ke baad confirmed jobs yahan dikhengi.'
+              : 'No confirmed jobs yet. Once Admin verifies the customer payment, confirmed jobs appear here.'}
           </div>
         )
       ) : (
@@ -1481,8 +1758,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         <Lock className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
                         <span>
                           {isUr
-                            ? 'Customer ka phone aur poora pata sirf payment tasdeeq ke baad khulta hai.'
-                            : 'Customer phone & full address unlock only after payment verification.'}
+                            ? 'Admin tasdeeq ke baad mukammal pata aur number khulega.'
+                            : 'Full address and phone number will be shown after Admin verification.'}
                         </span>
                       </div>
                     )}
@@ -2206,6 +2483,9 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             </section>
           )}
 
+          {/* Payment Verification Pending Jobs (kept separate from Confirmed Jobs) */}
+          {renderPendingVerificationSection()}
+
           {/* Separate Confirmed Jobs Section always visible on Partner Jobs page */}
           {renderConfirmedSection()}
         </div>
@@ -2385,23 +2665,25 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
               })}
             </div>
           )}
+          {renderPendingVerificationSection()}
         </div>
       )}
 
       {/* TAB 3: CONFIRMED JOBS / MY JOBS */}
       {activeTab === 'my_jobs' && (
         <div className="space-y-4">
+          {statusFilter !== 'Completed' && renderPendingVerificationSection()}
 
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-white flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                <span>{isUr ? 'Aap Ke Kaam (My Jobs)' : 'My Assigned & Confirmed Jobs'}</span>
+                <span>{isUr ? 'Confirm Shuda Kaam (My Jobs)' : 'My Confirmed Jobs'}</span>
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
                 {isUr
-                  ? 'Gahak ki taraf se manzoor kiye gaye kaam. 20% Escrow ada hone par mukammal pata khulta hai.'
-                  : 'Customer-accepted jobs. Full address unlocks once 20% Escrow is verified.'}
+                  ? 'Gahak ki taraf se manzoor kiye gaye kaam. Admin tasdeeq ke baad mukammal pata aur number khulega.'
+                  : 'Customer-accepted jobs. Full address and phone number will be shown after Admin verification.'}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -2423,7 +2705,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   </>
                 ) : (
                   <>
-                    {myAcceptedJobsList.length} {isUr ? 'Kaam' : 'Jobs'}
+                    {displayedAcceptedJobs.length} {isUr ? 'Kaam' : 'Jobs'}
                   </>
                 )}
               </span>
@@ -2432,15 +2714,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
           {isAcceptedLoading ? (
             renderJobsLoadingState(isUr ? 'Jobs load ho rahe hain...' : 'Loading jobs...')
-          ) : myAcceptedJobsList.length === 0 ? (
+          ) : displayedAcceptedJobs.length === 0 ? (
             <div className="rounded-2xl bg-[#0B0D13] border border-emerald-500/20 p-8 text-center text-xs sm:text-sm text-slate-400">
               {isUr
-                ? 'Abhi koi manzoor shuda kaam nahi hai. Gahak aap ka rate ya bid qubool karega to yahan dikhega.'
-                : 'No accepted jobs yet. Once a customer accepts your rate or bid, it will appear here.'}
+                ? 'Abhi koi confirm shuda kaam nahi hai. Admin ki payment tasdeeq ke baad confirmed jobs yahan dikhengi.'
+                : 'No confirmed jobs yet. Once Admin verifies the customer payment, confirmed jobs will appear here.'}
             </div>
           ) : (
             <div className="space-y-4">
-              {myAcceptedJobsList.map((job) => {
+              {displayedAcceptedJobs.map((job) => {
                 const escrow = escrowDetailsByJob[job.jobId];
                 const split = computeServiceCommissionSplit(job.agreedAmount || job.baseBidAmount || job.partnerRate || 0);
                 const adv = computeHandymanEscrowAdvance(job.agreedAmount || job.baseBidAmount || job.partnerRate || 0);
@@ -2470,8 +2752,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   ? formatJobDisplayStatusLabel({ isOfferAcceptedAwaitingPayment: true }, language)
                   : job.status === SERVICE_JOB_STATUS.ESCROW_CONFIRMED
                   ? isUr
-                    ? '20% Escrow Mehfooz · Kaam Shuru Karein'
-                    : '20% Escrow Confirmed · Ready to Start'
+                    ? '20% Advance Mehfooz · Kaam Shuru Karein'
+                    : '20% Advance Confirmed · Ready to Start'
                   : job.status === SERVICE_JOB_STATUS.IN_PROGRESS
                   ? formatJobDisplayStatusLabel({ status: 'in_progress' }, language)
                   : job.status === SERVICE_JOB_STATUS.COMPLETED_AWAITING_RELEASE
@@ -2503,7 +2785,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           <span className="text-slate-300">
                             {getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr)}
                           </span>
-                          <span className="px-2 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[10px] font-extrabold">
+                          <span
+                            className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${
+                              isEscrowConfirmed
+                                ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-300'
+                                : 'bg-amber-950/80 border-amber-400/50 text-amber-200'
+                            }`}
+                          >
                             {statusBadgeLabel}
                           </span>
                         </div>
@@ -2798,15 +3086,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         )}
                         <p className="text-[11px] text-slate-400 tabular-nums">
                           {isUr
-                            ? `20% Escrow: ${formatPKR(adv.advance20Online)} · Kaam ke baad 80%: ${formatPKR(adv.remaining80AfterWork)}`
-                            : `20% Escrow: ${formatPKR(adv.advance20Online)} · 80% after work: ${formatPKR(adv.remaining80AfterWork)}`}
+                            ? `20% Advance: ${formatPKR(adv.advance20Online)} · Kaam ke baad 80%: ${formatPKR(adv.remaining80AfterWork)}`
+                            : `20% Advance: ${formatPKR(adv.advance20Online)} · 80% after work: ${formatPKR(adv.remaining80AfterWork)}`}
                         </p>
                         {canViewPrivateContact ? (
                           <div className="rounded-xl bg-[#131620] border border-emerald-500/35 p-3 space-y-1.5 text-xs">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-emerald-300 font-bold flex items-center gap-1.5">
                                 <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                                <span>{isUr ? '20% Escrow Confirmed · Rabta Khul Gaya' : '20% Escrow Paid · Contact Unlocked'}</span>
+                                <span>{isUr ? '20% Advance Confirmed · Rabta Khul Gaya' : '20% Advance Paid · Contact Unlocked'}</span>
                               </span>
                               {privatePhone && (
                                 <a
@@ -2831,9 +3119,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           <p className="text-xs text-amber-300 inline-flex items-center gap-1">
                             <Lock className="w-3.5 h-3.5 shrink-0" />
                             <span>
-                              {isUr
-                                ? `Customer ke 20% Escrow (${formatPKR(adv.advance20Online)}) ka intezar hai — payment tasdeeq ke baad poora pata khulega.`
-                                : `Waiting for customer's 20% Escrow (${formatPKR(adv.advance20Online)}) — full address unlocks after payment.`}
+                              {isAwaitingVerification
+                                ? isUr
+                                  ? 'Customer ne Transaction ID (TID) bhej diya hai. Admin tasdeeq ke baad mukammal pata aur number khulega.'
+                                  : 'Customer has submitted the Transaction ID (TID). Full address and phone number will be shown after Admin verification.'
+                                : isUr
+                                ? `Customer se 20% advance (${formatPKR(adv.advance20Online)}) ka intezar hai — Admin tasdeeq ke baad mukammal pata aur number khulega.`
+                                : `Waiting for customer's 20% advance (${formatPKR(adv.advance20Online)}) — full address and phone number will be shown after Admin verification.`}
                             </span>
                           </p>
                         )}

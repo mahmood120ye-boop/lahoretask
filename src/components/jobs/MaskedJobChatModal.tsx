@@ -759,8 +759,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                   }
                 }
 
-                // Final display safeguard: never expose TXN ID / TID to partner in system messages
-                if (currentUserRole === 'partner') {
+                // Final display safeguard: never expose TXN ID / TID codes to partner in system messages
+                const awaitingPartnerLabel = getPartnerAwaitingVerificationLabel(language);
+                if (currentUserRole === 'partner' && displaySysText !== awaitingPartnerLabel) {
                   displaySysText = displaySysText
                     .replace(
                       /\s*[—–·:\-|]?\s*\b(?:TXN\s*ID|Transaction\s*ID|TID)\b\s*[:=\s-]*[A-Za-z0-9-]*/gi,

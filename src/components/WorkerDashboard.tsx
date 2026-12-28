@@ -171,6 +171,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
     acceptedJobs: 0,
     activeConfirmedCount: 0,
     completedConfirmedCount: 0,
+    pendingVerificationCount: 0,
     activeConfirmedPayoutRs: 0,
     completedConfirmedPayoutRs: 0,
     completedConfirmedFeeRs: 0,
@@ -196,6 +197,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         prev.acceptedJobs === counts.acceptedJobs &&
         prev.activeConfirmedCount === counts.activeConfirmedCount &&
         prev.completedConfirmedCount === counts.completedConfirmedCount &&
+        (prev.pendingVerificationCount || 0) === (counts.pendingVerificationCount || 0) &&
         prev.activeConfirmedPayoutRs === counts.activeConfirmedPayoutRs &&
         prev.completedConfirmedPayoutRs === counts.completedConfirmedPayoutRs &&
         prev.completedConfirmedFeeRs === counts.completedConfirmedFeeRs &&
@@ -757,7 +759,8 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
               </div>
             ))}
           </div>
-        ) : currentTabUnifiedCount === 0 ? (
+        ) : currentTabUnifiedCount === 0 &&
+          !(statusTab === 'Active' && (tabCounts.pendingVerificationCount || 0) > 0) ? (
           <div className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-10 text-center">
             <Wrench className="w-8 h-8 text-[#D4AF37] mx-auto mb-3" />
             <h2 className="font-display text-xl font-bold text-white">

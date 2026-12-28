@@ -163,7 +163,7 @@ export function buildAdminWorkerWhatsappAlertUrl(input: {
     job.preferredDate ? `Waqt: ${job.preferredDate} ${job.preferredTime || ''}`.trim() : '',
     `Apna rate dene ke liye app kholein:`,
     appUrl,
-    `(Customer number sirf bid accept aur Escrow ke baad secure chat mein khulta hai.)`,
+    `(Customer number sirf bid accept aur admin tasdeeq ke baad secure chat mein khulta hai.)`,
   ]
     .filter(Boolean)
     .join('\n');

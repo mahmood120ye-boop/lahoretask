@@ -143,8 +143,8 @@ export function getPaymentReminderWhatsAppMessage(
 
 export function getPartnerAwaitingVerificationLabel(lang: LanguageMode): string {
   return lang === 'ur'
-    ? 'Customer ne payment bhej di hai, tasdeeq baqi hai'
-    : 'Customer has sent payment, verification pending';
+    ? 'Customer ne Transaction ID (TID) bhej diya hai, admin tasdeeq ka intezar hai.'
+    : 'Customer has submitted the Transaction ID (TID). Waiting for Admin verification.';
 }
 
 export const LAST_REMINDER_STORAGE_KEY = 'lastReminderAt';
