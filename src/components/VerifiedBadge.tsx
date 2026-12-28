@@ -15,9 +15,9 @@ export const VerifiedBadge: React.FC<VerifiedBadgeProps> = ({
   language = getStoredLanguage(),
 }) => {
   const isUr = language === 'ur';
-  const resolvedLabel = label ?? (isUr ? 'CNIC Verified' : 'CNIC Verified');
+  const resolvedLabel = label ?? (isUr ? 'CNIC Tasdeeq Shuda' : 'CNIC Verified');
   const resolvedTitle = isUr
-    ? 'CNIC Verified aur Admin Approved'
+    ? 'CNIC Tasdeeq Shuda aur Admin Manzoor Shuda'
     : 'CNIC Verified & Admin Approved';
 
   return (

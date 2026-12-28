@@ -1504,7 +1504,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
                     {worker.name}
                     {worker.verified !== false
                       ? isUr
-                        ? ' (CNIC Verified)'
+                        ? ' (CNIC Tasdeeq Shuda)'
                         : ' (CNIC Verified)'
                       : ''}
                     {worker.area ? ` · ${formatAreaOptionLabel(worker.area, language)}` : ''}

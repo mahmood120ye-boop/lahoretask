@@ -592,6 +592,23 @@ export function getJobCategoryDisplayName(
     const sub = cat.subServices.find((s) => s.id === subCategoryId);
     if (sub) return isUr ? sub.romanName : sub.name;
   }
+  const normalizedFallback = (fallbackTitle || '').trim().toLowerCase();
+  if (normalizedFallback) {
+    const byName = HANDYMAN_SUB_CATEGORIES.find(
+      (s) =>
+        s.name.toLowerCase() === normalizedFallback ||
+        s.romanName.toLowerCase() === normalizedFallback
+    );
+    if (byName) return isUr ? byName.romanName : byName.name;
+    for (const cat of SERVICE_CATEGORIES) {
+      const subByName = cat.subServices.find(
+        (s) =>
+          s.name.toLowerCase() === normalizedFallback ||
+          s.romanName.toLowerCase() === normalizedFallback
+      );
+      if (subByName) return isUr ? subByName.romanName : subByName.name;
+    }
+  }
   return fallbackTitle;
 }
 

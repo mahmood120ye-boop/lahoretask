@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeft,
   BadgeCheck,
   Check,
   CheckCircle2,
@@ -18,7 +19,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { ADMIN_CONTACT_PHONE, formatPKR } from '../../data/services';
+import { ADMIN_CONTACT_PHONE, formatAreaOptionLabel, formatPKR } from '../../data/services';
 import {
   customerAcceptJobChatOffer,
   customerRejectJobChatOffer,
@@ -49,7 +50,10 @@ import {
   SERVICE_QUICK_CHAT_BUTTONS,
 } from '../../utils/chatFilter';
 import { computeServiceCommissionSplit } from '../../utils/commission';
-import { computeHandymanEscrowAdvance } from '../../utils/handymanAutoDetect';
+import {
+  computeHandymanEscrowAdvance,
+  getJobCategoryDisplayName,
+} from '../../utils/handymanAutoDetect';
 import {
   formatJobDisplayStatusLabel,
   getAdvancePayButtonLabel,
@@ -481,15 +485,26 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-2 sm:p-4">
       <div className="w-full max-w-xl max-h-[92vh] flex flex-col rounded-3xl bg-[#090B10] border border-[#D4AF37]/50 shadow-[0_20px_50px_rgba(0,0,0,0.85)] overflow-hidden">
         {/* WhatsApp-Style Top Header */}
-        <header className="px-4 py-3 bg-[#121622] border-b border-[#D4AF37]/25 flex items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-10 h-10 rounded-full bg-[#1A2030] border border-[#D4AF37]/45 flex items-center justify-center shrink-0 text-[#E5C76B] font-bold">
-              {currentUserRole === 'partner' ? '👤' : '👷'}
-            </div>
+        <header className="px-3 sm:px-4 py-3 bg-[#121622] border-b border-[#D4AF37]/25 flex items-center justify-between gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label={isUr ? 'Wapas jayein' : 'Go back'}
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-[#090B10] border border-[#D4AF37]/45 hover:border-[#D4AF37] hover:bg-[#1A2030] text-[#F4E4B0] hover:text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 shrink-0 cursor-pointer transition-all"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span>{isUr ? 'Wapas' : 'Back'}</span>
+            </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
                 <h3 className="font-display text-sm sm:text-base font-bold text-white truncate">
-                  {job.referenceCode} · {job.subCategoryTitle || 'Service'}
+                  {job.referenceCode} ·{' '}
+                  {getJobCategoryDisplayName(
+                    job.subCategoryId,
+                    job.subCategoryTitle || (isUr ? 'Service' : 'Service'),
+                    isUr
+                  )}
                 </h3>
               </div>
               <p className="text-[11px] text-slate-400 truncate flex items-center gap-1">
@@ -523,7 +538,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
           <div className="flex items-center gap-2 shrink-0">
             <a
               href={buildOfficialWhatsappSupportUrl(
-                `Salam LahoreTask Support, job ${job.referenceCode} chat inquiry.`
+                isUr
+                  ? `Assalam o Alaikum LahoreTask Support, job ${job.referenceCode} chat ke baray mein madad chahiye.`
+                  : `Hello LahoreTask Support, I need help with job ${job.referenceCode} chat.`
               )}
               target="_blank"
               rel="noreferrer"
@@ -532,14 +549,6 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
               <MessageCircle className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{isUr ? 'Madad' : 'Support'}</span>
             </a>
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label={isUr ? 'Chat band karein' : 'Close chat'}
-              className="w-9 h-9 rounded-xl bg-[#090B10] border border-white/20 hover:border-[#D4AF37] flex items-center justify-center text-slate-300 hover:text-white cursor-pointer transition-all"
-            >
-              <X className="w-4 h-4" />
-            </button>
           </div>
         </header>
 
@@ -629,18 +638,80 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
             </div>
           ) : (
             visibleMessages.map((msg) => {
-              const isMine = msg.senderUid === currentUserUid;
+              const isMine =
+                msg.senderUid === currentUserUid ||
+                (currentUserRole !== 'admin' && msg.senderRole === currentUserRole);
 
               // System message
               if (msg.senderRole === 'system' || msg.type === 'system') {
                 const sysAmt = job.agreedAmount || job.partnerRate || job.baseBidAmount || 0;
                 const sysAdv = computeHandymanEscrowAdvance(sysAmt);
-                let displaySysText = msg.text;
+                const rawSysText = msg.text || '';
+                const lowerSys = rawSysText.toLowerCase();
+                let displaySysText = rawSysText;
+
+                const txnMatch = rawSysText.match(/\b(?:TXN\s*ID|TID)\b[:\s-]*([A-Za-z0-9-]+)/i);
+                const extractedTxn = (txnMatch?.[1] || job.escrowTransactionId || '').trim();
+                const methodMatch = rawSysText.match(/\((JazzCash|EasyPaisa)\)/i);
+                const extractedMethod = methodMatch?.[1] || job.paymentMethod || '';
+
                 if (
-                  msg.text.includes('Customer accepted your rate') ||
-                  msg.text.includes('paid via escrow') ||
-                  msg.text.includes('Aap ne offer accept') ||
-                  msg.text.includes('Booking Confirmed')
+                  lowerSys.includes('payment verification pending') ||
+                  lowerSys.includes('txn id') ||
+                  lowerSys.includes('jama ho gaya hai') ||
+                  lowerSys.includes('payment tasdeeq baqi hai')
+                ) {
+                  if (currentUserRole === 'partner') {
+                    displaySysText = getPartnerAwaitingVerificationLabel(language);
+                  } else if (isUr) {
+                    displaySysText = `Payment Tasdeeq Baqi Hai${
+                      extractedTxn ? ` — TXN ID ${extractedTxn}` : ''
+                    }${extractedMethod ? ` (${extractedMethod})` : ''}${
+                      sysAmt > 0 ? ` (${formatPKR(sysAdv.advance20Online)} advance)` : ''
+                    }. Admin tasdeeq ke baad booking confirm hogi.`;
+                  } else {
+                    displaySysText = `Payment Verification Pending${
+                      extractedTxn ? ` — TXN ID ${extractedTxn}` : ''
+                    }${extractedMethod ? ` (${extractedMethod})` : ''}${
+                      sysAmt > 0 ? ` (${formatPKR(sysAdv.advance20Online)} advance)` : ''
+                    }. Booking will confirm after Admin verification.`;
+                  }
+                } else if (
+                  lowerSys.includes('payment rejected') ||
+                  lowerSys.includes('mustarad kar di')
+                ) {
+                  displaySysText = isUr
+                    ? 'Admin ne payment mustarad kar di hai. Barah-e-karam valid JazzCash / EasyPaisa TXN ID dobara jama karein.'
+                    : 'Payment rejected by Admin. Please submit a valid JazzCash / EasyPaisa TXN ID.';
+                } else if (
+                  rawSysText.includes('confirm instantly') ||
+                  rawSysText.includes('20% advance') ||
+                  lowerSys.includes('payment jama karein')
+                ) {
+                  if (isUr) {
+                    displaySysText =
+                      currentUserRole === 'customer'
+                        ? sysAmt > 0
+                          ? `Aap ne offer accept kar liya hai (${formatPKR(sysAmt)}) — 20% advance (${formatPKR(sysAdv.advance20Online)}) payment jama karein.`
+                          : 'Aap ne offer accept kar liya hai.'
+                        : sysAmt > 0
+                        ? `Customer ne offer accept kar liya hai (${formatPKR(sysAmt)}) — 20% advance (${formatPKR(sysAdv.advance20Online)}) ka intezar hai.`
+                        : 'Customer ne offer accept kar liya hai.';
+                  } else {
+                    displaySysText =
+                      currentUserRole === 'customer'
+                        ? sysAmt > 0
+                          ? `You accepted the offer (${formatPKR(sysAmt)}) — Please submit 20% advance (${formatPKR(sysAdv.advance20Online)}).`
+                          : 'You accepted the offer.'
+                        : sysAmt > 0
+                        ? `Customer accepted your offer (${formatPKR(sysAmt)}) — Awaiting 20% advance (${formatPKR(sysAdv.advance20Online)}).`
+                        : 'Customer accepted your offer.';
+                  }
+                } else if (
+                  rawSysText.includes('Customer accepted your rate') ||
+                  rawSysText.includes('paid via escrow') ||
+                  rawSysText.includes('Aap ne offer accept') ||
+                  rawSysText.includes('Booking Confirmed')
                 ) {
                   if (isEscrowConfirmed) {
                     if (isUr) {
@@ -663,9 +734,12 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                           : 'Booking Confirmed!';
                     }
                   } else if (isAwaitingVerification) {
-                    displaySysText = isUr
-                      ? 'Payment tasdeeq baqi hai — Admin tasdeeq ke baad booking confirm hogi.'
-                      : 'Payment Verification Pending — Booking will confirm after Admin verification.';
+                    displaySysText =
+                      currentUserRole === 'partner'
+                        ? getPartnerAwaitingVerificationLabel(language)
+                        : isUr
+                        ? 'Payment tasdeeq baqi hai — Admin tasdeeq ke baad booking confirm hogi.'
+                        : 'Payment Verification Pending — Booking will confirm after Admin verification.';
                   } else if (isUr) {
                     displaySysText =
                       currentUserRole === 'customer'
@@ -677,30 +751,16 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                         ? 'You accepted the offer — Payment Pending (Advance Due).'
                         : 'Customer accepted your offer — Awaiting 20% advance payment.';
                   }
-                } else if (
-                  msg.text.includes('confirm instantly') ||
-                  msg.text.includes('20% advance')
-                ) {
-                  if (isUr) {
-                    displaySysText =
-                      currentUserRole === 'customer'
-                        ? sysAmt > 0
-                          ? `Aap ne offer accept kar liya hai (${formatPKR(sysAmt)}) — 20% advance (${formatPKR(sysAdv.advance20Online)}) payment jama karein.`
-                          : 'Aap ne offer accept kar liya hai.'
-                        : sysAmt > 0
-                        ? `Customer ne offer accept kar liya hai (${formatPKR(sysAmt)}) — 20% advance (${formatPKR(sysAdv.advance20Online)}) ka intezar hai.`
-                        : 'Customer ne offer accept kar liya hai.';
-                  } else {
-                    displaySysText =
-                      currentUserRole === 'customer'
-                        ? sysAmt > 0
-                          ? `You accepted the offer (${formatPKR(sysAmt)}) — Please submit 20% advance (${formatPKR(sysAdv.advance20Online)}).`
-                          : 'You accepted the offer.'
-                        : sysAmt > 0
-                        ? `Customer accepted your offer (${formatPKR(sysAmt)}) — Awaiting 20% advance (${formatPKR(sysAdv.advance20Online)}).`
-                        : 'Customer accepted your offer.';
-                  }
                 }
+
+                // Final display safeguard: never expose TXN ID / TID to partner in system messages
+                if (currentUserRole === 'partner') {
+                  displaySysText = displaySysText
+                    .replace(/\b(?:TXN\s*ID|TID)\b[:\s-]*[A-Za-z0-9-]+/gi, '')
+                    .replace(/\s{2,}/g, ' ')
+                    .trim();
+                }
+
                 return (
                   <div key={msg.messageId} className="flex justify-center my-2">
                     <div className="max-w-[90%] rounded-xl px-3 py-1.5 bg-[#171C2B] border border-white/10 text-center text-[11px] text-[#E5C76B] font-medium leading-relaxed">
@@ -728,7 +788,8 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                     className={`flex flex-col ${isMine ? 'items-end' : 'items-start'} my-2`}
                   >
                     <span className="text-[10px] text-slate-400 mb-1 px-1 font-semibold flex items-center gap-1">
-                      {msg.senderDisplayName} · {isUr ? 'Official Offer' : 'Official Offer'}
+                      {isMine ? (isUr ? 'Aap' : 'You') : msg.senderDisplayName} ·{' '}
+                      {isUr ? 'Baqayda Offer' : 'Official Offer'}
                     </span>
 
                     <div className="w-full max-w-sm rounded-2xl bg-gradient-to-br from-[#141926] to-[#0E121D] border-2 border-[#D4AF37]/60 p-4 shadow-xl space-y-3">
@@ -742,7 +803,19 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                             <BadgeCheck className="w-4 h-4 text-emerald-400 shrink-0" />
                           </div>
                           <p className="text-[11px] text-slate-400 flex items-center gap-2 mt-0.5">
-                            <span>{msg.workerSpecialty || job.subCategoryTitle}</span>
+                            <span>
+                              {msg.workerSpecialty
+                                ? getJobCategoryDisplayName(
+                                    job.subCategoryId,
+                                    msg.workerSpecialty,
+                                    isUr
+                                  )
+                                : getJobCategoryDisplayName(
+                                    job.subCategoryId,
+                                    job.subCategoryTitle || 'Service',
+                                    isUr
+                                  )}
+                            </span>
                             <span>·</span>
                             <span className="inline-flex items-center gap-0.5 text-amber-300">
                               <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
@@ -751,7 +824,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                             <span>·</span>
                             <span className="inline-flex items-center gap-0.5">
                               <MapPin className="w-3 h-3 text-[#D4AF37]" />
-                              {msg.workerArea || job.lahoreArea}
+                              {formatAreaOptionLabel(msg.workerArea || job.lahoreArea, language)}
                             </span>
                           </p>
                         </div>
@@ -1182,8 +1255,8 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                   className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
                 >
                   <span className="text-[10px] text-slate-400 mb-0.5 px-1 font-medium">
-                    {msg.senderDisplayName}
-                    {msg.senderRole === 'admin' ? ' · Admin' : ''}
+                    {isMine ? (isUr ? 'Aap' : 'You') : msg.senderDisplayName}
+                    {!isMine && msg.senderRole === 'admin' ? ' · Admin' : ''}
                   </span>
                   <div
                     className={`max-w-[85%] rounded-2xl px-4 py-2.5 text-xs sm:text-sm leading-relaxed shadow-sm ${
@@ -1323,7 +1396,12 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                   <span>{isUr ? 'Customer Ko Offer Bhejein' : 'Send Offer to Customer'}</span>
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  {isUr ? 'Kaam' : 'Job'} {job.referenceCode} · {job.subCategoryTitle}
+                  {isUr ? 'Kaam' : 'Job'} {job.referenceCode} ·{' '}
+                  {getJobCategoryDisplayName(
+                    job.subCategoryId,
+                    job.subCategoryTitle || 'Service',
+                    isUr
+                  )}
                 </p>
               </div>
               <button

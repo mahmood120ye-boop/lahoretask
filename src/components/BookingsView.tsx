@@ -1373,7 +1373,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       ) : (
                         <p className="text-xs text-slate-400">
                           {isUr
-                            ? `${formatAreaOptionLabel(job.lahoreArea, language)} ke CNIC-verified partners ki bid ka intezar hai...`
+                            ? `${formatAreaOptionLabel(job.lahoreArea, language)} ke CNIC tasdeeq shuda partners ki bid ka intezar hai...`
                             : `Waiting for CNIC-Verified Partners in ${formatAreaOptionLabel(job.lahoreArea, language)} to submit bids...`}
                         </p>
                       )
@@ -3034,7 +3034,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     ) : !detailHasPartnerRate ? (
                       <p className="rounded-xl bg-[#131620] border border-white/10 p-4 text-xs text-slate-400">
                         {isUr
-                          ? `${formatAreaOptionLabel(detailJob.lahoreArea, language)} ke CNIC-verified partners ki bid ka intezar hai...`
+                          ? `${formatAreaOptionLabel(detailJob.lahoreArea, language)} ke CNIC tasdeeq shuda partners ki bid ka intezar hai...`
                           : `No bids received yet for ${formatAreaOptionLabel(detailJob.lahoreArea, language)}.`}
                       </p>
                     ) : null
