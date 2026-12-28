@@ -864,7 +864,9 @@ export default function App() {
 
         const draft = pendingProviderDraftRef.current;
         let application: WorkerProfile | null = null;
+        let didResolveWorkerLookup = false;
         if (draft) {
+          didResolveWorkerLookup = true;
           pendingProviderDraftRef.current = null;
           setIsLoginProviderOpen(false);
           setIsProviderModalOpen(true);
@@ -932,9 +934,10 @@ export default function App() {
               console.error('[App] getMyWorkerApplication failed during auth setup:', workerErr);
               return null;
             });
+            didResolveWorkerLookup = true;
             setWorkerLookupSettled(true);
           } else {
-            // Non-blocking for customer booking flows so Confirm Summary never stalls on worker lookups.
+            // Non-blocking lookup: update partner state/cache ONLY after resolving, and never auto-redirect away from Home.
             void getMyWorkerApplication(firebaseUser.uid)
               .then((bgApp) => {
                 if (lastAuthUidRef.current !== firebaseUser.uid) return;
@@ -944,24 +947,6 @@ export default function App() {
                 setWorkerApplication(bgApp);
                 setWorkerProfile(bgApproved ? bgApp : null);
                 setWorkerLookupSettled(true);
-                const bgHash =
-                  typeof window !== 'undefined' ? window.location.hash.toLowerCase() : '';
-                if (
-                  bgApproved &&
-                  !adminFlag &&
-                  !pendingBookingDraftRef.current &&
-                  !pendingHandymanDraftRef.current &&
-                  !bgHash.startsWith('#admin') &&
-                  !bgHash.startsWith('#rental-partner') &&
-                  didAutoRoutePartnerForUidRef.current !== firebaseUser.uid
-                ) {
-                  didAutoRoutePartnerForUidRef.current = firebaseUser.uid;
-                  setStoredActiveRole('partner');
-                  window.location.hash = '#worker';
-                  setIsAdminRoute(false);
-                  setIsRentalPartnerRoute(false);
-                  setIsWorkerRoute(true);
-                }
               })
               .catch(() => {
                 if (lastAuthUidRef.current === firebaseUser.uid) {
@@ -1015,13 +1000,15 @@ export default function App() {
         setIsAuthPromptOpen(false);
         setUser(profile);
         setIsAdmin(adminFlag);
-        const firestoreApproved = isWorkerProfileApproved(application);
-        const effectiveWorkerApplication: WorkerProfile | null = application;
-        const isApprovedWorker = isWorkerProfileApproved(effectiveWorkerApplication);
-        setIsFirestoreWorkerApproved(firestoreApproved);
-        setCachedVerifiedPartnerUid(firestoreApproved ? firebaseUser.uid : null);
-        setWorkerApplication(effectiveWorkerApplication);
-        setWorkerProfile(isApprovedWorker ? effectiveWorkerApplication : null);
+        if (didResolveWorkerLookup) {
+          const firestoreApproved = isWorkerProfileApproved(application);
+          const effectiveWorkerApplication: WorkerProfile | null = application;
+          const isApprovedWorker = isWorkerProfileApproved(effectiveWorkerApplication);
+          setIsFirestoreWorkerApproved(firestoreApproved);
+          setCachedVerifiedPartnerUid(firestoreApproved ? firebaseUser.uid : null);
+          setWorkerApplication(effectiveWorkerApplication);
+          setWorkerProfile(isApprovedWorker ? effectiveWorkerApplication : null);
+        }
 
         if (
           adminFlag &&
@@ -1035,7 +1022,7 @@ export default function App() {
           setIsAdminRoute(true);
           setIsWorkerRoute(false);
         } else if (
-          (effectiveRole === 'partner' || isApprovedWorker) &&
+          effectiveRole === 'partner' &&
           !pendingBooking &&
           !draft &&
           !pendingHandymanDraft &&
@@ -1473,9 +1460,7 @@ export default function App() {
   }, [authReady, uid, isAdmin, isAdminRoute, bgNotificationsEnabled]);
 
   const isVerifiedWorkerDoc = isWorkerProfileApproved(workerProfile);
-  const isPartnerHintForUser = Boolean(
-    uid && isCachedVerifiedPartnerUid(uid) && (!workerLookupSettled || isFirestoreWorkerApproved)
-  );
+  const isPartnerHintForUser = Boolean(uid && isCachedVerifiedPartnerUid(uid));
   const isPartnerForNav = isVerifiedWorkerDoc || isPartnerHintForUser;
   const isAuthorizedWorker = isVerifiedWorkerDoc;
   useEffect(() => {
@@ -2550,6 +2535,8 @@ export default function App() {
         onSignOut={handleSignOut}
         user={user}
         upcomingCount={upcomingCount}
+        isPartner={isPartnerForNav}
+        onOpenPartnerJobs={isPartnerForNav ? enterWorkerRoute : undefined}
       />
 
       <main className="flex-1 pb-24 md:pb-12">

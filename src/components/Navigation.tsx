@@ -33,6 +33,8 @@ interface NavigationProps {
   onSignOut?: () => Promise<void>;
   user: UserProfile | null;
   upcomingCount: number;
+  isPartner?: boolean;
+  onOpenPartnerJobs?: () => void;
 }
 
 export const TopBar: React.FC<NavigationProps> = ({
@@ -49,6 +51,8 @@ export const TopBar: React.FC<NavigationProps> = ({
   onSignOut,
   user,
   upcomingCount,
+  isPartner = false,
+  onOpenPartnerJobs,
 }) => {
   const isUr = language === 'ur';
 
@@ -185,6 +189,16 @@ export const TopBar: React.FC<NavigationProps> = ({
           >
             {isUr ? 'Rabta' : 'Contact'}
           </button>
+          {user && isPartner && onOpenPartnerJobs && (
+            <button
+              type="button"
+              onClick={() => onOpenPartnerJobs()}
+              className="hidden md:inline-flex min-h-[38px] px-2.5 lg:px-3 py-1.5 rounded-lg text-[13.5px] lg:text-[14.5px] font-bold items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer border border-[#D4AF37]/45 bg-[#D4AF37]/10 text-[#F4E4B0] hover:bg-[#D4AF37]/20 hover:text-white transition-colors"
+            >
+              <Briefcase className="w-4 h-4 text-[#D4AF37] shrink-0" />
+              <span>{isUr ? 'Kaam' : 'Jobs'}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => (user ? onSelectTab('bookings') : onOpenSignIn('bookings'))}
