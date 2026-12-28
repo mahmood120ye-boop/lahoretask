@@ -60,7 +60,9 @@ import {
 import {
   computeHandymanEscrowAdvance,
   detectHandymanCategory,
+  isBareAreaAddress,
   isTimeSlotPassedForDate,
+  resolveFullAddressDisplay,
 } from '../utils/handymanAutoDetect';
 import {
   getMatchingWorkerUids,
@@ -1176,6 +1178,12 @@ export async function createServiceJobRequest(input: {
   }
 
   const cleanFullAddress = (input.fullAddress || '').trim();
+  if (!cleanFullAddress || cleanFullAddress.length < 10 || isBareAreaAddress(cleanFullAddress, input.lahoreArea)) {
+    throw new CodedFirestoreError(
+      'invalid-argument',
+      'Please enter your full address (house number, street, block).'
+    );
+  }
   if (cleanFullAddress.length > 200) {
     throw new CodedFirestoreError(
       'invalid-argument',
@@ -4121,17 +4129,47 @@ export async function ensureAssignedPartnerUid(
       }
       const escrowRef = doc(db, 'service_job_requests', jobId, 'private', 'escrow_details');
       const escrowSnap = await getDoc(escrowRef).catch(() => null);
-      const fallbackAddr = (jobSnapshot.fullAddress || jobSnapshot.address || jobSnapshot.lahoreArea || '').trim();
+      const existingEscrow = (escrowSnap?.exists() ? escrowSnap.data() : {}) as Record<string, unknown>;
+      const existingEscrowAddr = String(existingEscrow.fullAddress || existingEscrow.address || '').trim();
+      const areaClean = (jobSnapshot.lahoreArea || String(existingEscrow.area || '') || 'Lahore').trim().slice(0, 60);
+      const jobFullAddr = (jobSnapshot.fullAddress || jobSnapshot.address || '').trim();
       const fallbackPhone = (jobSnapshot.customerPhone || jobSnapshot.phone || '').trim();
-      if ((!escrowSnap || !escrowSnap.exists()) && (fallbackAddr || fallbackPhone)) {
+
+      if (!escrowSnap || !escrowSnap.exists()) {
+        const initialAddr = (jobFullAddr || areaClean || 'Lahore').slice(0, 200);
+        if (initialAddr || fallbackPhone) {
+          batch.set(
+            escrowRef,
+            {
+              jobId,
+              area: areaClean,
+              address: initialAddr,
+              fullAddress: initialAddr,
+              ...(fallbackPhone ? { customerPhone: fallbackPhone.slice(0, 30) } : {}),
+              updatedAt: serverTimestamp(),
+            },
+            { merge: true }
+          );
+        }
+      } else if (
+        jobFullAddr &&
+        !isBareAreaAddress(jobFullAddr, areaClean) &&
+        isBareAreaAddress(existingEscrowAddr, areaClean)
+      ) {
+        const resolvedAddr = resolveFullAddressDisplay({
+          jobFullAddress: jobFullAddr,
+          lahoreArea: areaClean,
+        }).slice(0, 200);
         batch.set(
           escrowRef,
           {
             jobId,
-            area: (jobSnapshot.lahoreArea || 'Lahore').slice(0, 60),
-            address: (fallbackAddr || jobSnapshot.lahoreArea || 'Lahore').slice(0, 200),
-            fullAddress: (fallbackAddr || jobSnapshot.lahoreArea || 'Lahore').slice(0, 200),
-            ...(fallbackPhone ? { customerPhone: fallbackPhone.slice(0, 30) } : {}),
+            area: areaClean,
+            address: resolvedAddr,
+            fullAddress: resolvedAddr,
+            ...(fallbackPhone && !existingEscrow.customerPhone
+              ? { customerPhone: fallbackPhone.slice(0, 30) }
+              : {}),
             updatedAt: serverTimestamp(),
           },
           { merge: true }
@@ -4386,22 +4424,76 @@ export async function adminVerifyJobEscrowPayment(job: ServiceJobRequest): Promi
     });
   }
 
-  // 2. Unpack customer address & phone into private/escrow_details so assigned partner sees them
+  // 2. Preserve/unpack customer address & phone in private/escrow_details so assigned partner sees them
+  // IMPORTANT: Never overwrite a saved street/house address in private/escrow_details with bare lahoreArea!
   const escrowRef = doc(db, 'service_job_requests', job.jobId, 'private', 'escrow_details');
-  const fallbackAddr = (job.fullAddress || job.address || job.lahoreArea || '').trim();
-  const fallbackPhone = (job.customerPhone || job.phone || '').trim();
-  batch.set(
-    escrowRef,
-    {
-      jobId: job.jobId,
-      area: (job.lahoreArea || 'Lahore').slice(0, 60),
-      address: (fallbackAddr || job.lahoreArea || 'Lahore').slice(0, 200),
-      fullAddress: (fallbackAddr || job.lahoreArea || 'Lahore').slice(0, 200),
-      ...(fallbackPhone ? { customerPhone: fallbackPhone.slice(0, 30) } : {}),
-      updatedAt: serverTimestamp(),
-    },
-    { merge: true }
+  const existingEscrowSnap = await getDoc(escrowRef).catch(() => null);
+  const existingData = (existingEscrowSnap?.exists() ? existingEscrowSnap.data() : {}) as Record<string, unknown>;
+  const existingFullAddr = String(existingData.fullAddress || existingData.address || '').trim();
+  const existingArea = String(existingData.area || '').trim();
+  const existingPhone = String(existingData.customerPhone || '').trim();
+  const areaClean = (job.lahoreArea || existingArea || 'Lahore').trim().slice(0, 60);
+  const jobAddr = (job.fullAddress || job.address || '').trim();
+  const fallbackPhone = (job.customerPhone || job.phone || existingPhone || '').trim();
+
+  const resolvedDetailedAddr = [existingFullAddr, jobAddr].find(
+    (candidate) => candidate && !isBareAreaAddress(candidate, areaClean)
   );
+
+  if (!existingEscrowSnap || !existingEscrowSnap.exists()) {
+    const initialAddr = (
+      resolvedDetailedAddr
+        ? resolveFullAddressDisplay({
+            escrowFullAddress: resolvedDetailedAddr,
+            escrowArea: existingArea,
+            lahoreArea: areaClean,
+          })
+        : jobAddr || areaClean || 'Lahore'
+    ).slice(0, 200);
+    batch.set(
+      escrowRef,
+      {
+        jobId: job.jobId,
+        area: areaClean,
+        address: initialAddr,
+        fullAddress: initialAddr,
+        ...(fallbackPhone ? { customerPhone: fallbackPhone.slice(0, 30) } : {}),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } else {
+    const normalizedExistingWithArea = resolvedDetailedAddr
+      ? resolveFullAddressDisplay({
+          escrowFullAddress: resolvedDetailedAddr,
+          escrowArea: existingArea,
+          lahoreArea: areaClean,
+        }).slice(0, 200)
+      : '';
+    const shouldUpgradeAddress =
+      Boolean(normalizedExistingWithArea) &&
+      (isBareAreaAddress(existingFullAddr, areaClean) ||
+        normalizedExistingWithArea !== existingFullAddr);
+
+    if (shouldUpgradeAddress || (!existingArea && areaClean) || (fallbackPhone && !existingPhone)) {
+      batch.set(
+        escrowRef,
+        {
+          jobId: job.jobId,
+          ...(!existingArea && areaClean ? { area: areaClean } : {}),
+          ...(shouldUpgradeAddress
+            ? {
+                address: normalizedExistingWithArea,
+                fullAddress: normalizedExistingWithArea,
+              }
+            : {}),
+          ...(fallbackPhone && !existingPhone ? { customerPhone: fallbackPhone.slice(0, 30) } : {}),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    }
+  }
 
   // 3. Mark job Confirmed and Escrow Held
   const partnerUid = job.workerId || job.acceptedPartnerUid || job.partnerId || '';
@@ -4528,20 +4620,49 @@ export async function adminAssignWorkerToServiceJob(
     });
   }
 
-  // Ensure private/escrow_details exists if job carries inline address/phone
+  // Ensure private/escrow_details exists without overwriting any already-saved street address
   const escrowRef = doc(db, 'service_job_requests', job.jobId, 'private', 'escrow_details');
   const escrowSnap = await getDoc(escrowRef).catch(() => null);
-  const fallbackAddr = (job.fullAddress || job.address || job.lahoreArea || '').trim();
+  const existingData = (escrowSnap?.exists() ? escrowSnap.data() : {}) as Record<string, unknown>;
+  const existingAddr = String(existingData.fullAddress || existingData.address || '').trim();
+  const areaClean = (job.lahoreArea || String(existingData.area || '') || '').trim().slice(0, 60);
+  const jobAddr = (job.fullAddress || job.address || '').trim();
   const fallbackPhone = (job.customerPhone || job.phone || '').trim();
-  if ((!escrowSnap || !escrowSnap.exists()) && fallbackAddr) {
-    batch.set(escrowRef, {
-      jobId: job.jobId,
-      area: (job.lahoreArea || '').slice(0, 60),
-      address: fallbackAddr.slice(0, 200),
-      fullAddress: fallbackAddr.slice(0, 200),
-      ...(fallbackPhone ? { customerPhone: fallbackPhone.slice(0, 30) } : {}),
-      updatedAt: serverTimestamp(),
-    });
+  if (!escrowSnap || !escrowSnap.exists()) {
+    const initialAddr = (jobAddr || areaClean).slice(0, 200);
+    if (initialAddr) {
+      batch.set(escrowRef, {
+        jobId: job.jobId,
+        area: areaClean,
+        address: initialAddr,
+        fullAddress: initialAddr,
+        ...(fallbackPhone ? { customerPhone: fallbackPhone.slice(0, 30) } : {}),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } else if (
+    jobAddr &&
+    !isBareAreaAddress(jobAddr, areaClean) &&
+    isBareAreaAddress(existingAddr, areaClean)
+  ) {
+    const upgraded = resolveFullAddressDisplay({
+      jobFullAddress: jobAddr,
+      lahoreArea: areaClean,
+    }).slice(0, 200);
+    batch.set(
+      escrowRef,
+      {
+        jobId: job.jobId,
+        ...(areaClean ? { area: areaClean } : {}),
+        address: upgraded,
+        fullAddress: upgraded,
+        ...(fallbackPhone && !existingData.customerPhone
+          ? { customerPhone: fallbackPhone.slice(0, 30) }
+          : {}),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
   }
 
   try {

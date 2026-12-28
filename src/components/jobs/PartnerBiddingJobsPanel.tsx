@@ -68,6 +68,7 @@ import {
   doesWorkerSkillMatchJob,
   formatTimeAgo,
   getJobCategoryDisplayName,
+  resolveFullAddressDisplay,
 } from '../../utils/handymanAutoDetect';
 import {
   doesJobMatchWorker,
@@ -182,6 +183,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const knownConfirmedIdsRef = useRef<Set<string>>(new Set());
   const repairedLtjSignatureRef = useRef<string>('');
   const fetchedEscrowIdsRef = useRef<Set<string>>(new Set());
+  const inFlightEscrowIdsRef = useRef<Set<string>>(new Set());
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
   const [, setTimeTick] = useState(0);
@@ -709,13 +711,21 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         (isJobEscrowConfirmed(job) || unlockedEscrowStatuses.has(job.escrowStatus))
     );
     unlockedJobs.forEach((job) => {
-      if (!fetchedEscrowIdsRef.current.has(job.jobId)) {
-        fetchedEscrowIdsRef.current.add(job.jobId);
-        void fetchEscrowDetails(job.jobId).then((details) => {
-          if (details) {
-            setEscrowDetailsByJob((prev) => ({ ...prev, [job.jobId]: details }));
-          }
-        });
+      if (
+        !fetchedEscrowIdsRef.current.has(job.jobId) &&
+        !inFlightEscrowIdsRef.current.has(job.jobId)
+      ) {
+        inFlightEscrowIdsRef.current.add(job.jobId);
+        void fetchEscrowDetails(job.jobId)
+          .then((details) => {
+            if (details) {
+              fetchedEscrowIdsRef.current.add(job.jobId);
+              setEscrowDetailsByJob((prev) => ({ ...prev, [job.jobId]: details }));
+            }
+          })
+          .finally(() => {
+            inFlightEscrowIdsRef.current.delete(job.jobId);
+          });
       }
     });
   }, [myAcceptedJobsList, workerMatchCtx]);
@@ -1586,7 +1596,14 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
               ? escrow?.customerPhone || job.customerPhone || job.phone || ''
               : '';
             const privateAddress = canViewPrivateContact
-              ? escrow?.fullAddress || escrow?.address || job.fullAddress || job.address || ''
+              ? resolveFullAddressDisplay({
+                  escrowFullAddress: escrow?.fullAddress,
+                  escrowAddress: escrow?.address,
+                  jobFullAddress: job.fullAddress,
+                  jobAddress: job.address,
+                  escrowArea: escrow?.area,
+                  lahoreArea: job.lahoreArea,
+                })
               : '';
             const chatUnread = chatUnreadByJob[job.jobId]?.unreadCount || 0;
             const isJobCompleted =
@@ -2726,9 +2743,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                 const escrow = escrowDetailsByJob[job.jobId];
                 const split = computeServiceCommissionSplit(job.agreedAmount || job.baseBidAmount || job.partnerRate || 0);
                 const adv = computeHandymanEscrowAdvance(job.agreedAmount || job.baseBidAmount || job.partnerRate || 0);
-                const isAssignedMatch =
-                  job.acceptedPartnerUid === partnerUid ||
-                  (isTestPartner && (job.referenceCode === 'LTJ-11037' || job.jobId === 'LTJ-11037'));
+                const isAssignedMatch = doesJobMatchWorker(job, workerMatchCtx);
                 const isEscrowConfirmed = isJobEscrowConfirmed(job);
                 const isAwaitingVerification = isJobAdvanceAwaitingVerification(job);
                 const isOfferAcceptedAwaitingPay = isJobOfferAcceptedAwaitingPayment(job);
@@ -2738,7 +2753,14 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   ? escrow?.customerPhone || job.customerPhone || job.phone || ''
                   : '';
                 const privateAddress = canViewPrivateContact
-                  ? escrow?.fullAddress || escrow?.address || job.fullAddress || job.address || ''
+                  ? resolveFullAddressDisplay({
+                      escrowFullAddress: escrow?.fullAddress,
+                      escrowAddress: escrow?.address,
+                      jobFullAddress: job.fullAddress,
+                      jobAddress: job.address,
+                      escrowArea: escrow?.area,
+                      lahoreArea: job.lahoreArea,
+                    })
                   : '';
                 const myJobUnread = chatUnreadByJob[job.jobId]?.unreadCount || 0;
                 const isJobCompleted =

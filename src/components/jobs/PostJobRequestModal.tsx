@@ -280,17 +280,15 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
       setErrorMsg(
         fullAddrCheck.error ||
           (isUr
-            ? 'Barah-e-karam ghar number aur gali samait poora pata darj karein.'
-            : 'Please enter your full address including house number and street.')
+            ? 'Baraye meharbani poora pata likhein (ghar number, gali, block).'
+            : 'Please enter your full address (house number, street, block).')
       );
       return;
     }
     const streetLower = trimmedStreet.toLowerCase();
     const areaLower = resolvedArea.toLowerCase();
     const combinedAddress =
-      streetLower === areaLower
-        ? resolvedArea
-        : streetLower.endsWith(`, ${areaLower}`)
+      streetLower === areaLower || streetLower.endsWith(`, ${areaLower}`)
         ? trimmedStreet
         : `${trimmedStreet}, ${resolvedArea}`;
     if (combinedAddress.length > 200) {

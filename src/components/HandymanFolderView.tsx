@@ -149,12 +149,11 @@ function splitSavedBookingArea(rawArea?: string, rawCustomArea?: string): {
 function buildCombinedAddress(street: string, resolvedArea: string): string {
   const cleanStreet = street.trim();
   const cleanArea = resolvedArea.trim();
-  if (!cleanStreet) return cleanArea;
+  if (!cleanStreet) return '';
   if (!cleanArea) return cleanStreet;
   const streetLower = cleanStreet.toLowerCase();
   const areaLower = cleanArea.toLowerCase();
-  if (streetLower === areaLower) return cleanArea;
-  if (streetLower.endsWith(`, ${areaLower}`)) {
+  if (streetLower === areaLower || streetLower.endsWith(`, ${areaLower}`)) {
     return cleanStreet;
   }
   return `${cleanStreet}, ${cleanArea}`;
@@ -905,7 +904,11 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       (restoredDraft.problemText || '').trim().length >= 3 &&
       ((restoredDraft.customerName || '').trim().length >= 2 ||
         getInitialCustomerName(currentUser?.fullName).length >= 2) &&
-      (restoredDraft.houseStreet || '').trim().length > 0 &&
+      validateFullHouseStreetAddress(
+        restoredDraft.houseStreet || '',
+        restoredResolvedArea,
+        isUr
+      ).valid &&
       restoredResolvedArea.length >= 2;
 
     if (hasCompletePendingBooking) {
@@ -1329,8 +1332,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       showSubmitError(
         fullAddrCheck.error ||
           (isUr
-            ? 'Barah-e-karam ghar number aur gali samait poora pata darj karein.'
-            : 'Please enter your full address including house number and street.')
+            ? 'Baraye meharbani poora pata likhein (ghar number, gali, block).'
+            : 'Please enter your full address (house number, street, block).')
       );
       return;
     }
@@ -2392,16 +2395,16 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
             />
           </div>
 
-          {/* Required Full Address / مکمل پتہ section before Get Rates button */}
+          {/* Required Full Address section before Get Rates button */}
           <div className="rounded-xl bg-[#131620]/70 border border-[#D4AF37]/30 p-3.5 sm:p-4 space-y-3">
             <div className="flex items-center gap-1.5 text-xs sm:text-sm font-bold text-[#F4E4B0]">
               <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0" />
-              <span>Full Address / مکمل پتہ *</span>
+              <span>{isUr ? 'Poora Pata *' : 'Full Address *'}</span>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
               <div className="md:col-span-7">
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  House / Street / Landmark *
+                  {isUr ? 'Ghar Number / Gali / Block / Nishani *' : 'House / Street / Block / Landmark *'}
                 </label>
                 <input
                   type="text"
@@ -2410,7 +2413,11 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                     setSubmitError('');
                     setHouseStreet(e.target.value);
                   }}
-                  placeholder="House #, Street, Nearby landmark"
+                  placeholder={
+                    isUr
+                      ? 'Ghar #, Gali / Street, Block, Qareebi nishani'
+                      : 'House #, Street, Block, Nearby landmark'
+                  }
                   required
                   className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
                 />
@@ -2421,15 +2428,16 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   return (
                     <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-lg bg-amber-950/50 border border-amber-500/45 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
                       <span>
-                        Address mein purana area &ldquo;{mismatchedArea}&rdquo; likha hai — sahi
-                        ghar/gali likhein.
+                        {isUr
+                          ? `Address mein sirf area "${mismatchedArea}" likha hai — ghar number, gali aur block likhein.`
+                          : `Address only contains area "${mismatchedArea}" — please enter house number, street and block.`}
                       </span>
                       <button
                         type="button"
                         onClick={() => setHouseStreet('')}
                         className="underline font-bold text-[#F4E4B0] cursor-pointer shrink-0"
                       >
-                        Clear
+                        {isUr ? 'Saaf Karein' : 'Clear'}
                       </button>
                     </div>
                   );
@@ -2437,7 +2445,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
               </div>
               <div className="md:col-span-5">
                 <label className="block text-xs font-semibold text-slate-300 mb-1.5">
-                  Area / Society *
+                  {isUr ? 'Ilaqa / Society *' : 'Area / Society *'}
                 </label>
                 <div className="relative mb-1.5">
                   <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
@@ -2445,8 +2453,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                     type="text"
                     value={areaSearchQuery}
                     onChange={(e) => setAreaSearchQuery(e.target.value)}
-                    placeholder="Area search karein (e.g. Ichhra)..."
-                    aria-label="Search area"
+                    placeholder={isUr ? 'Area search karein (maslan: Ichhra)...' : 'Search area (e.g. Ichhra)...'}
+                    aria-label={isUr ? 'Area search karein' : 'Search area'}
                     autoComplete="off"
                     className="w-full min-h-[38px] pl-8 pr-8 rounded-xl bg-[#0B0D13] border border-[#D4AF37]/25 text-xs font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
                   />
@@ -2490,7 +2498,13 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                               : 'text-white hover:bg-[#D4AF37]/15'
                           }`}
                         >
-                          <span>{opt === 'Other' ? 'Other (apna area khud likhein)' : opt}</span>
+                          <span>
+                            {opt === 'Other'
+                              ? isUr
+                                ? 'Other (apna area khud likhein)'
+                                : 'Other (enter your area)'
+                              : opt}
+                          </span>
                           {area === opt && <CheckCircle2 className="w-3.5 h-3.5 text-[#D4AF37]" />}
                         </button>
                       ))}
@@ -2510,7 +2524,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   required
                   className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm font-semibold text-white focus:outline-none focus:border-[#D4AF37]"
                 >
-                  <option value="">Select Area / Society</option>
+                  <option value="">{isUr ? 'Area / Society Chunein' : 'Select Area / Society'}</option>
                   {(() => {
                     const q = areaSearchQuery.trim().toLowerCase();
                     const filtered = HANDYMAN_ADDRESS_AREA_OPTIONS.filter((opt) => {
@@ -2534,7 +2548,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   htmlFor="handyman-custom-area"
                   className="block text-xs font-bold text-[#F4E4B0] mb-1.5"
                 >
-                  Apna Area Likhein *
+                  {isUr ? 'Apna Area Likhein *' : 'Enter Your Area *'}
                 </label>
                 <input
                   id="handyman-custom-area"
@@ -2545,17 +2559,21 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                     setSubmitError('');
                     setCustomArea(e.target.value);
                   }}
-                  placeholder="e.g. Mughalpura, Baghbanpura"
+                  placeholder={isUr ? 'Maslan: Mughalpura, Baghbanpura' : 'e.g. Mughalpura, Baghbanpura'}
                   required
                   className="w-full min-h-[46px] px-3.5 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-sm font-medium text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
                 />
                 {/\d/.test(customArea) ? (
                   <p className="mt-1 text-xs font-semibold text-red-300">
-                    Area ke naam mein numbers ya phone number na likhein.
+                    {isUr
+                      ? 'Area ke naam mein numbers ya phone number na likhein.'
+                      : 'Please do not enter digits or phone numbers in the area name.'}
                   </p>
                 ) : (
                   <p className="mt-1 text-xs text-slate-400">
-                    Sirf area ka naam likhein (max {CUSTOM_BOOKING_AREA_MAX_LENGTH} harf, number na likhein).
+                    {isUr
+                      ? `Sirf area ka naam likhein (max ${CUSTOM_BOOKING_AREA_MAX_LENGTH} harf, number na likhein).`
+                      : `Enter area name only (max ${CUSTOM_BOOKING_AREA_MAX_LENGTH} characters, no digits).`}
                   </p>
                 )}
               </div>
@@ -2564,7 +2582,9 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
               (area === 'Other' ? customArea.trim() : area.trim()) &&
               `${houseStreet.trim()}, ${area === 'Other' ? customArea.trim() : area.trim()}`.length > 200 && (
                 <p className="text-xs font-semibold text-red-300">
-                  Address is too long ({`${houseStreet.trim()}, ${area === 'Other' ? customArea.trim() : area.trim()}`.length}/200 characters). Please shorten it to 200 characters or fewer.
+                  {isUr
+                    ? `Pata bohat lamba hai (${`${houseStreet.trim()}, ${area === 'Other' ? customArea.trim() : area.trim()}`.length}/200 harf). Barah-e-karam 200 harf ya kam likhein.`
+                    : `Address is too long (${`${houseStreet.trim()}, ${area === 'Other' ? customArea.trim() : area.trim()}`.length}/200 characters). Please shorten it to 200 characters or fewer.`}
                 </p>
               )}
           </div>

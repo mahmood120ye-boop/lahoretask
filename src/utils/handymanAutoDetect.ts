@@ -960,30 +960,119 @@ const KNOWN_BARE_AREA_OR_CITY_NAMES = new Set<string>([
   ),
 ]);
 
+export function isBareAreaAddress(
+  candidate: string | undefined | null,
+  areaName?: string | null
+): boolean {
+  const clean = (candidate || '').trim().replace(/[.,]+$/g, '').replace(/\s+/g, ' ');
+  if (!clean) return true;
+  const lower = clean.toLowerCase();
+  const normalizedSpaces = lower.replace(/[,.\-/]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const areaClean = (areaName || '').trim().toLowerCase();
+  const areaNormalized = areaClean.replace(/[,.\-/]+/g, ' ').replace(/\s+/g, ' ').trim();
+
+  if (
+    lower === 'lahore' ||
+    normalizedSpaces === 'lahore' ||
+    (areaClean && (lower === areaClean || normalizedSpaces === areaNormalized))
+  ) {
+    return true;
+  }
+
+  const withoutAreaAndLahore = lower
+    .replace(
+      areaNormalized
+        ? new RegExp(
+            `\\b${areaNormalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s\\-]+')}\\b`,
+            'g'
+          )
+        : /$^/,
+      ' '
+    )
+    .replace(/\b(lahore|pakistan|punjab)\b/g, ' ')
+    .replace(/[,.\-/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return (
+    !withoutAreaAndLahore ||
+    KNOWN_BARE_AREA_OR_CITY_NAMES.has(lower) ||
+    KNOWN_BARE_AREA_OR_CITY_NAMES.has(normalizedSpaces) ||
+    KNOWN_BARE_AREA_OR_CITY_NAMES.has(withoutAreaAndLahore)
+  );
+}
+
+/**
+ * Resolves the fullest available street + area address string for display to an authorized viewer
+ * (customer or verified/escrow-confirmed partner), preferring non-area street details over bare area names.
+ */
+export function resolveFullAddressDisplay(opts: {
+  escrowFullAddress?: string | null;
+  escrowAddress?: string | null;
+  jobFullAddress?: string | null;
+  jobAddress?: string | null;
+  escrowArea?: string | null;
+  lahoreArea?: string | null;
+}): string {
+  const areaClean = (opts.escrowArea || opts.lahoreArea || '').trim();
+  const candidates = [
+    opts.escrowFullAddress,
+    opts.escrowAddress,
+    opts.jobFullAddress,
+    opts.jobAddress,
+  ]
+    .map((v) => (v || '').trim())
+    .filter(Boolean);
+
+  const detailed = candidates.find((c) => !isBareAreaAddress(c, areaClean));
+  const chosen = detailed || candidates[0] || '';
+  if (!chosen) return '';
+
+  if (
+    areaClean &&
+    areaClean.toLowerCase() !== 'lahore' &&
+    areaClean.toLowerCase() !== 'all lahore'
+  ) {
+    const chosenLower = chosen.toLowerCase().replace(/[,.\-/]+/g, ' ').replace(/\s+/g, ' ');
+    const areaNorm = areaClean.toLowerCase().replace(/[,.\-/]+/g, ' ').replace(/\s+/g, ' ');
+    if (!chosenLower.includes(areaNorm)) {
+      return `${chosen}, ${areaClean}`;
+    }
+  }
+  return chosen;
+}
+
 /**
  * Validates that a booking address contains a house/flat/plot number AND street/block/road detail,
- * rejecting empty strings, bare area names (e.g. "Shadman"), and city-only entries ("Shadman Lahore").
+ * requiring at least 10 characters and rejecting empty strings, bare area names (e.g. "Shadman"),
+ * and city-only entries ("Shadman Lahore").
  */
 export function validateFullHouseStreetAddress(
   rawStreet: string,
   resolvedArea: string = '',
   isUr: boolean = false
 ): { valid: boolean; error?: string } {
-  const errEn =
-    'Please enter your full address including house number and street (e.g. House 12, Street 4).';
-  const errUr =
-    'Barah-e-karam ghar number aur gali samait poora pata darj karein (maslan: House 12, Street 4).';
+  const errEn = 'Please enter your full address (house number, street, block).';
+  const errUr = 'Baraye meharbani poora pata likhein (ghar number, gali, block).';
   const message = isUr ? errUr : errEn;
 
   const clean = rawStreet.trim().replace(/[.,]+$/g, '').replace(/\s+/g, ' ');
-  if (!clean || clean.length < 5) {
+  if (!clean || clean.length < 10) {
     return { valid: false, error: message };
   }
 
   const lower = clean.toLowerCase();
+  const normalizedSpaces = lower.replace(/[,.\-/]+/g, ' ').replace(/\s+/g, ' ').trim();
   const areaLower = resolvedArea.trim().toLowerCase();
+  const areaNormalized = areaLower.replace(/[,.\-/]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const areaRegex = areaNormalized
+    ? new RegExp(
+        `\\b${areaNormalized.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '[\\s\\-]+')}\\b`,
+        'g'
+      )
+    : /$^/;
   const withoutAreaAndLahore = lower
-    .replace(areaLower ? new RegExp(`\\b${areaLower.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'g') : /$^/, ' ')
+    .replace(areaRegex, ' ')
     .replace(/\b(lahore|pakistan|punjab)\b/g, ' ')
     .replace(/[,.\-/]+/g, ' ')
     .replace(/\s+/g, ' ')
@@ -992,7 +1081,9 @@ export function validateFullHouseStreetAddress(
   if (
     !withoutAreaAndLahore ||
     lower === areaLower ||
+    normalizedSpaces === areaNormalized ||
     KNOWN_BARE_AREA_OR_CITY_NAMES.has(lower) ||
+    KNOWN_BARE_AREA_OR_CITY_NAMES.has(normalizedSpaces) ||
     KNOWN_BARE_AREA_OR_CITY_NAMES.has(withoutAreaAndLahore)
   ) {
     return { valid: false, error: message };
@@ -1011,3 +1102,4 @@ export function validateFullHouseStreetAddress(
 
   return { valid: true };
 }
+

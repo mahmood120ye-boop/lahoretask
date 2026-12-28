@@ -183,8 +183,8 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     ? 'Aane wala din ya waqt chunein'
     : 'Please select a future date/time slot';
   const addressMinLengthError = isUr
-    ? 'Barah-e-karam ghar number aur gali samait poora pata darj karein (maslan: House 12, Street 4).'
-    : 'Please enter your full address including house number and street (e.g. House 12, Street 4).';
+    ? 'Baraye meharbani poora pata likhein (ghar number, gali, block).'
+    : 'Please enter your full address (house number, street, block).';
   const txnIdMinLengthError = isUr
     ? 'SMS se mukammal Transaction ID likhein'
     : 'Please enter full Transaction ID from SMS';
@@ -1444,7 +1444,14 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
                 onChange={(e) => {
                   const val = e.target.value;
                   setAddress(val);
-                  if (fieldErrors.address && val.trim().length >= 10) {
+                  if (
+                    fieldErrors.address &&
+                    validateFullHouseStreetAddress(
+                      val,
+                      selectedArea === 'All Lahore' ? '' : selectedArea,
+                      isUr
+                    ).valid
+                  ) {
                     setFieldErrors((prev) => ({ ...prev, address: undefined }));
                   }
                 }}
