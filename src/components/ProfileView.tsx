@@ -16,7 +16,7 @@ import {
   ShieldCheck,
   User,
 } from 'lucide-react';
-import { auth, extractFirestoreErrorMessage } from '../firebase';
+import { auth } from '../firebase';
 import { BookingRecord, LanguageMode, UserProfile, WorkerProfile } from '../types';
 import { isWorkerProfileApproved } from '../types/jobs';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
@@ -201,8 +201,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       setSavedFeedback(true);
       setTimeout(() => setSavedFeedback(false), 3000);
     } catch (err: unknown) {
+      console.error('[ProfileView] save profile failed:', err);
       setErrorMsg(
-        `Firestore error saving profile: ${extractFirestoreErrorMessage(err)}`
+        isUr
+          ? 'Profile save nahi hui, dobara koshish karein.'
+          : 'Could not save profile. Please try again.'
       );
     } finally {
       setIsSaving(false);

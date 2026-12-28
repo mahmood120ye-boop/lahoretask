@@ -115,8 +115,10 @@ import {
   getAuthenticatedCustomerPhone,
   getStoredActiveRole,
   hasValidSavedMobile,
+  isCachedVerifiedPartnerUid,
   isSyntheticTestEmail,
   normalizePkPhoneTo03,
+  setCachedVerifiedPartnerUid,
   setStoredActiveRole,
 } from './utils/authSession';
 import { isJobTimeExpired } from './utils/handymanAutoDetect';
@@ -720,6 +722,7 @@ export default function App() {
         setIsAdmin(false);
         setWorkerProfile(null);
         setIsFirestoreWorkerApproved(false);
+        setCachedVerifiedPartnerUid(null);
         setWorkerApplication(null);
         setIsUploadingProvider(false);
         setProviderUploadError('');
@@ -937,6 +940,7 @@ export default function App() {
                 if (lastAuthUidRef.current !== firebaseUser.uid) return;
                 const bgApproved = isWorkerProfileApproved(bgApp);
                 setIsFirestoreWorkerApproved(bgApproved);
+                setCachedVerifiedPartnerUid(bgApproved ? firebaseUser.uid : null);
                 setWorkerApplication(bgApp);
                 setWorkerProfile(bgApproved ? bgApp : null);
                 setWorkerLookupSettled(true);
@@ -1015,6 +1019,7 @@ export default function App() {
         const effectiveWorkerApplication: WorkerProfile | null = application;
         const isApprovedWorker = isWorkerProfileApproved(effectiveWorkerApplication);
         setIsFirestoreWorkerApproved(firestoreApproved);
+        setCachedVerifiedPartnerUid(firestoreApproved ? firebaseUser.uid : null);
         setWorkerApplication(effectiveWorkerApplication);
         setWorkerProfile(isApprovedWorker ? effectiveWorkerApplication : null);
 
@@ -1155,9 +1160,17 @@ export default function App() {
         setHandymanJobsLoading(false);
       },
       (err) => {
-        const readable = extractFirestoreErrorMessage(err);
-        setHandymanJobsError(`Firestore error loading Handyman jobs: ${readable}`);
-        showQueryErrorToast(`Could not load Handyman jobs: ${readable}`);
+        console.error('[App] Handyman jobs listener error:', err);
+        setHandymanJobsError(
+          language === 'ur'
+            ? 'Jobs load nahi hue, dobara koshish karein.'
+            : 'Could not load jobs. Please try again.'
+        );
+        showQueryErrorToast(
+          language === 'ur'
+            ? 'Jobs load nahi hue, dobara koshish karein.'
+            : 'Could not load jobs. Please try again.'
+        );
         setHandymanJobsLoading(false);
       },
       normalizedPhone
@@ -1460,6 +1473,10 @@ export default function App() {
   }, [authReady, uid, isAdmin, isAdminRoute, bgNotificationsEnabled]);
 
   const isVerifiedWorkerDoc = isWorkerProfileApproved(workerProfile);
+  const isPartnerHintForUser = Boolean(
+    uid && isCachedVerifiedPartnerUid(uid) && (!workerLookupSettled || isFirestoreWorkerApproved)
+  );
+  const isPartnerForNav = isVerifiedWorkerDoc || isPartnerHintForUser;
   const isAuthorizedWorker = isVerifiedWorkerDoc;
   useEffect(() => {
     if (!authReady || !uid || !isWorkerRoute || isAdmin || isFirestoreWorkerApproved) {
@@ -1474,7 +1491,10 @@ export default function App() {
         setWorkerLookupSettled(true);
         if (isWorkerProfileApproved(app)) {
           setIsFirestoreWorkerApproved(true);
+          setCachedVerifiedPartnerUid(effectiveUid);
           setWorkerProfile(app);
+        } else {
+          setCachedVerifiedPartnerUid(null);
         }
       })
       .catch((err) => {
@@ -1527,8 +1547,11 @@ export default function App() {
             (err) => {
               setWorkerBookingsLoading(false);
               console.error('[App] admin-view partner bookings listener error:', err);
-              const readable = extractFirestoreErrorMessage(err);
-              showQueryErrorToast(`Could not load partner bookings: ${readable}`);
+              showQueryErrorToast(
+                language === 'ur'
+                  ? 'Partner bookings load nahi hue, dobara koshish karein.'
+                  : 'Could not load partner bookings. Please try again.'
+              );
             }
           )
         : subscribeWorkerBookings(
@@ -1540,8 +1563,11 @@ export default function App() {
             (err) => {
               setWorkerBookingsLoading(false);
               console.error('[App] partner bookings listener error:', err);
-              const readable = extractFirestoreErrorMessage(err);
-              showQueryErrorToast(`Could not load partner bookings: ${readable}`);
+              showQueryErrorToast(
+                language === 'ur'
+                  ? 'Jobs load nahi hue, dobara koshish karein.'
+                  : 'Could not load jobs. Please try again.'
+              );
             },
             workerProfile?.phone || userPhone
           );
@@ -1604,6 +1630,7 @@ export default function App() {
       if (workerApplication) {
         const approved = isWorkerProfileApproved(workerApplication);
         setIsFirestoreWorkerApproved(approved);
+        setCachedVerifiedPartnerUid(approved ? saved.id : null);
         setWorkerProfile(approved ? workerApplication : null);
       }
       setStoredActiveRole('partner');
@@ -1637,6 +1664,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     clearStoredActiveRole();
+    setCachedVerifiedPartnerUid(null);
     clearPendingLoginBookingDraft();
     writeStoredActiveCategoryId(null);
     lastAuthUidRef.current = null;
@@ -1874,9 +1902,13 @@ export default function App() {
       setUser(saved);
       setFirestoreBannerError('');
     } catch (err) {
-      const readable = extractFirestoreErrorMessage(err);
-      setFirestoreBannerError(`Firestore error saving profile: ${readable}`);
-      throw new Error(readable);
+      console.error('[App] handleSaveProfile failed:', err);
+      const simpleMsg =
+        language === 'ur'
+          ? 'Profile save nahi hui, dobara koshish karein.'
+          : 'Could not save profile. Please try again.';
+      setFirestoreBannerError(simpleMsg);
+      throw new Error(simpleMsg);
     }
   };
 
@@ -2338,6 +2370,7 @@ export default function App() {
               setWorkerApplication(app);
               const approved = isWorkerProfileApproved(app);
               setIsFirestoreWorkerApproved(approved);
+              setCachedVerifiedPartnerUid(approved ? effectiveUid : null);
               if (approved) {
                 setWorkerProfile(app);
               }
@@ -2351,7 +2384,7 @@ export default function App() {
           activePublicPage={publicPage}
           user={user}
           language={language}
-          isPartner={isAdmin || isVerifiedWorkerDoc}
+          isPartner={isAdmin || isPartnerForNav}
           isPartnerJobsActive={true}
           onOpenPartnerJobs={enterWorkerRoute}
           onSelectTab={(tab) => {
@@ -2681,9 +2714,9 @@ export default function App() {
         activePublicPage={publicPage}
         user={user}
         language={language}
-        isPartner={isVerifiedWorkerDoc}
+        isPartner={isPartnerForNav}
         isPartnerJobsActive={false}
-        onOpenPartnerJobs={isVerifiedWorkerDoc ? enterWorkerRoute : undefined}
+        onOpenPartnerJobs={isPartnerForNav ? enterWorkerRoute : undefined}
         onSelectTab={(tab) => {
           setIsPrivacyOpen(false);
           setSelectedCategoryId(null);

@@ -1,6 +1,7 @@
 import type { User } from 'firebase/auth';
 
 const ACTIVE_ROLE_STORAGE_KEY = 'lahoretask_active_role_v1';
+const VERIFIED_PARTNER_UID_KEY = 'lahoretask_verified_partner_uid_v1';
 export const TEST_AUTH_EMAIL_DOMAIN = '@lahoretask.test';
 
 export type ActiveSessionRole = 'customer' | 'partner';
@@ -31,6 +32,34 @@ export function clearStoredActiveRole(): void {
   } catch {
     // Ignore storage restrictions
   }
+}
+
+export function getCachedVerifiedPartnerUid(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const val = window.localStorage.getItem(VERIFIED_PARTNER_UID_KEY);
+    return val && val.trim().length > 0 ? val.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function setCachedVerifiedPartnerUid(uid: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (uid && uid.trim().length > 0) {
+      window.localStorage.setItem(VERIFIED_PARTNER_UID_KEY, uid.trim());
+    } else {
+      window.localStorage.removeItem(VERIFIED_PARTNER_UID_KEY);
+    }
+  } catch {
+    // Ignore storage restrictions
+  }
+}
+
+export function isCachedVerifiedPartnerUid(uid: string | null | undefined): boolean {
+  if (!uid || !uid.trim()) return false;
+  return getCachedVerifiedPartnerUid() === uid.trim();
 }
 
 /**

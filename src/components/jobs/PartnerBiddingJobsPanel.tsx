@@ -139,12 +139,18 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [busyId, setBusyId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+  const [jobsLoadError, setJobsLoadError] = useState(false);
+  const [jobsRetryKey, setJobsRetryKey] = useState(0);
   const [localJobOverrides, setLocalJobOverrides] = useState<
     Record<string, Partial<ServiceJobRequest>>
   >({});
   const [jobFeedbackByJob, setJobFeedbackByJob] = useState<
     Record<string, { type: 'error' | 'info'; text: string }>
   >({});
+  const [otpErrorByJob, setOtpErrorByJob] = useState<
+    Record<string, { kind: 'start' | 'complete'; text: string }>
+  >({});
+  const [photoErrorByJob, setPhotoErrorByJob] = useState<Record<string, string>>({});
   const [pendingBeforePreviewByJob, setPendingBeforePreviewByJob] = useState<Record<string, string>>({});
   const [pendingAfterPreviewByJob, setPendingAfterPreviewByJob] = useState<Record<string, string>>({});
   const [checkingApproval, setCheckingApproval] = useState(false);
@@ -480,19 +486,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
   useEffect(() => {
     setErrorMsg('');
+    setJobsLoadError(false);
     const u1 = isFirestoreApproved
       ? subscribePartnerServiceJobs(
           (jobs) => {
+            setJobsLoadError(false);
             setAllPartnerJobs(jobs);
           },
           (err) => {
             console.error('[PartnerBiddingJobsPanel] partner jobs error:', err);
-            const readable = extractFirestoreErrorMessage(err) || err?.message || 'Unknown error';
-            setErrorMsg(
-              isUr
-                ? `Kaam load karne mein masla aaya (${readable}). Dobara koshish karein ya Admin se Partner verification check karwayein.`
-                : `Unable to load Pending Jobs: ${readable}`
-            );
+            setJobsLoadError(true);
           },
           { partnerUid, partnerPhone: effectivePartnerPhone, isVerified }
         )
@@ -502,16 +505,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         })();
     const u2 = subscribePartnerAcceptedServiceJobs(
       partnerUid,
-      setAcceptedJobs,
+      (jobs) => {
+        setJobsLoadError(false);
+        setAcceptedJobs(jobs);
+      },
       (err) => {
         console.error('[PartnerBiddingJobsPanel] accepted jobs error:', err);
-        const readable = extractFirestoreErrorMessage(err) || err?.message || 'Unknown error';
-        setErrorMsg((prev) =>
-          prev ||
-          (isUr
-            ? `Confirmed kaam load karne mein masla aaya (${readable}).`
-            : `Unable to load confirmed jobs: ${readable}`)
-        );
+        setJobsLoadError(true);
       },
       effectivePartnerPhone
     );
@@ -519,7 +519,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       u1();
       u2();
     };
-  }, [partnerUid, isVerified, isUr, isFirestoreApproved, effectivePartnerPhone]);
+  }, [partnerUid, isVerified, isUr, isFirestoreApproved, effectivePartnerPhone, jobsRetryKey]);
 
   // Subscribe to this partner's own bids on all fetched + accepted jobs (no collectionGroup index needed)
   const bidSubJobIdsKey = useMemo(
@@ -863,55 +863,88 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const formatPartnerActionError = (err: unknown, fallbackEn: string, fallbackUr: string): string => {
     const raw = extractFirestoreErrorMessage(err) || (err instanceof Error ? err.message : String(err || ''));
     const lower = raw.toLowerCase();
+    console.error('[PartnerBiddingJobsPanel] technical error:', err);
+
     if (
+      raw === 'OTP_INVALID' ||
+      lower.includes('incorrect') ||
+      lower.includes('otp verification failed')
+    ) {
+      return isUr
+        ? 'OTP ghalat hai, dobara check karein.'
+        : 'Incorrect OTP. Please check and try again.';
+    }
+    if (
+      raw === 'OTP_NETWORK_ERROR' ||
       lower.includes('unavailable') ||
       lower.includes('network') ||
       lower.includes('offline') ||
       lower.includes('failed to fetch')
     ) {
       return isUr
-        ? 'Internet connection ka masla hai. Net check karein aur dobara koshish karein.'
-        : 'Network error. Please check your internet connection and try again.';
+        ? 'Internet connection ka masla hai. Dobara koshish karein.'
+        : 'Connection issue. Please check your internet and try again.';
     }
-    if (lower.includes('incorrect') || lower.includes('otp verification failed')) {
+    if (raw === 'OTP_VERIFY_FAILED') {
       return isUr
-        ? 'OTP tasdeeq nahi ho saka: ya to 4-digit OTP ghalat hai, ya is booking ka OTP/assignment Firestore mein mojood nahi hai.'
-        : 'OTP verification failed: either the 4-digit OTP is incorrect, or this booking\'s OTP/assignment is missing in Firestore.';
+        ? 'OTP verify nahi ho saka, dobara koshish karein.'
+        : 'Could not verify OTP. Please try again.';
+    }
+    if (raw === 'JOBS_LOAD_FAILED') {
+      return isUr
+        ? 'Jobs load nahi hue, dobara koshish karein.'
+        : 'Could not load jobs. Please try again.';
+    }
+    if (raw === 'PHOTO_TOO_LARGE' || lower.includes('too large') || lower.includes('exceeds')) {
+      return isUr
+        ? 'Photo upload nahi ho saki, koi aur photo chunein.'
+        : 'Could not upload this photo. Please try another photo.';
+    }
+    if (
+      raw === 'PHOTO_EMPTY' ||
+      raw === 'PHOTO_UNREADABLE' ||
+      raw === 'PHOTO_COMPRESS_FAILED' ||
+      lower.includes('decode') ||
+      lower.includes('could not read') ||
+      lower.includes('empty')
+    ) {
+      return isUr
+        ? 'Photo upload nahi ho saki, dobara koshish karein.'
+        : 'Could not read this photo. Please try another photo.';
     }
     if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
-      return isUr
-        ? 'Ijazat nahi mili (Permission denied). Barah-e-karam dobara login karein ya admin se partner assignment check karwayein.'
-        : 'Permission denied. Please sign in again or ask Admin to verify your partner assignment on this booking.';
-    }
-    if (lower.includes('too large') || lower.includes('size') || lower.includes('exceeds')) {
-      return isUr
-        ? 'Tasveer ka size bohat bara hai. Chhoti ya saaf photo chunein.'
-        : 'Photo is too large to upload. Please select a smaller or simpler image.';
-    }
-    if (lower.includes('decode') || lower.includes('could not read image') || lower.includes('empty')) {
-      return isUr
-        ? 'Ye tasveer open nahi ho saki. Dobara koi JPG/PNG photo chunein.'
-        : 'This photo could not be read. Please choose a valid JPG or PNG image.';
-    }
-    if (raw && !raw.trim().startsWith('{')) {
-      return raw;
+      return isUr ? fallbackUr : fallbackEn;
     }
     return isUr ? fallbackUr : fallbackEn;
   };
 
   const setJobFeedback = (jobId: string, type: 'error' | 'info', text: string) => {
     setJobFeedbackByJob((prev) => ({ ...prev, [jobId]: { type, text } }));
-    if (type === 'error') {
-      setErrorMsg(text);
-      setInfoMsg('');
-    } else {
+    if (type === 'info') {
       setInfoMsg(text);
-      setErrorMsg('');
     }
   };
 
   const clearJobFeedback = (jobId: string) => {
     setJobFeedbackByJob((prev) => {
+      if (!prev[jobId]) return prev;
+      const next = { ...prev };
+      delete next[jobId];
+      return next;
+    });
+  };
+
+  const clearOtpError = (jobId: string) => {
+    setOtpErrorByJob((prev) => {
+      if (!prev[jobId]) return prev;
+      const next = { ...prev };
+      delete next[jobId];
+      return next;
+    });
+  };
+
+  const clearPhotoError = (jobId: string) => {
+    setPhotoErrorByJob((prev) => {
       if (!prev[jobId]) return prev;
       const next = { ...prev };
       delete next[jobId];
@@ -934,10 +967,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     successText: string,
     fallbackEn: string,
     fallbackUr: string,
-    optimisticPatch?: Partial<ServiceJobRequest>
+    optimisticPatch?: Partial<ServiceJobRequest>,
+    otpErrorSlot?: 'start' | 'complete'
   ) => {
     clearJobFeedback(jobId);
-    setErrorMsg('');
+    if (otpErrorSlot) {
+      clearOtpError(jobId);
+    }
     setInfoMsg('');
     setBusyId(busyKey);
     try {
@@ -951,7 +987,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       setJobFeedback(jobId, 'info', successText);
     } catch (err) {
       console.error('[PartnerBiddingJobsPanel] action error:', err);
-      setJobFeedback(jobId, 'error', formatPartnerActionError(err, fallbackEn, fallbackUr));
+      const userText = formatPartnerActionError(err, fallbackEn, fallbackUr);
+      if (otpErrorSlot) {
+        setOtpErrorByJob((prev) => ({
+          ...prev,
+          [jobId]: { kind: otpErrorSlot, text: userText },
+        }));
+      } else {
+        setJobFeedback(jobId, 'error', userText);
+      }
     } finally {
       setBusyId(null);
     }
@@ -960,11 +1004,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const handlePhotoUpload = async (
     jobId: string,
     kind: 'before' | 'after',
-    file: File
+    file: File,
+    onResetInput?: () => void
   ) => {
     const busyKey = `${jobId}-${kind}`;
+    clearPhotoError(jobId);
     clearJobFeedback(jobId);
-    setErrorMsg('');
     setInfoMsg('');
 
     let localPreview = '';
@@ -1006,9 +1051,22 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         },
       }));
 
-      setJobFeedback(
-        jobId,
-        'info',
+      // Swap seamlessly from temporary blob preview to persisted compressed data URL immediately.
+      if (kind === 'before') {
+        setPendingBeforePreviewByJob((prev) => {
+          const next = { ...prev };
+          delete next[jobId];
+          return next;
+        });
+      } else {
+        setPendingAfterPreviewByJob((prev) => {
+          const next = { ...prev };
+          delete next[jobId];
+          return next;
+        });
+      }
+
+      setInfoMsg(
         kind === 'before'
           ? isUr
             ? 'Before photo upload ho gayi.'
@@ -1032,21 +1090,23 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           return next;
         });
       }
-      setJobFeedback(
-        jobId,
-        'error',
-        formatPartnerActionError(
-          err,
-          kind === 'before'
-            ? 'Failed to upload before-work photo. Please try again.'
-            : 'Failed to upload after-work photo. Please try again.',
-          kind === 'before'
-            ? 'Kaam se pehle ki photo upload nahi ho saki. Dobara koshish karein.'
-            : 'Kaam ke baad ki photo upload nahi ho saki. Dobara koshish karein.'
-        )
+      const userErr = formatPartnerActionError(
+        err,
+        kind === 'before'
+          ? 'Could not upload before-work photo. Please try again.'
+          : 'Could not upload after-work photo. Please try again.',
+        kind === 'before'
+          ? 'Kaam se pehle ki photo upload nahi ho saki. Dobara koshish karein.'
+          : 'Kaam ke baad ki photo upload nahi ho saki. Dobara koshish karein.'
       );
+      setPhotoErrorByJob((prev) => ({ ...prev, [jobId]: userErr }));
     } finally {
       setBusyId(null);
+      try {
+        onResetInput?.();
+      } catch {
+        // ignore
+      }
     }
   };
 
@@ -1498,12 +1558,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             <p className="font-bold text-amber-200">
               {isUr
                 ? 'Admin ki manzoori ka intizar hai'
-                : 'Waiting for Admin approval in Firestore'}
+                : 'Waiting for Admin approval'}
             </p>
             <p className="text-amber-100/90">
               {isUr
-                ? `Aap ka workers/${partnerUid} record "Pending Verification" mein save ho chuka hai. Pending Jobs dekhne ke liye Admin Panel (#admin) se is UID ko Approve / Activate karein.`
-                : `Your workers/${partnerUid} record is saved as "Pending Verification". To unlock Pending Jobs, approve/activate this UID in Admin Panel (#admin) as lahoretask@gmail.com.`}
+                ? 'Aap ki partner darkhwast review ke marhalay mein hai. Manzoori ke baad naye kaam yahan show honge.'
+                : 'Your partner application is under review. Once approved, pending jobs will appear here.'}
             </p>
           </div>
           {onRefreshApproval && (
@@ -1538,6 +1598,28 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         </div>
       )}
 
+      {jobsLoadError && (
+        <div
+          role="alert"
+          className="p-3.5 rounded-xl bg-red-950/75 border border-red-500/65 text-xs sm:text-sm font-semibold text-red-100 flex flex-wrap items-center justify-between gap-3"
+        >
+          <span>
+            {isUr
+              ? 'Jobs load nahi hue, dobara koshish karein.'
+              : 'Could not load jobs. Please try again.'}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setJobsLoadError(false);
+              setJobsRetryKey((k) => k + 1);
+            }}
+            className="min-h-[36px] px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold cursor-pointer shrink-0 transition-colors"
+          >
+            {isUr ? 'Dobara Koshish' : 'Retry'}
+          </button>
+        </div>
+      )}
       {errorMsg && (
         <div
           role="alert"
@@ -1591,11 +1673,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   : 'Partner verification is required before sending rates.'}
               </div>
             ) : sortedOpenJobs.length === 0 ? (
-              <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-8 text-center text-sm text-slate-400">
-                {isUr
-                  ? 'Abhi koi pending kaam nahi hai. Naya kaam aate hi foran yahan show hoga.'
-                  : 'No pending customer bookings right now. Incoming requests will appear here live.'}
-              </div>
+              jobsLoadError ? null : (
+                <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-8 text-center text-sm text-slate-400">
+                  {isUr
+                    ? 'Abhi koi pending kaam nahi hai. Naya kaam aate hi foran yahan show hoga.'
+                    : 'No pending customer bookings right now. Incoming requests will appear here live.'}
+                </div>
+              )
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {sortedOpenJobs.map((job) => {
@@ -2559,7 +2643,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             placeholder={isUr ? '4-digit Start OTP' : '4-digit Start OTP'}
                             value={startOtpByJob[job.jobId] || ''}
                             onChange={(e) => {
-                              clearJobFeedback(job.jobId);
+                              clearOtpError(job.jobId);
                               setStartOtpByJob((prev) => ({
                                 ...prev,
                                 [job.jobId]: e.target.value.replace(/\D/g, ''),
@@ -2573,13 +2657,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             onClick={() => {
                               const code = (startOtpByJob[job.jobId] || '').replace(/\D/g, '');
                               if (code.length !== 4) {
-                                setJobFeedback(
-                                  job.jobId,
-                                  'error',
-                                  isUr
-                                    ? 'Customer se 4-digit Start Job OTP le kar darj karein.'
-                                    : 'Enter the 4-digit Start Job OTP from the customer.'
-                                );
+                                setOtpErrorByJob((prev) => ({
+                                  ...prev,
+                                  [job.jobId]: {
+                                    kind: 'start',
+                                    text: isUr
+                                      ? 'Customer se 4-digit Start OTP le kar darj karein.'
+                                      : 'Enter the 4-digit Start OTP from the customer.',
+                                  },
+                                }));
                                 return;
                               }
                               void runJobAction(
@@ -2592,12 +2678,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                 isUr
                                   ? 'Start OTP verify ho gaya! Kaam shuru ho gaya hai.'
                                   : 'Start Job OTP verified! Job marked In Progress.',
-                                'Could not verify Start Job OTP. Please try again.',
-                                'Start OTP verify nahi ho saka. Dobara koshish karein.',
+                                'Incorrect OTP. Please check and try again.',
+                                'OTP ghalat hai, dobara check karein.',
                                 {
                                   status: 'in_progress',
                                   startOtpVerifiedAt: new Date().toISOString(),
-                                }
+                                },
+                                'start'
                               );
                             }}
                             className="min-h-[38px] px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
@@ -2608,6 +2695,14 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             <span>{isUr ? 'Kaam Shuru OTP Verify' : 'Verify & Start Job'}</span>
                           </button>
                         </div>
+                        {otpErrorByJob[job.jobId]?.kind === 'start' && (
+                          <div
+                            role="alert"
+                            className="rounded-lg px-3 py-2 text-xs font-semibold bg-red-950/75 border border-red-500/60 text-red-100"
+                          >
+                            {otpErrorByJob[job.jobId].text}
+                          </div>
+                        )}
                         <p className="text-[11px] text-slate-400">
                           {isUr
                             ? 'Before-work photo lazmi nahi, lekin saboot ke liye upload karna behtar hai.'
@@ -2722,14 +2817,18 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                               </span>
                               <input
                                 type="file"
-                                accept="image/*"
+                                accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif,image/*"
                                 disabled={isUploadingBefore}
-                                className="hidden"
+                                className="sr-only"
                                 onChange={(e) => {
-                                  const f = e.target.files?.[0];
-                                  e.currentTarget.value = '';
+                                  const inputEl = e.currentTarget;
+                                  const f = inputEl.files?.[0];
                                   if (f) {
-                                    void handlePhotoUpload(job.jobId, 'before', f);
+                                    void handlePhotoUpload(job.jobId, 'before', f, () => {
+                                      inputEl.value = '';
+                                    });
+                                  } else {
+                                    inputEl.value = '';
                                   }
                                 }}
                               />
@@ -2761,14 +2860,18 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                 </span>
                                 <input
                                   type="file"
-                                  accept="image/*"
+                                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif,image/*"
                                   disabled={isUploadingAfter}
-                                  className="hidden"
+                                  className="sr-only"
                                   onChange={(e) => {
-                                    const f = e.target.files?.[0];
-                                    e.currentTarget.value = '';
+                                    const inputEl = e.currentTarget;
+                                    const f = inputEl.files?.[0];
                                     if (f) {
-                                      void handlePhotoUpload(job.jobId, 'after', f);
+                                      void handlePhotoUpload(job.jobId, 'after', f, () => {
+                                        inputEl.value = '';
+                                      });
+                                    } else {
+                                      inputEl.value = '';
                                     }
                                   }}
                                 />
@@ -2787,77 +2890,85 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                               </button>
                             )}
                           </div>
+                          {photoErrorByJob[job.jobId] && (
+                            <div
+                              role="alert"
+                              className="rounded-lg px-3 py-2 text-xs font-semibold bg-red-950/75 border border-red-500/60 text-red-100"
+                            >
+                              {photoErrorByJob[job.jobId]}
+                            </div>
+                          )}
                         </div>
                       );
                     })()}
 
-                    {jobFeedbackByJob[job.jobId] && (
-                      <div
-                        role={jobFeedbackByJob[job.jobId].type === 'error' ? 'alert' : 'status'}
-                        className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
-                          jobFeedbackByJob[job.jobId].type === 'error'
-                            ? 'bg-red-950/75 border-red-500/60 text-red-100'
-                            : 'bg-emerald-950/60 border-emerald-500/45 text-emerald-200'
-                        }`}
-                      >
-                        {jobFeedbackByJob[job.jobId].text}
-                      </div>
-                    )}
-
                     {/* Complete Job OTP */}
                     {job.startOtpVerifiedAt && !job.completeOtpVerifiedAt && (
-                      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-[#131620] p-3">
-                        <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                        <input
-                          type="text"
-                          maxLength={4}
-                          inputMode="numeric"
-                          placeholder={isUr ? '4-hindsa Complete OTP' : '4-digit Complete OTP'}
-                          value={completeOtpByJob[job.jobId] || ''}
-                          onChange={(e) => {
-                            clearJobFeedback(job.jobId);
-                            setCompleteOtpByJob((prev) => ({
-                              ...prev,
-                              [job.jobId]: e.target.value.replace(/\D/g, ''),
-                            }));
-                          }}
-                          className="w-36 min-h-[38px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white tracking-widest tabular-nums"
-                        />
-                        <button
-                          type="button"
-                          disabled={busyId === `${job.jobId}-complete`}
-                          onClick={() => {
-                            const code = (completeOtpByJob[job.jobId] || '').replace(/\D/g, '');
-                            if (code.length !== 4) {
-                              setJobFeedback(
+                      <div className="space-y-2 rounded-xl bg-[#131620] p-3">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                          <input
+                            type="text"
+                            maxLength={4}
+                            inputMode="numeric"
+                            placeholder={isUr ? '4-hindsa Complete OTP' : '4-digit Complete OTP'}
+                            value={completeOtpByJob[job.jobId] || ''}
+                            onChange={(e) => {
+                              clearOtpError(job.jobId);
+                              setCompleteOtpByJob((prev) => ({
+                                ...prev,
+                                [job.jobId]: e.target.value.replace(/\D/g, ''),
+                              }));
+                            }}
+                            className="w-36 min-h-[38px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white tracking-widest tabular-nums"
+                          />
+                          <button
+                            type="button"
+                            disabled={busyId === `${job.jobId}-complete`}
+                            onClick={() => {
+                              const code = (completeOtpByJob[job.jobId] || '').replace(/\D/g, '');
+                              if (code.length !== 4) {
+                                setOtpErrorByJob((prev) => ({
+                                  ...prev,
+                                  [job.jobId]: {
+                                    kind: 'complete',
+                                    text: isUr
+                                      ? 'Customer se 4-digit Complete OTP le kar darj karein.'
+                                      : 'Enter the 4-digit Complete OTP from the customer.',
+                                  },
+                                }));
+                                return;
+                              }
+                              void runJobAction(
                                 job.jobId,
-                                'error',
-                                isUr
-                                  ? 'Customer se 4-digit Complete Job OTP le kar darj karein.'
-                                  : 'Enter the 4-digit Complete Job OTP from the customer.'
+                                `${job.jobId}-complete`,
+                                async () => {
+                                  await partnerVerifyCompleteOtp(job.jobId, code);
+                                  setCompleteOtpByJob((prev) => ({ ...prev, [job.jobId]: '' }));
+                                },
+                                isUr ? 'Complete OTP verify ho gaya!' : 'Complete Job OTP verified!',
+                                'Incorrect OTP. Please check and try again.',
+                                'OTP ghalat hai, dobara check karein.',
+                                { completeOtpVerifiedAt: new Date().toISOString() },
+                                'complete'
                               );
-                              return;
-                            }
-                            void runJobAction(
-                              job.jobId,
-                              `${job.jobId}-complete`,
-                              async () => {
-                                await partnerVerifyCompleteOtp(job.jobId, code);
-                                setCompleteOtpByJob((prev) => ({ ...prev, [job.jobId]: '' }));
-                              },
-                              isUr ? 'Complete OTP verify ho gaya!' : 'Complete Job OTP verified!',
-                              'Could not verify Complete Job OTP. Please try again.',
-                              'Complete OTP verify nahi ho saka. Dobara koshish karein.',
-                              { completeOtpVerifiedAt: new Date().toISOString() }
-                            );
-                          }}
-                          className="min-h-[38px] px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
-                        >
-                          {busyId === `${job.jobId}-complete` && (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          )}
-                          <span>{isUr ? 'Complete OTP Verify' : 'Verify Completion OTP'}</span>
-                        </button>
+                            }}
+                            className="min-h-[38px] px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                          >
+                            {busyId === `${job.jobId}-complete` && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            <span>{isUr ? 'Complete OTP Verify' : 'Verify Completion OTP'}</span>
+                          </button>
+                        </div>
+                        {otpErrorByJob[job.jobId]?.kind === 'complete' && (
+                          <div
+                            role="alert"
+                            className="rounded-lg px-3 py-2 text-xs font-semibold bg-red-950/75 border border-red-500/60 text-red-100"
+                          >
+                            {otpErrorByJob[job.jobId].text}
+                          </div>
+                        )}
                       </div>
                     )}
 

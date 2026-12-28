@@ -1113,7 +1113,7 @@ export async function uploadJobPhoto(
   file: File,
   _folder: 'request' | 'before_work' | 'after_work'
 ): Promise<string> {
-  if (file.size <= 0) throw new Error('Selected photo is empty.');
+  if (!file) throw new Error('PHOTO_EMPTY');
   const compressed = await compressImageFileToBase64Jpeg(file, {
     maxDimension: 800,
     maxBytes: MAX_SINGLE_THUMBNAIL_BYTES,
@@ -2084,9 +2084,12 @@ export async function fetchPartnerServiceJobsFromServer(options?: {
       }
     }
     if (throwOnError && errors.length === queryConfigs.length && errors.length > 0) {
-      const firstErr = errors[0].reason;
-      const baseMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
-      throw new Error(`${baseMsg} [queries: ${errors.map((e) => e.label).join(', ')}]`);
+      console.error('[LahoreTask][PartnerJobsRestError] all queries failed:', {
+        dbId,
+        uid: currentUid,
+        errors,
+      });
+      throw new Error('JOBS_LOAD_FAILED');
     }
     return docs;
   };
@@ -2175,6 +2178,7 @@ export function subscribePartnerServiceJobs(
             return;
           }
           const baseMsg = `[${code}] Partner query (${sourceKey} on db=${firestoreDatabaseId}/service_job_requests) failed: ${message}`;
+          console.error('[LahoreTask][PartnerJobsListenerError]', baseMsg);
           if (sourceKey === 'open_statuses' && code === 'permission-denied') {
             void Promise.allSettled([
               getDoc(doc(db, 'workers', effectivePartnerUid)),
@@ -2191,12 +2195,12 @@ export function subscribePartnerServiceJobs(
               };
               const diag = `uid=${effectivePartnerUid} | workers/${effectivePartnerUid}: ${summarize(wRes)} | activeWorkers/${effectivePartnerUid}: ${summarize(awRes)}`;
               console.error('[LahoreTask][PartnerJobsPermissionDiag]', diag);
-              onError?.(new Error(`${baseMsg} (${diag})`));
+              onError?.(new Error('JOBS_LOAD_FAILED'));
             });
             return;
           }
           if (!isOptional) {
-            onError?.(new Error(baseMsg));
+            onError?.(new Error('JOBS_LOAD_FAILED'));
           }
         }
       )
@@ -4148,7 +4152,7 @@ export async function ensureAssignedPartnerUid(
 function classifyOtpVerifyError(err: unknown, otpType: 'start' | 'complete'): Error {
   const raw = err instanceof Error ? err.message : String(err || '');
   const lower = raw.toLowerCase();
-  const label = otpType === 'start' ? 'Start Job' : 'Complete Job';
+  console.error(`[LahoreTask][OtpVerifyError:${otpType}]`, err);
 
   if (
     lower.includes('unavailable') ||
@@ -4156,18 +4160,12 @@ function classifyOtpVerifyError(err: unknown, otpType: 'start' | 'complete'): Er
     lower.includes('offline') ||
     lower.includes('failed to fetch')
   ) {
-    return new Error(
-      `Network error while verifying ${label} OTP. Check your internet and try again. (${raw})`
-    );
+    return new Error('OTP_NETWORK_ERROR');
   }
   if (lower.includes('permission-denied') || lower.includes('missing or insufficient permissions')) {
-    return new Error(
-      `OTP verification failed: either the 4-digit ${label} OTP is incorrect, or this booking's OTP/assignment is missing in Firestore. (${raw})`
-    );
+    return new Error('OTP_INVALID');
   }
-  return new Error(
-    raw || `Could not verify ${label} OTP. Please try again.`
-  );
+  return new Error('OTP_VERIFY_FAILED');
 }
 
 export async function partnerVerifyStartOtp(jobId: string, otpInput: string): Promise<void> {
