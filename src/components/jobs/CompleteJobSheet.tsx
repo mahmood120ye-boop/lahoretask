@@ -298,7 +298,8 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
                       <span>{isUr ? 'Photo badlein' : 'Change photo'}</span>
                       <input
                         type="file"
-                        accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif,image/*"
+                        accept="image/*"
+                        capture="environment"
                         disabled={isCompressing || isSubmitting}
                         className="sr-only"
                         onChange={handleFileChange}
@@ -326,18 +327,19 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
                   <>
                     <Camera className="w-6 h-6 text-[#F4E4B0]" />
                     <span className="text-sm font-extrabold text-white">
-                      {isUr ? 'Kaam Ke Baad Photo Upload / Lein' : 'Upload / Take After Work Photo'}
+                      {isUr ? 'Kaam Ke Baad Photo Lein' : 'Take After Work Photo'}
                     </span>
                     <span className="text-[11px] text-slate-400">
                       {isUr
-                        ? 'Camera ya gallery se photo chunein'
-                        : 'Choose from camera or gallery'}
+                        ? 'Camera se abhi ki photo lein'
+                        : 'Take a live photo using your camera'}
                     </span>
                   </>
                 )}
                 <input
                   type="file"
-                  accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif,image/*"
+                  accept="image/*"
+                  capture="environment"
                   disabled={isCompressing || isSubmitting}
                   className="sr-only"
                   onChange={handleFileChange}
