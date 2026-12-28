@@ -32,6 +32,10 @@ import {
 } from '../../types';
 import { ServiceJobEscrowDetails, ServiceJobRequest } from '../../types/jobs';
 import { fetchEscrowDetails } from '../../services/jobsService';
+import {
+  formatPreferredDateDisplay,
+  formatPreferredTimeDisplay,
+} from '../../utils/i18n';
 
 export type BookingMobileFilter =
   | 'All'
@@ -300,8 +304,8 @@ export function buildUnifiedAdminItems(
       refCode: j.referenceCode || j.jobId.slice(0, 8),
       title: j.issueTitle || j.subCategoryTitle || 'Service Request',
       area: j.lahoreArea || 'Lahore',
-      dateLabel: j.preferredDate || '',
-      timeLabel: j.preferredTime || '',
+      dateLabel: formatPreferredDateDisplay(j.preferredDate || '', isUr ? 'ur' : 'en'),
+      timeLabel: formatPreferredTimeDisplay(j.preferredTime || '', isUr ? 'ur' : 'en'),
       amount,
       customerName: j.customerName || j.customerFullName || j.customerFirstName || 'Customer',
       customerPhone: j.customerPhone || j.phone || '',
@@ -1576,6 +1580,12 @@ export const AdminPaymentsMobileView: React.FC<{
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   type PaymentCardItem = {
     id: string;
@@ -1716,16 +1726,30 @@ export const AdminPaymentsMobileView: React.FC<{
         <div className="space-y-4">
           {pendingPayments.map((item) => {
             const isBusy = busyId === item.id;
+            const submittedMs = Date.parse(item.submittedAt);
+            const ageMs = Number.isFinite(submittedMs) ? nowMs - submittedMs : 0;
+            const isOverdue30m = ageMs > 30 * 60 * 1000;
             return (
               <article
                 key={item.id}
-                className="p-4 sm:p-5 rounded-3xl bg-[#121622] border-2 border-red-500/55 shadow-lg space-y-4"
+                className={`p-4 sm:p-5 rounded-3xl shadow-lg space-y-4 border-2 ${
+                  isOverdue30m
+                    ? 'bg-red-950/35 border-red-500'
+                    : 'bg-[#121622] border-amber-400/55'
+                }`}
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-base sm:text-lg font-bold text-white truncate">
-                      {item.customerName}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-base sm:text-lg font-bold text-white truncate">
+                        {item.customerName}
+                      </p>
+                      {isOverdue30m && (
+                        <span className="px-2 py-0.5 rounded-full bg-red-600/90 text-white text-[10px] font-extrabold uppercase tracking-wide shrink-0">
+                          {isUr ? '30+ min se baqi' : 'Overdue (30m+)'}
+                        </span>
+                      )}
+                    </div>
                     <p className="font-mono text-sm font-extrabold text-[#F4E4B0] tabular-nums mt-0.5">
                       {item.refCode}
                     </p>

@@ -84,12 +84,15 @@ import {
 } from '../utils/handymanAutoDetect';
 import {
   formatJobDisplayStatusLabel,
+  formatPreferredDateDisplay,
+  formatPreferredTimeDisplay,
   getAdvancePayButtonLabel,
   getEscrowBreakdownLabels,
   getStoredLanguage,
 } from '../utils/i18n';
 import { JobEscrowPaymentModal } from './jobs/JobEscrowPaymentModal';
 import { MaskedJobChatModal } from './jobs/MaskedJobChatModal';
+import { PaymentVerificationActions } from './jobs/PaymentVerificationActions';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import { VerifiedBadge } from './VerifiedBadge';
 
@@ -932,7 +935,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                 }`}
                               />
                               <span>
-                                {job.preferredDate} · {job.preferredTime}
+                                {formatPreferredDateDisplay(job.preferredDate, language)} ·{' '}
+                                {formatPreferredTimeDisplay(job.preferredTime, language)}
                               </span>
                             </span>
                             <span className="inline-flex items-center gap-1">
@@ -1020,38 +1024,52 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             </p>
                           )}
                           {job.agreedAmount ? (
-                            <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-300 font-semibold">
-                                  {breakdownLabels.totalRate}
-                                </span>
-                                <span className="text-white font-extrabold">
-                                  {formatPKR(escrowSplit.totalAmount)}
-                                </span>
-                              </div>
-                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
-                                <span className="text-[#F4E4B0] font-bold">
-                                  {breakdownLabels.advanceTitle}
-                                  <span className="block text-[10px] font-normal text-slate-400">
-                                    {breakdownLabels.advanceSub}
-                                  </span>
-                                </span>
-                                <span className="text-[#F4E4B0] font-extrabold shrink-0">
-                                  {formatPKR(escrowSplit.advance20Online)}
-                                </span>
-                              </div>
-                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
-                                <span className="text-emerald-300 font-bold">
-                                  {breakdownLabels.afterWorkTitle}
-                                  <span className="block text-[10px] font-normal text-slate-400">
-                                    {breakdownLabels.afterWorkSub}
-                                  </span>
-                                </span>
-                                <span className="text-emerald-400 font-extrabold shrink-0">
-                                  {formatPKR(escrowSplit.remaining80AfterWork)}
-                                </span>
-                              </div>
-                            </div>
+                            (() => {
+                              const cardAdvanceState: 'pending' | 'submitted' | 'confirmed' =
+                                isEscrowActive
+                                  ? 'confirmed'
+                                  : isJobAwaitingVerification
+                                  ? 'submitted'
+                                  : 'pending';
+                              const cardBreakdownLabels = getEscrowBreakdownLabels(
+                                language,
+                                cardAdvanceState
+                              );
+                              return (
+                                <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="text-slate-300 font-semibold">
+                                      {cardBreakdownLabels.totalRate}
+                                    </span>
+                                    <span className="text-white font-extrabold">
+                                      {formatPKR(escrowSplit.totalAmount)}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                    <span className="text-[#F4E4B0] font-bold">
+                                      {cardBreakdownLabels.advanceTitle}
+                                      <span className="block text-[10px] font-normal text-slate-400">
+                                        {cardBreakdownLabels.advanceSub}
+                                      </span>
+                                    </span>
+                                    <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                                      {formatPKR(escrowSplit.advance20Online)}
+                                    </span>
+                                  </div>
+                                  <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                    <span className="text-emerald-300 font-bold">
+                                      {cardBreakdownLabels.afterWorkTitle}
+                                      <span className="block text-[10px] font-normal text-slate-400">
+                                        {cardBreakdownLabels.afterWorkSub}
+                                      </span>
+                                    </span>
+                                    <span className="text-emerald-400 font-extrabold shrink-0">
+                                      {formatPKR(escrowSplit.remaining80AfterWork)}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })()
                           ) : null}
                           {job.voiceNoteUrl && (
                             <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-2 flex flex-wrap items-center gap-2">
@@ -1488,84 +1506,95 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 {isOfferAcceptedAwaitingPayment && (
                   <div className="space-y-3 pt-2">
                     {isJobAwaitingVerification ? (
-                      <div
-                        role="status"
-                        className="rounded-2xl bg-[#131620] border border-amber-400/60 p-4 space-y-3"
-                      >
-                        <div className="flex items-start gap-2.5">
-                          <Clock className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
-                          <div className="space-y-1">
-                            <p className="text-sm font-extrabold text-amber-200">
-                              {isUr ? 'Payment Tasdeeq Baqi Hai' : 'Payment Verification Pending'}
-                            </p>
-                            <p className="text-xs text-slate-300">
-                              {isUr
-                                ? 'Aapki TXN ID jama ho gayi hai. Admin tasdeeq ke baad booking confirm hogi.'
-                                : 'Your payment TXN ID has been submitted. Admin verification will confirm this booking.'}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl bg-[#06070A] border border-white/10 p-3 text-xs tabular-nums">
-                          <div>
-                            <span className="text-slate-400 block">
-                              {isUr ? 'Tariqa' : 'Payment Method'}
-                            </span>
-                            <span className="text-white font-bold">
-                              {job.paymentMethod || 'JazzCash'}
-                            </span>
-                          </div>
-                          <div>
-                            <span className="text-slate-400 block">
-                              {isUr ? 'Transaction ID (TXN)' : 'Transaction ID'}
-                            </span>
-                            <span className="text-[#F4E4B0] font-bold break-all">
-                              {job.escrowTransactionId || '—'}
-                            </span>
-                          </div>
-                        </div>
-                        <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5 text-xs tabular-nums">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-300 font-semibold">
-                              {breakdownLabels.totalRate}
-                            </span>
-                            <span className="text-white font-extrabold">{formatPKR(escrowSplit.totalAmount)}</span>
-                          </div>
-                          <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
-                            <span className="text-[#F4E4B0] font-bold">
-                              {breakdownLabels.advanceTitle}
-                              <span className="block text-[10px] font-normal text-slate-400">
-                                {breakdownLabels.advanceSub}
+                      (() => {
+                        const submittedLabels = getEscrowBreakdownLabels(language, 'submitted');
+                        return (
+                          <div
+                            role="status"
+                            className="rounded-2xl bg-[#131620] border border-amber-400/60 p-4 space-y-3"
+                          >
+                            <div className="flex items-start gap-2.5">
+                              <Clock className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
+                              <div className="space-y-1">
+                                <p className="text-sm font-extrabold text-amber-200">
+                                  {isUr ? 'Payment Tasdeeq Baqi Hai' : 'Payment Verification Pending'}
+                                </p>
+                                <p className="text-xs text-slate-300">
+                                  {isUr
+                                    ? 'Aapki TXN ID jama ho gayi hai. Admin tasdeeq ke baad booking confirm hogi.'
+                                    : 'Your payment TXN ID has been submitted. Admin verification will confirm this booking.'}
+                                </p>
+                              </div>
+                            </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-xl bg-[#06070A] border border-white/10 p-3 text-xs tabular-nums">
+                              <div>
+                                <span className="text-slate-400 block">
+                                  {isUr ? 'Tariqa' : 'Payment Method'}
+                                </span>
+                                <span className="text-white font-bold">
+                                  {job.paymentMethod || 'JazzCash'}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-slate-400 block">
+                                  {isUr ? 'Transaction ID (TXN)' : 'Transaction ID'}
+                                </span>
+                                <span className="text-[#F4E4B0] font-bold break-all">
+                                  {job.escrowTransactionId || '—'}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5 text-xs tabular-nums">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-slate-300 font-semibold">
+                                  {submittedLabels.totalRate}
+                                </span>
+                                <span className="text-white font-extrabold">{formatPKR(escrowSplit.totalAmount)}</span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-[#F4E4B0] font-bold">
+                                  {submittedLabels.advanceTitle}
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    {submittedLabels.advanceSub}
+                                  </span>
+                                </span>
+                                <span className="text-[#F4E4B0] font-extrabold shrink-0">
+                                  {formatPKR(escrowSplit.advance20Online)}
+                                </span>
+                              </div>
+                              <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
+                                <span className="text-emerald-300 font-bold">
+                                  {submittedLabels.afterWorkTitle}
+                                  <span className="block text-[10px] font-normal text-slate-400">
+                                    {submittedLabels.afterWorkSub}
+                                  </span>
+                                </span>
+                                <span className="text-emerald-400 font-extrabold shrink-0">
+                                  {formatPKR(escrowSplit.remaining80AfterWork)}
+                                </span>
+                              </div>
+                            </div>
+                            <PaymentVerificationActions
+                              jobKey={job.jobId}
+                              referenceCode={job.referenceCode}
+                              txnId={job.escrowTransactionId}
+                              language={language}
+                            />
+                            <button
+                              type="button"
+                              disabled
+                              className="w-full min-h-[48px] px-4 rounded-xl bg-slate-800 border border-amber-500/40 text-amber-200 text-sm font-extrabold inline-flex items-center justify-center gap-2 opacity-75 cursor-not-allowed"
+                            >
+                              <Clock className="w-4 h-4 text-amber-300" />
+                              <span>
+                                {isUr
+                                  ? 'Jama Ho Gayi — Payment Tasdeeq Baqi Hai'
+                                  : 'Submitted — Payment Verification Pending'}
                               </span>
-                            </span>
-                            <span className="text-[#F4E4B0] font-extrabold shrink-0">
-                              {formatPKR(escrowSplit.advance20Online)}
-                            </span>
+                            </button>
                           </div>
-                          <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
-                            <span className="text-emerald-300 font-bold">
-                              {breakdownLabels.afterWorkTitle}
-                              <span className="block text-[10px] font-normal text-slate-400">
-                                {breakdownLabels.afterWorkSub}
-                              </span>
-                            </span>
-                            <span className="text-emerald-400 font-extrabold shrink-0">
-                              {formatPKR(escrowSplit.remaining80AfterWork)}
-                            </span>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled
-                          className="w-full min-h-[48px] px-4 rounded-xl bg-slate-800 border border-amber-500/40 text-amber-200 text-sm font-extrabold inline-flex items-center justify-center gap-2 opacity-75 cursor-not-allowed"
-                        >
-                          <Clock className="w-4 h-4 text-amber-300" />
-                          <span>
-                            {isUr
-                              ? 'Jama Ho Gayi — Payment Tasdeeq Baqi Hai'
-                              : 'Submitted — Payment Verification Pending'}
-                          </span>
-                        </button>
-                      </div>
+                        );
+                      })()
                     ) : (
                       <div className="rounded-2xl bg-[#131620] border border-[#D4AF37]/50 p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2601,7 +2630,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     <span className="text-white font-semibold inline-flex items-center gap-1.5 tabular-nums">
                       <Calendar className="w-4 h-4 text-[#D4AF37] shrink-0" />
                       <span>
-                        {detailJob.preferredDate} · {detailJob.preferredTime}
+                        {formatPreferredDateDisplay(detailJob.preferredDate, language)} ·{' '}
+                        {formatPreferredTimeDisplay(detailJob.preferredTime, language)}
                       </span>
                     </span>
                     <span className="text-xs text-slate-400 block">{detailPostedAgo}</span>
@@ -2634,6 +2664,16 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     detailEscrowSplit.totalAmount > 0 &&
                     (detailIsEscrowActive || detailIsOfferAcceptedAwaitingPayment);
                   if (!isDetailAcceptedStage) return null;
+                  const detailAdvanceState: 'pending' | 'submitted' | 'confirmed' =
+                    detailIsEscrowActive
+                      ? 'confirmed'
+                      : detailIsAwaitingVerification
+                      ? 'submitted'
+                      : 'pending';
+                  const detailBreakdownLabels = getEscrowBreakdownLabels(
+                    language,
+                    detailAdvanceState
+                  );
                   return (
                     <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/40 p-4 space-y-2.5 text-xs sm:text-sm tabular-nums">
                       <div className="flex items-center justify-between gap-2">
@@ -2647,7 +2687,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-slate-300 font-semibold">
-                            {breakdownLabels.totalRate}
+                            {detailBreakdownLabels.totalRate}
                           </span>
                           <span className="text-white font-extrabold">
                             {formatPKR(detailEscrowSplit.totalAmount)}
@@ -2655,9 +2695,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1.5 border-t border-white/10">
                           <span className="text-[#F4E4B0] font-bold">
-                            {breakdownLabels.advanceTitle}
+                            {detailBreakdownLabels.advanceTitle}
                             <span className="block text-[11px] font-normal text-slate-400">
-                              {breakdownLabels.advanceSub}
+                              {detailBreakdownLabels.advanceSub}
                             </span>
                           </span>
                           <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -2666,9 +2706,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1.5 border-t border-white/10">
                           <span className="text-emerald-300 font-bold">
-                            {breakdownLabels.afterWorkTitle}
+                            {detailBreakdownLabels.afterWorkTitle}
                             <span className="block text-[11px] font-normal text-slate-400">
-                              {breakdownLabels.afterWorkSub}
+                              {detailBreakdownLabels.afterWorkSub}
                             </span>
                           </span>
                           <span className="text-emerald-400 font-extrabold shrink-0">
@@ -2678,14 +2718,22 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       </div>
                       {detailIsOfferAcceptedAwaitingPayment &&
                         (detailIsAwaitingVerification ? (
-                          <div
-                            role="status"
-                            className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-950/50 border border-amber-400/50 text-amber-200 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2"
-                          >
-                            <Clock className="w-4 h-4 text-amber-300 shrink-0" />
-                            <span>
-                              {isUr ? 'Payment Tasdeeq Baqi Hai' : 'Payment Verification Pending'}
-                            </span>
+                          <div className="space-y-2.5">
+                            <div
+                              role="status"
+                              className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-950/50 border border-amber-400/50 text-amber-200 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2"
+                            >
+                              <Clock className="w-4 h-4 text-amber-300 shrink-0" />
+                              <span>
+                                {isUr ? 'Payment Tasdeeq Baqi Hai' : 'Payment Verification Pending'}
+                              </span>
+                            </div>
+                            <PaymentVerificationActions
+                              jobKey={detailJob.jobId}
+                              referenceCode={detailJob.referenceCode}
+                              txnId={detailJob.escrowTransactionId}
+                              language={language}
+                            />
                           </div>
                         ) : (
                           <button

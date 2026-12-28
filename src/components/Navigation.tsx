@@ -139,12 +139,12 @@ export const TopBar: React.FC<NavigationProps> = ({
                 <button
                   type="button"
                   onClick={() => void onSignOut()}
-                  aria-label={isUr ? 'Logout Karo' : 'Sign Out'}
+                  aria-label={isUr ? 'Logout Karein' : 'Sign Out'}
                   className="min-h-[38px] sm:min-h-[40px] px-2.5 sm:px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1 sm:gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <LogOut className="w-3.5 h-3.5 shrink-0" />
-                  <span className="sm:hidden">{isUr ? 'Logout' : 'Logout'}</span>
-                  <span className="hidden sm:inline">{isUr ? 'Logout Karo' : 'Sign Out'}</span>
+                  <span className="sm:hidden">{isUr ? 'Logout Karein' : 'Sign Out'}</span>
+                  <span className="hidden sm:inline">{isUr ? 'Logout Karein' : 'Sign Out'}</span>
                 </button>
               </div>
             )}

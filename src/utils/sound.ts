@@ -544,3 +544,31 @@ export function playErrorBeep(): void {
     // Ignore if audio playback is unavailable
   }
 }
+
+export function playPendingPaymentBeep(): void {
+  if (!isAdminSoundEnabled()) return;
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const playTone = (freq: number, startOffset: number, duration: number) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + startOffset);
+      gain.gain.setValueAtTime(0.001, now + startOffset);
+      gain.gain.linearRampToValueAtTime(0.22, now + startOffset + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + startOffset + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + startOffset);
+      osc.stop(now + startOffset + duration + 0.01);
+    };
+    playTone(880, 0, 0.12);
+    playTone(1174.66, 0.14, 0.18);
+  } catch {
+    // Ignore if audio playback is blocked before user gesture
+  }
+}
+

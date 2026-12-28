@@ -137,7 +137,7 @@ export const RentalPartnerPortal: React.FC<RentalPartnerPortalProps> = ({
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">
-                {isUr ? 'Logout' : 'Sign Out'}
+                {isUr ? 'Logout Karein' : 'Sign Out'}
               </span>
             </button>
           </div>

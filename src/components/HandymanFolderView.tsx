@@ -67,6 +67,10 @@ import {
   HANDYMAN_TIME_SLOTS,
   isTimeSlotPassedForDate,
 } from '../utils/handymanAutoDetect';
+import {
+  formatPreferredDateDisplay,
+  formatPreferredTimeDisplay,
+} from '../utils/i18n';
 import { PostJobRequestModal } from './jobs/PostJobRequestModal';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import { ResilientImage } from './ResilientImage';
@@ -1386,7 +1390,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       showSubmitError(
         isUr
           ? `Ye waqt guzar chuka hai (${formatKarachiTime12h(nowMs)}). Agla time ya kal chunein.`
-          : `Ye waqt guzar chuka hai (${formatKarachiTime12h(nowMs)}), agla time ya kal chunein.`
+          : `This time slot has passed (${formatKarachiTime12h(nowMs)}). Please choose a later time or tomorrow.`
       );
       return;
     }
@@ -1476,7 +1480,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       showSubmitError(
         isUr
           ? `Ye waqt guzar chuka hai (${formatKarachiTime12h(nowMs)}). Agla time ya kal chunein.`
-          : `Ye waqt guzar chuka hai (${formatKarachiTime12h(nowMs)}), agla time ya kal chunein.`
+          : `This time slot has passed (${formatKarachiTime12h(nowMs)}). Please choose a later time or tomorrow.`
       );
       return;
     }
@@ -1652,7 +1656,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
             <div className="flex items-center justify-between gap-2">
               <span className="text-slate-400">{isUr ? 'Waqt' : 'Slot'}</span>
               <span className="font-semibold text-slate-200 tabular-nums text-right">
-                {postedSuccessJob.preferredDate} · {postedSuccessJob.preferredTime}
+                {formatPreferredDateDisplay(postedSuccessJob.preferredDate, language)} ·{' '}
+                {formatPreferredTimeDisplay(postedSuccessJob.preferredTime, language)}
               </span>
             </div>
             <div className="flex items-center justify-between gap-2">
@@ -2339,7 +2344,9 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
               </p>
               {isTimeSlotPassedForDate(activeDateIso, timeSlot, 'booking', pktNowMs) && (
                 <p className="mt-1 text-[11px] font-semibold text-amber-300">
-                  Ye waqt guzar chuka hai, agla time ya kal chunein
+                  {isUr
+                    ? 'Ye waqt guzar chuka hai, agla time ya kal chunein'
+                    : 'This time slot has passed. Please choose a later time or tomorrow.'}
                 </p>
               )}
             </div>
@@ -2833,13 +2840,13 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 <span className="font-semibold text-white text-right">{customerName.trim()}</span>
               </div>
               <div className="flex items-start justify-between gap-3">
-                <span className="text-slate-400 shrink-0">Area</span>
+                <span className="text-slate-400 shrink-0">{isUr ? 'Ilaqa' : 'Area'}</span>
                 <span className="font-bold text-[#F4E4B0] text-right">
                   {area === 'Other' ? customArea.trim() : area.trim()}
                 </span>
               </div>
               <div className="flex items-start justify-between gap-3">
-                <span className="text-slate-400 shrink-0">Address</span>
+                <span className="text-slate-400 shrink-0">{isUr ? 'Pata' : 'Address'}</span>
                 <span className="font-semibold text-white text-right break-words">
                   {buildCombinedAddress(
                     houseStreet.trim(),
@@ -2859,7 +2866,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                       ? `Kal (${tomorrowIsoPkt})`
                       : `Tomorrow (${tomorrowIsoPkt})`
                     : customDate}{' '}
-                  · {timeSlot}
+                  · {formatPreferredTimeDisplay(timeSlot, language)}
                 </span>
               </div>
               <div className="pt-1.5 border-t border-white/10">
@@ -2870,7 +2877,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
               </div>
               {photos.length > 0 && (
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-400">Photos</span>
+                  <span className="text-slate-400">{isUr ? 'Tasveerein' : 'Photos'}</span>
                   <span className="font-bold text-emerald-300 tabular-nums">{photos.length}</span>
                 </div>
               )}

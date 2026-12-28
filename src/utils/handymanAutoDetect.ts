@@ -608,7 +608,7 @@ export const HANDYMAN_TIME_SLOTS: HandymanTimeSlotOption[] = [
   {
     id: 'urgent',
     labelEn: 'Within 2 Hours (Urgent)',
-    labelUr: '2 Ghante Mein (Jaldi)',
+    labelUr: '2 Ghantay Ke Andar (Fori)',
     startMinutes: 0,
     endMinutes: 22 * 60,
     isUrgent: true,

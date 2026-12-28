@@ -54,6 +54,7 @@ import {
   formatJobDisplayStatusLabel,
   getAdvancePayButtonLabel,
   getEscrowBreakdownLabels,
+  getPartnerAwaitingVerificationLabel,
 } from '../../utils/i18n';
 
 interface MaskedJobChatModalProps {
@@ -892,13 +893,23 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                       {/* Payment Breakdown & Persistent Payment Action under ACCEPTED offer (customer) */}
                       {currentUserRole === 'customer' && isAccepted && (() => {
                         const offerAdv = getJobEscrowBreakdownAmounts(job, msg.offerAmount || 0);
+                        const offerAdvanceState: 'pending' | 'submitted' | 'confirmed' =
+                          isEscrowConfirmed
+                            ? 'confirmed'
+                            : isAwaitingVerification
+                            ? 'submitted'
+                            : 'pending';
+                        const offerBreakdownLabels = getEscrowBreakdownLabels(
+                          language,
+                          offerAdvanceState
+                        );
                         return (
                           <div className="pt-1 space-y-2">
                             <div className="rounded-xl bg-[#0A0D14] border border-[#D4AF37]/40 p-3 space-y-2.5 text-xs">
                               <div className="rounded-lg bg-[#131620] border border-white/10 p-2.5 space-y-1.5 tabular-nums">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-slate-300 font-semibold">
-                                    {breakdownLabels.totalRate}
+                                    {offerBreakdownLabels.totalRate}
                                   </span>
                                   <span className="text-white font-extrabold">
                                     {formatPKR(offerAdv.totalAmount)}
@@ -906,9 +917,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                 </div>
                                 <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                   <span className="text-[#F4E4B0] font-bold">
-                                    {breakdownLabels.advanceTitle}
+                                    {offerBreakdownLabels.advanceTitle}
                                     <span className="block text-[10px] font-normal text-slate-400">
-                                      {breakdownLabels.advanceSub}
+                                      {offerBreakdownLabels.advanceSub}
                                     </span>
                                   </span>
                                   <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -917,9 +928,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                 </div>
                                 <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                   <span className="text-emerald-300 font-bold">
-                                    {breakdownLabels.afterWorkTitle}
+                                    {offerBreakdownLabels.afterWorkTitle}
                                     <span className="block text-[10px] font-normal text-slate-400">
-                                      {breakdownLabels.afterWorkSub}
+                                      {offerBreakdownLabels.afterWorkSub}
                                     </span>
                                   </span>
                                   <span className="text-emerald-400 font-extrabold shrink-0">
@@ -1094,11 +1105,21 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                       {/* For partner viewing accepted offer: show same dynamic breakdown */}
                       {currentUserRole === 'partner' && isAccepted && (() => {
                         const offerAdv = getJobEscrowBreakdownAmounts(job, msg.offerAmount || 0);
+                        const partnerAdvanceState: 'pending' | 'submitted' | 'confirmed' =
+                          isEscrowConfirmed
+                            ? 'confirmed'
+                            : isAwaitingVerification
+                            ? 'submitted'
+                            : 'pending';
+                        const partnerBreakdownLabels = getEscrowBreakdownLabels(
+                          language,
+                          partnerAdvanceState
+                        );
                         return (
                           <div className="rounded-xl bg-[#0A0D14] border border-emerald-500/35 p-3 space-y-1.5 text-xs tabular-nums">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-slate-300 font-semibold">
-                                {breakdownLabels.totalRate}
+                                {partnerBreakdownLabels.totalRate}
                               </span>
                               <span className="text-white font-extrabold">
                                 {formatPKR(offerAdv.totalAmount)}
@@ -1106,9 +1127,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                             </div>
                             <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                               <span className="text-[#F4E4B0] font-bold">
-                                {breakdownLabels.advanceTitle}
+                                {partnerBreakdownLabels.advanceTitle}
                                 <span className="block text-[10px] font-normal text-slate-400">
-                                  {breakdownLabels.advanceSub}
+                                  {partnerBreakdownLabels.advanceSub}
                                 </span>
                               </span>
                               <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -1117,9 +1138,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                             </div>
                             <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                               <span className="text-emerald-300 font-bold">
-                                {breakdownLabels.afterWorkTitle}
+                                {partnerBreakdownLabels.afterWorkTitle}
                                 <span className="block text-[10px] font-normal text-slate-400">
-                                  {breakdownLabels.afterWorkSub}
+                                  {partnerBreakdownLabels.afterWorkSub}
                                 </span>
                               </span>
                               <span className="text-emerald-400 font-extrabold shrink-0">
@@ -1132,9 +1153,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                   ? `Rs. ${offerAdv.advance20Online} advance mil gaya, baqi Rs. ${offerAdv.remaining80AfterWork} kaam ke baad.`
                                   : `Rs. ${offerAdv.advance20Online} advance received; remaining Rs. ${offerAdv.remaining80AfterWork} payable after work.`
                                 : isAwaitingVerification
-                                ? isUr
-                                  ? 'Payment tasdeeq baqi hai (Admin tasdeeq jaari hai)'
-                                  : 'Payment Verification Pending (Admin verification in progress)'
+                                ? getPartnerAwaitingVerificationLabel(language)
                                 : isUr
                                 ? 'Advance payment baqi hai — Customer se 20% advance ka intezar hai.'
                                 : 'Payment Pending — Awaiting 20% advance from customer.'}

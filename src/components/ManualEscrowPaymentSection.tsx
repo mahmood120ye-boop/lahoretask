@@ -54,6 +54,9 @@ export interface ManualEscrowPaymentSectionProps {
   senderMobile: string;
   onSenderMobileChange: (value: string) => void;
   onPaymentMethodSelect?: (method: 'JazzCash' | 'EasyPaisa') => void;
+  selectedMethod?: 'JazzCash' | 'EasyPaisa' | '';
+  methodError?: string;
+  showMethodSelectionPrompt?: boolean;
   idPrefix?: string;
 }
 
@@ -71,6 +74,9 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
   senderMobile,
   onSenderMobileChange,
   onPaymentMethodSelect,
+  selectedMethod,
+  methodError,
+  showMethodSelectionPrompt = false,
   idPrefix = 'booking',
 }) => {
   const isUr = language === 'ur';
@@ -217,11 +223,49 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
           </span>
         </p>
 
+        {(showMethodSelectionPrompt || selectedMethod !== undefined) && (
+          <p
+            className={`text-xs font-bold ${
+              selectedMethod
+                ? 'text-emerald-300'
+                : methodError
+                ? 'text-red-400'
+                : 'text-amber-300'
+            }`}
+          >
+            {selectedMethod
+              ? isUr
+                ? `Muntakhib tareeqa: ${selectedMethod} ✓`
+                : `Selected method: ${selectedMethod} ✓`
+              : isUr
+              ? 'Pehle tareeqa select karein'
+              : 'Select payment method first'}
+          </p>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {/* JazzCash Branded Card */}
-          <div className="rounded-xl bg-[#06070A] border border-white/15 p-2.5 space-y-2">
+          <div
+            className={`rounded-xl bg-[#06070A] p-2.5 space-y-2 transition-all ${
+              selectedMethod === 'JazzCash'
+                ? 'border-2 border-[#D4AF37] ring-2 ring-[#D4AF37]/40 shadow-[0_0_0_1px_rgba(212,175,55,0.4)]'
+                : methodError && !selectedMethod
+                ? 'border border-red-500/80'
+                : 'border border-white/15'
+            }`}
+          >
+            {selectedMethod === 'JazzCash' && (
+              <div className="flex items-center justify-between text-[10px] font-extrabold text-[#F4E4B0] px-1">
+                <span>{isUr ? 'Muntakhib' : 'Selected'}</span>
+                <span className="inline-flex items-center gap-0.5 text-emerald-400">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>✓</span>
+                </span>
+              </div>
+            )}
             <button
               type="button"
+              aria-pressed={selectedMethod !== undefined ? selectedMethod === 'JazzCash' : undefined}
               onClick={() => void handleSendViaAppCopy('jazzcash')}
               className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#D91E18] to-[#F26522] hover:from-[#C41914] hover:to-[#DF5717] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all"
             >
@@ -279,9 +323,27 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
           </div>
 
           {/* EasyPaisa Branded Card */}
-          <div className="rounded-xl bg-[#06070A] border border-white/15 p-2.5 space-y-2">
+          <div
+            className={`rounded-xl bg-[#06070A] p-2.5 space-y-2 transition-all ${
+              selectedMethod === 'EasyPaisa'
+                ? 'border-2 border-[#D4AF37] ring-2 ring-[#D4AF37]/40 shadow-[0_0_0_1px_rgba(212,175,55,0.4)]'
+                : methodError && !selectedMethod
+                ? 'border border-red-500/80'
+                : 'border border-white/15'
+            }`}
+          >
+            {selectedMethod === 'EasyPaisa' && (
+              <div className="flex items-center justify-between text-[10px] font-extrabold text-[#F4E4B0] px-1">
+                <span>{isUr ? 'Muntakhib' : 'Selected'}</span>
+                <span className="inline-flex items-center gap-0.5 text-emerald-400">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>✓</span>
+                </span>
+              </div>
+            )}
             <button
               type="button"
+              aria-pressed={selectedMethod !== undefined ? selectedMethod === 'EasyPaisa' : undefined}
               onClick={() => void handleSendViaAppCopy('easypaisa')}
               className="w-full min-h-[48px] px-3.5 py-2.5 rounded-xl bg-[#00A859] hover:bg-[#00944E] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all"
             >
@@ -336,6 +398,15 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
             </button>
           </div>
         </div>
+
+        {methodError && (
+          <p
+            role="alert"
+            className="rounded-xl bg-red-950/70 border border-red-500/60 px-3 py-2 text-xs font-bold text-red-200"
+          >
+            {methodError}
+          </p>
+        )}
 
         {copyFeedback && (
           <div

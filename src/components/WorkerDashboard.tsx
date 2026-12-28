@@ -311,7 +311,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                 className="min-h-[36px] sm:min-h-[40px] px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
               >
                 <LogOut className="w-3.5 h-3.5" />
-                <span>{isUr ? 'Logout Karo' : 'Sign Out'}</span>
+                <span>{isUr ? 'Logout Karein' : 'Sign Out'}</span>
               </button>
             </div>
           </div>
@@ -439,7 +439,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   onClick={() => void onSignOut()}
                   className="flex-1 min-h-[46px] px-4 py-2.5 rounded-xl border border-[#D4AF37]/30 hover:border-[#D4AF37] text-sm font-semibold text-white cursor-pointer"
                 >
-                  {isUr ? 'Logout Karo' : 'Switch Account'}
+                  {isUr ? 'Account Badlein' : 'Switch Account'}
                 </button>
               </div>
             </div>
@@ -498,7 +498,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
               className="min-h-[36px] sm:min-h-[40px] px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>{isUr ? 'Logout Karo' : 'Sign Out'}</span>
+              <span>{isUr ? 'Logout Karein' : 'Sign Out'}</span>
             </button>
           </div>
         </div>

@@ -77,7 +77,10 @@ import { PhotoLightboxModal } from '../PhotoLightboxModal';
 import { MaskedJobChatModal } from './MaskedJobChatModal';
 import {
   formatJobDisplayStatusLabel,
+  formatPreferredDateDisplay,
+  formatPreferredTimeDisplay,
   getEscrowBreakdownLabels,
+  getPartnerAwaitingVerificationLabel,
 } from '../../utils/i18n';
 
 export type PartnerTabMode = 'new_tasks' | 'my_bids' | 'my_jobs';
@@ -890,7 +893,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </span>
                       <span className="inline-flex items-center gap-1 tabular-nums">
                         <Clock className="w-3 h-3 text-[#D4AF37]" />
-                        {job.preferredDate} · {job.preferredTime}
+                        {formatPreferredDateDisplay(job.preferredDate, language)} ·{' '}
+                        {formatPreferredTimeDisplay(job.preferredTime, language)}
                       </span>
                     </div>
                   </div>
@@ -904,17 +908,32 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   </div>
                 </div>
 
-                {confirmedAmount > 0 && (
+                {isAwaitingVerification && (
+                  <div className="rounded-xl bg-amber-950/45 border border-amber-400/50 px-3 py-2 flex items-center gap-2 text-xs font-bold text-amber-200">
+                    <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                    <span>{getPartnerAwaitingVerificationLabel(language)}</span>
+                  </div>
+                )}
+
+                {confirmedAmount > 0 && (() => {
+                  const confAdvState: 'pending' | 'submitted' | 'confirmed' =
+                    isEscrowConfirmed
+                      ? 'confirmed'
+                      : isAwaitingVerification
+                      ? 'submitted'
+                      : 'pending';
+                  const confLabels = getEscrowBreakdownLabels(language, confAdvState);
+                  return (
                   <div className="rounded-xl bg-[#131620] border border-emerald-500/30 p-2.5 space-y-1 text-xs tabular-nums">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-slate-300 font-semibold">{breakdownLabels.totalRate}</span>
+                      <span className="text-slate-300 font-semibold">{confLabels.totalRate}</span>
                       <span className="text-white font-extrabold">{formatPKR(adv.totalAmount)}</span>
                     </div>
                     <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                       <span className="text-[#F4E4B0] font-bold">
-                        {breakdownLabels.advanceTitle}
+                        {confLabels.advanceTitle}
                         <span className="block text-[10px] font-normal text-slate-400">
-                          {breakdownLabels.advanceSub}
+                          {confLabels.advanceSub}
                         </span>
                       </span>
                       <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -923,9 +942,9 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     </div>
                     <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                       <span className="text-emerald-300 font-bold">
-                        {breakdownLabels.afterWorkTitle}
+                        {confLabels.afterWorkTitle}
                         <span className="block text-[10px] font-normal text-slate-400">
-                          {breakdownLabels.afterWorkSub}
+                          {confLabels.afterWorkSub}
                         </span>
                       </span>
                       <span className="text-emerald-400 font-extrabold shrink-0">
@@ -933,7 +952,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </span>
                     </div>
                   </div>
-                )}
+                  );
+                })()}
 
                 {isExpanded && hasDetails && (
                   <div className="rounded-xl bg-[#131620] border border-emerald-500/25 p-3 space-y-2.5 text-xs">
@@ -1358,7 +1378,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           <span className="text-slate-500">·</span>
                           <span className="inline-flex items-center gap-1 tabular-nums font-medium">
                             <Clock className="w-3 h-3 text-[#D4AF37]" />
-                            {job.preferredDate} · {job.preferredTime}
+                            {formatPreferredDateDisplay(job.preferredDate, language)} ·{' '}
+                            {formatPreferredTimeDisplay(job.preferredTime, language)}
                           </span>
                           <span className="text-slate-500">· {postedAgo}</span>
                         </div>
@@ -1492,7 +1513,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
                             {card.areaLabel}
                             {card.preferredDate || card.preferredTime
-                              ? ` · ${[card.preferredDate, card.preferredTime].filter(Boolean).join(' · ')}`
+                              ? ` · ${[
+                                  card.preferredDate
+                                    ? formatPreferredDateDisplay(card.preferredDate, language)
+                                    : '',
+                                  card.preferredTime
+                                    ? formatPreferredTimeDisplay(card.preferredTime, language)
+                                    : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}`
                               : ''}
                           </p>
                         </div>
@@ -1660,7 +1690,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
                           {card.areaLabel}
                           {card.preferredDate || card.preferredTime
-                            ? ` · ${[card.preferredDate, card.preferredTime].filter(Boolean).join(' · ')}`
+                            ? ` · ${[
+                                card.preferredDate
+                                  ? formatPreferredDateDisplay(card.preferredDate, language)
+                                  : '',
+                                card.preferredTime
+                                  ? formatPreferredTimeDisplay(card.preferredTime, language)
+                                  : '',
+                              ]
+                                .filter(Boolean)
+                                .join(' · ')}`
                             : ''}
                         </p>
                       </div>
@@ -1917,9 +1956,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                               <span className="inline-flex items-center gap-1 tabular-nums">
                                 <Clock className="w-3 h-3 text-[#D4AF37] shrink-0" />
                                 <span>
-                                  {job.preferredDate}
+                                  {job.preferredDate
+                                    ? formatPreferredDateDisplay(job.preferredDate, language)
+                                    : ''}
                                   {job.preferredDate && job.preferredTime ? ' · ' : ''}
-                                  {job.preferredTime}
+                                  {job.preferredTime
+                                    ? formatPreferredTimeDisplay(job.preferredTime, language)
+                                    : ''}
                                 </span>
                               </span>
                             </>
@@ -1936,17 +1979,32 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </div>
                     </div>
 
-                    {split.grossAmount > 0 && (
+                    {isAwaitingVerification && (
+                      <div className="rounded-xl bg-amber-950/45 border border-amber-400/50 px-3 py-2 flex items-center gap-2 text-xs font-bold text-amber-200">
+                        <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span>{getPartnerAwaitingVerificationLabel(language)}</span>
+                      </div>
+                    )}
+
+                    {split.grossAmount > 0 && (() => {
+                      const myJobAdvState: 'pending' | 'submitted' | 'confirmed' =
+                        isEscrowConfirmed
+                          ? 'confirmed'
+                          : isAwaitingVerification
+                          ? 'submitted'
+                          : 'pending';
+                      const myJobLabels = getEscrowBreakdownLabels(language, myJobAdvState);
+                      return (
                       <div className="rounded-xl bg-[#131620] border border-emerald-500/30 p-2.5 space-y-1 text-xs tabular-nums">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-300 font-semibold">{breakdownLabels.totalRate}</span>
+                          <span className="text-slate-300 font-semibold">{myJobLabels.totalRate}</span>
                           <span className="text-white font-extrabold">{formatPKR(adv.totalAmount)}</span>
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                           <span className="text-[#F4E4B0] font-bold">
-                            {breakdownLabels.advanceTitle}
+                            {myJobLabels.advanceTitle}
                             <span className="block text-[10px] font-normal text-slate-400">
-                              {breakdownLabels.advanceSub}
+                              {myJobLabels.advanceSub}
                             </span>
                           </span>
                           <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -1955,9 +2013,9 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                           <span className="text-emerald-300 font-bold">
-                            {breakdownLabels.afterWorkTitle}
+                            {myJobLabels.afterWorkTitle}
                             <span className="block text-[10px] font-normal text-slate-400">
-                              {breakdownLabels.afterWorkSub}
+                              {myJobLabels.afterWorkSub}
                             </span>
                           </span>
                           <span className="text-emerald-400 font-extrabold shrink-0">
@@ -1965,7 +2023,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           </span>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Compact Action Buttons */}
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">

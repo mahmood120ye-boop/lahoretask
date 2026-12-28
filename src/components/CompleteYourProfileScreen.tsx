@@ -110,7 +110,7 @@ export const CompleteYourProfileScreen: React.FC<CompleteYourProfileScreenProps>
             className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#131620] hover:bg-[#1A1F2E] border border-[#D4AF37]/45 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <LogOut className="w-3.5 h-3.5 text-[#D4AF37]" />
-            <span>{isUr ? 'Logout Karo' : 'Sign Out'}</span>
+            <span>{isUr ? 'Logout Karein' : 'Sign Out'}</span>
           </button>
         </div>
       </header>

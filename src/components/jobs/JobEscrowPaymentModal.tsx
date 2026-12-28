@@ -15,6 +15,7 @@ import {
   getEscrowBreakdownLabels,
 } from '../../utils/i18n';
 import { ManualEscrowPaymentSection } from '../ManualEscrowPaymentSection';
+import { PaymentVerificationActions } from './PaymentVerificationActions';
 
 interface JobEscrowPaymentModalProps {
   isOpen: boolean;
@@ -32,7 +33,8 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
   onPaymentSubmitted,
 }) => {
   const isUr = language === 'ur';
-  const [paymentMethod, setPaymentMethod] = useState<'JazzCash' | 'EasyPaisa'>('JazzCash');
+  const [paymentMethod, setPaymentMethod] = useState<'JazzCash' | 'EasyPaisa' | ''>('');
+  const [methodError, setMethodError] = useState('');
   const [transactionId, setTransactionId] = useState('');
   const [senderMobile, setSenderMobile] = useState('');
   const [txnError, setTxnError] = useState('');
@@ -43,6 +45,7 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
   useEffect(() => {
     setTransactionId('');
     setSenderMobile('');
+    setMethodError('');
     setTxnError('');
     setSubmitError('');
     setSubmitting(false);
@@ -50,17 +53,22 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
     if (job?.paymentMethod === 'EasyPaisa' || job?.paymentMethod === 'JazzCash') {
       setPaymentMethod(job.paymentMethod);
     } else {
-      setPaymentMethod('JazzCash');
+      setPaymentMethod('');
     }
   }, [job?.jobId, job?.paymentMethod, isOpen]);
 
   if (!isOpen || !job) return null;
 
   const breakdown = getJobEscrowBreakdownAmounts(job);
-  const breakdownLabels = getEscrowBreakdownLabels(language);
   const isConfirmed = isJobEscrowConfirmed(job);
   const isAwaitingVerification =
     isJobAdvanceAwaitingVerification(job) || submittedInSession;
+  const advanceState: 'pending' | 'submitted' | 'confirmed' = isConfirmed
+    ? 'confirmed'
+    : isAwaitingVerification
+    ? 'submitted'
+    : 'pending';
+  const breakdownLabels = getEscrowBreakdownLabels(language, advanceState);
   const modalStatusLabel = formatJobDisplayStatusLabel(
     {
       status: job.status,
@@ -74,6 +82,14 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting || isAwaitingVerification || isConfirmed) return;
+    if (!paymentMethod) {
+      setMethodError(
+        isUr
+          ? 'Pehle tareeqa select karein (JazzCash ya EasyPaisa).'
+          : 'Please select a payment method first (JazzCash or EasyPaisa).'
+      );
+      return;
+    }
     const cleanTid = transactionId.trim();
     if (cleanTid.length < 4) {
       setTxnError(
@@ -83,6 +99,7 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
       );
       return;
     }
+    setMethodError('');
     setTxnError('');
     setSubmitError('');
     setSubmitting(true);
@@ -221,6 +238,12 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
                   </span>
                 </div>
               </div>
+              <PaymentVerificationActions
+                jobKey={job.jobId}
+                referenceCode={job.referenceCode}
+                txnId={job.escrowTransactionId}
+                language={language}
+              />
               <button
                 type="button"
                 onClick={onClose}
@@ -244,7 +267,13 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
                 transactionIdError={txnError}
                 senderMobile={senderMobile}
                 onSenderMobileChange={setSenderMobile}
-                onPaymentMethodSelect={setPaymentMethod}
+                onPaymentMethodSelect={(method) => {
+                  setPaymentMethod(method);
+                  if (methodError) setMethodError('');
+                }}
+                selectedMethod={paymentMethod}
+                methodError={methodError}
+                showMethodSelectionPrompt
                 idPrefix={`modal-${job.jobId}`}
               />
 

@@ -67,6 +67,7 @@ import {
 import { getStoredLanguage } from '../utils/i18n';
 import {
   isAdminSoundEnabled,
+  playPendingPaymentBeep,
   playTestOrderDing,
   playTestWorkerSound,
   setAdminSoundEnabled,
@@ -886,11 +887,44 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     [bookings, biddingJobs, isUr]
   );
 
-  const paymentsToVerifyCount = useMemo(() => {
-    const fixedWaiting = bookings.filter(isFixedBookingPaymentWaiting).length;
-    const biddingWaiting = biddingJobs.filter(isBiddingJobPaymentWaiting).length;
-    return fixedWaiting + biddingWaiting;
+  const waitingPaymentIds = useMemo(() => {
+    const ids: string[] = [];
+    for (const b of bookings) {
+      if (isFixedBookingPaymentWaiting(b)) ids.push(`fixed-${b.id}`);
+    }
+    for (const j of biddingJobs) {
+      if (isBiddingJobPaymentWaiting(j)) ids.push(`bidding-${j.jobId}`);
+    }
+    return ids;
   }, [bookings, biddingJobs]);
+
+  const paymentsToVerifyCount = waitingPaymentIds.length;
+
+  const seenWaitingPaymentIdsRef = useRef<Set<string>>(new Set());
+  const waitingPaymentsSeededRef = useRef(false);
+
+  useEffect(() => {
+    const currentSet = new Set(waitingPaymentIds);
+    if (!waitingPaymentsSeededRef.current) {
+      if (bookings.length > 0 || biddingJobs.length > 0 || waitingPaymentIds.length > 0) {
+        seenWaitingPaymentIdsRef.current = currentSet;
+        waitingPaymentsSeededRef.current = true;
+      }
+      return;
+    }
+
+    let hasNewPendingPayment = false;
+    for (const id of currentSet) {
+      if (!seenWaitingPaymentIdsRef.current.has(id)) {
+        hasNewPendingPayment = true;
+        break;
+      }
+    }
+    seenWaitingPaymentIdsRef.current = currentSet;
+    if (hasNewPendingPayment) {
+      playPendingPaymentBeep();
+    }
+  }, [waitingPaymentIds, bookings.length, biddingJobs.length]);
 
   const todayEarningsRs = useMemo(() => {
     const fixedToday = bookings
@@ -1621,7 +1655,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
-              <span>{isUr ? 'Logout Karo' : 'Sign Out'}</span>
+              <span>{isUr ? 'Logout Karein' : 'Sign Out'}</span>
             </button>
           </div>
         </div>

@@ -396,7 +396,7 @@ export const AdminLoginScreen: React.FC<AdminLoginScreenProps> = ({
                 onClick={() => void handleSignOut()}
                 className="mt-1.5 font-bold text-[#D4AF37] underline cursor-pointer"
               >
-                {isUr ? 'Logout Karo' : 'Sign out'}
+                {isUr ? 'Logout Karein' : 'Sign Out'}
               </button>
             </div>
           </div>
