@@ -149,10 +149,10 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     Record<string, Partial<ServiceJobRequest>>
   >({});
   const [jobFeedbackByJob, setJobFeedbackByJob] = useState<
-    Record<string, { type: 'error' | 'info'; text: string }>
+    Record<string, { type: 'error' | 'info'; text: string; action?: 'upload_after_photo' }>
   >({});
   const [otpErrorByJob, setOtpErrorByJob] = useState<
-    Record<string, { kind: 'start' | 'complete'; text: string }>
+    Record<string, { kind: 'start' | 'complete'; text: string; action?: 'upload_after_photo' }>
   >({});
   const [photoErrorByJob, setPhotoErrorByJob] = useState<Record<string, string>>({});
   const [pendingBeforePreviewByJob, setPendingBeforePreviewByJob] = useState<Record<string, string>>({});
@@ -943,8 +943,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     return isUr ? fallbackUr : fallbackEn;
   };
 
-  const setJobFeedback = (jobId: string, type: 'error' | 'info', text: string) => {
-    setJobFeedbackByJob((prev) => ({ ...prev, [jobId]: { type, text } }));
+  const setJobFeedback = (
+    jobId: string,
+    type: 'error' | 'info',
+    text: string,
+    action?: 'upload_after_photo'
+  ) => {
+    setJobFeedbackByJob((prev) => ({ ...prev, [jobId]: { type, text, action } }));
     if (type === 'info') {
       setInfoMsg(text);
     }
@@ -1089,6 +1094,9 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           delete next[jobId];
           return next;
         });
+        // Automatically dismiss "Please upload After Work photo first" alert after upload succeeds.
+        clearJobFeedback(jobId);
+        clearOtpError(jobId);
       }
 
       setInfoMsg(
@@ -1164,6 +1172,49 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       </div>
     </div>
   );
+
+  const renderInlineUploadAfterPhotoButton = (jobId: string) => {
+    const isUploadingAfter = busyId === `${jobId}-after`;
+    return (
+      <label
+        className={`shrink-0 min-h-[32px] px-2.5 py-1 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-[11px] font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap ${
+          isUploadingAfter ? 'opacity-70 cursor-wait' : 'cursor-pointer'
+        }`}
+      >
+        {isUploadingAfter ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+        ) : (
+          <Camera className="w-3.5 h-3.5 shrink-0" />
+        )}
+        <span>
+          {isUploadingAfter
+            ? isUr
+              ? 'Upload...'
+              : 'Uploading...'
+            : isUr
+            ? 'Upload Photo'
+            : 'Upload Photo'}
+        </span>
+        <input
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif,image/*"
+          disabled={isUploadingAfter}
+          className="sr-only"
+          onChange={(e) => {
+            const inputEl = e.currentTarget;
+            const f = inputEl.files?.[0];
+            if (f) {
+              void handlePhotoUpload(jobId, 'after', f, () => {
+                inputEl.value = '';
+              });
+            } else {
+              inputEl.value = '';
+            }
+          }}
+        />
+      </label>
+    );
+  };
 
   const renderConfirmedSection = () => (
     <section className="space-y-4">
@@ -1548,7 +1599,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                 'error',
                                 isUr
                                   ? 'Pehle Kaam Ke Baad photo upload karein.'
-                                  : 'Please upload After Work photo first'
+                                  : 'Please upload After Work photo first',
+                                'upload_after_photo'
                               );
                               return;
                             }
@@ -1623,13 +1675,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                 {jobFeedbackByJob[job.jobId] && (
                   <div
                     role={jobFeedbackByJob[job.jobId].type === 'error' ? 'alert' : 'status'}
-                    className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
+                    className={`rounded-xl px-3 py-2 text-xs font-semibold border flex flex-wrap items-center justify-between gap-2 ${
                       jobFeedbackByJob[job.jobId].type === 'error'
                         ? 'bg-red-950/75 border-red-500/60 text-red-100'
                         : 'bg-emerald-950/60 border-emerald-500/45 text-emerald-200'
                     }`}
                   >
-                    {jobFeedbackByJob[job.jobId].text}
+                    <span>{jobFeedbackByJob[job.jobId].text}</span>
+                    {jobFeedbackByJob[job.jobId].action === 'upload_after_photo' &&
+                      !job.afterWorkPhotoUrl &&
+                      renderInlineUploadAfterPhotoButton(job.jobId)}
                   </div>
                 )}
               </article>
@@ -2597,7 +2652,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                     'error',
                                     isUr
                                       ? 'Pehle Kaam Ke Baad photo upload karein.'
-                                      : 'Please upload After Work photo first'
+                                      : 'Please upload After Work photo first',
+                                    'upload_after_photo'
                                   );
                                   return;
                                 }
@@ -2669,13 +2725,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     {jobFeedbackByJob[job.jobId] && (
                       <div
                         role={jobFeedbackByJob[job.jobId].type === 'error' ? 'alert' : 'status'}
-                        className={`rounded-xl px-3 py-2 text-xs font-semibold border ${
+                        className={`rounded-xl px-3 py-2 text-xs font-semibold border flex flex-wrap items-center justify-between gap-2 ${
                           jobFeedbackByJob[job.jobId].type === 'error'
                             ? 'bg-red-950/75 border-red-500/60 text-red-100'
                             : 'bg-emerald-950/60 border-emerald-500/45 text-emerald-200'
                         }`}
                       >
-                        {jobFeedbackByJob[job.jobId].text}
+                        <span>{jobFeedbackByJob[job.jobId].text}</span>
+                        {jobFeedbackByJob[job.jobId].action === 'upload_after_photo' &&
+                          !job.afterWorkPhotoUrl &&
+                          renderInlineUploadAfterPhotoButton(job.jobId)}
                       </div>
                     )}
 
@@ -3120,6 +3179,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                     text: isUr
                                       ? 'Pehle Kaam Ke Baad photo upload karein.'
                                       : 'Please upload After Work photo first',
+                                    action: 'upload_after_photo',
                                   },
                                 }));
                                 return;
@@ -3166,9 +3226,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         {otpErrorByJob[job.jobId]?.kind === 'complete' && (
                           <div
                             role="alert"
-                            className="rounded-lg px-3 py-2 text-xs font-semibold bg-red-950/75 border border-red-500/60 text-red-100"
+                            className="rounded-lg px-3 py-2 text-xs font-semibold bg-red-950/75 border border-red-500/60 text-red-100 flex flex-wrap items-center justify-between gap-2"
                           >
-                            {otpErrorByJob[job.jobId].text}
+                            <span>{otpErrorByJob[job.jobId].text}</span>
+                            {otpErrorByJob[job.jobId].action === 'upload_after_photo' &&
+                              !job.afterWorkPhotoUrl &&
+                              renderInlineUploadAfterPhotoButton(job.jobId)}
                           </div>
                         )}
                       </div>
