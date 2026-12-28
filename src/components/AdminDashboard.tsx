@@ -11,6 +11,8 @@ import {
   Crown,
   Eye,
   Flag,
+  Globe,
+  Home,
   Loader2,
   Lock,
   LogOut,
@@ -1603,9 +1605,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-2.5 sm:gap-4">
           <button
             type="button"
-            onClick={() => setActiveSection('home')}
-            aria-label="Admin Home"
-            className="shrink-0 flex items-center rounded-full cursor-pointer focus:outline-none"
+            onClick={onExitToCustomerApp}
+            aria-label={isUr ? 'Website Home par jayein' : 'View Website / Home'}
+            title={isUr ? 'Website Home par jayein' : 'View Website / Home'}
+            className="shrink-0 flex items-center rounded-full cursor-pointer focus:outline-none hover:opacity-90 active:scale-95 transition-transform"
           >
             <BrandLogo size="sm" />
           </button>
@@ -1618,6 +1621,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             <span className="hidden xl:inline text-xs text-slate-400 truncate max-w-[190px]">
               {adminUser.email || adminUser.phone}
             </span>
+            <button
+              type="button"
+              onClick={onExitToCustomerApp}
+              className="min-h-[38px] sm:min-h-[40px] px-3 sm:px-3.5 py-2 rounded-xl border border-[#D4AF37]/50 bg-[#131620] hover:bg-[#1A1F2E] text-xs font-bold text-[#F4E4B0] hover:text-white inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors shadow-[0_0_15px_rgba(212,175,55,0.15)]"
+            >
+              <Home className="w-3.5 h-3.5 text-[#D4AF37]" />
+              <span className="hidden sm:inline">{isUr ? 'Website Home' : 'View Website'}</span>
+              <span className="sm:hidden">{isUr ? 'Home' : 'Home'}</span>
+            </button>
             <PWAInstallButton variant="header" language={language} />
             <button
               type="button"
