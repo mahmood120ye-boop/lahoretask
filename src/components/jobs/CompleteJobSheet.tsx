@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Camera,
   Check,
   CheckCircle2,
@@ -7,7 +8,9 @@ import {
   Loader2,
   X,
 } from 'lucide-react';
+import { formatPKR } from '../../data/services';
 import {
+  getJobEscrowBreakdownAmounts,
   partnerDirectCompleteJob,
   partnerSaveCompressedAfterWorkPhoto,
   partnerVerifyCompleteOtp,
@@ -104,6 +107,9 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
 
   if (!job) return null;
 
+  const escrowSplit = getJobEscrowBreakdownAmounts(job);
+  const cash80Amount = escrowSplit.remaining80AfterWork;
+  const cash80Label = cash80Amount > 0 ? formatPKR(cash80Amount) : '';
   const existingPhotoUrl = job.afterWorkPhotoUrl || '';
   const activePhotoUrl = existingPhotoUrl || pickedPhotoUrl;
   const hasExistingPhoto = Boolean(existingPhotoUrl);
@@ -380,6 +386,22 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
                   <span>{isUr ? 'OTP darj' : 'OTP entered'}</span>
                 </span>
               )}
+            </div>
+
+            <div
+              role="note"
+              className="rounded-xl bg-amber-950/65 border border-amber-400/70 px-3.5 py-2.5 flex items-start gap-2.5 text-xs font-extrabold text-amber-100"
+            >
+              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <span>
+                {isUr
+                  ? cash80Label
+                    ? `Pehle customer se 80% cash (${cash80Label}) lein, phir OTP lagayein.`
+                    : 'Pehle customer se 80% cash lein, phir OTP lagayein.'
+                  : cash80Label
+                  ? `Collect 80% cash (${cash80Label}) from the customer first, then enter OTP.`
+                  : 'Collect 80% cash from the customer first, then enter OTP.'}
+              </span>
             </div>
 
             <div className="relative">

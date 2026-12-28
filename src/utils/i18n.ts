@@ -48,53 +48,53 @@ export function getEscrowBreakdownLabels(
     if (advanceState === 'submitted') {
       return {
         totalRate: 'Kul Rate:',
-        advanceTitle: 'Advance jama karaya:',
-        advanceSub: '(20%, admin tasdeeq ka intezar hai)',
-        afterWorkTitle: 'Kaam ke baad dein:',
-        afterWorkSub: '(80%, partner ko kaam khatam honay par)',
+        advanceTitle: 'Company Ko Advance Ada (20%):',
+        advanceSub: '(admin tasdeeq ka intezar hai)',
+        afterWorkTitle: 'Partner Ko Cash Dein (80%):',
+        afterWorkSub: '(kaam mukammal hone par naqad)',
       };
     }
     if (advanceState === 'confirmed') {
       return {
         totalRate: 'Kul Rate:',
-        advanceTitle: 'Advance Ada Ho Gaya ✓',
-        advanceSub: '(20%, confirm ho gaya)',
-        afterWorkTitle: 'Kaam ke baad dein:',
-        afterWorkSub: '(80%, partner ko kaam khatam honay par)',
+        advanceTitle: 'Company Ko Advance Ada (20%) ✓',
+        advanceSub: '(confirm ho gaya)',
+        afterWorkTitle: 'Partner Ko Cash Dein (80%):',
+        afterWorkSub: '(kaam mukammal hone par naqad)',
       };
     }
     return {
       totalRate: 'Kul Rate:',
-      advanceTitle: 'Abhi advance dein:',
-      advanceSub: '(20%, booking pakki karne ke liye)',
-      afterWorkTitle: 'Kaam ke baad dein:',
-      afterWorkSub: '(80%, partner ko kaam khatam honay par)',
+      advanceTitle: 'Company Ko Advance (20%):',
+      advanceSub: '(booking pakki karne ke liye)',
+      afterWorkTitle: 'Partner Ko Cash Dein (80%):',
+      afterWorkSub: '(kaam mukammal hone par naqad)',
     };
   }
   if (advanceState === 'submitted') {
     return {
       totalRate: 'Total Rate:',
-      advanceTitle: 'Advance Submitted:',
-      advanceSub: '(20%, awaiting admin verification)',
-      afterWorkTitle: 'Pay After Work:',
-      afterWorkSub: '(80%, to partner when work finishes)',
+      advanceTitle: 'Advance Paid to Company (20%):',
+      advanceSub: '(awaiting admin verification)',
+      afterWorkTitle: 'Pay Cash to Partner (80%):',
+      afterWorkSub: '(cash after work finishes)',
     };
   }
   if (advanceState === 'confirmed') {
     return {
       totalRate: 'Total Rate:',
-      advanceTitle: 'Advance Paid ✓',
-      advanceSub: '(20%, confirmed)',
-      afterWorkTitle: 'Pay After Work:',
-      afterWorkSub: '(80%, to partner when work finishes)',
+      advanceTitle: 'Advance Paid to Company (20%) ✓',
+      advanceSub: '(confirmed)',
+      afterWorkTitle: 'Pay Cash to Partner (80%):',
+      afterWorkSub: '(cash after work finishes)',
     };
   }
   return {
     totalRate: 'Total Rate:',
-    advanceTitle: 'Pay Advance Now:',
-    advanceSub: '(20%, to confirm your booking)',
-    afterWorkTitle: 'Pay After Work:',
-    afterWorkSub: '(80%, to partner when work finishes)',
+    advanceTitle: 'Advance Paid to Company (20%):',
+    advanceSub: '(pay now to confirm your booking)',
+    afterWorkTitle: 'Pay Cash to Partner (80%):',
+    afterWorkSub: '(cash after work finishes)',
   };
 }
 

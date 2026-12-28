@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Bell,
   Camera,
@@ -44,6 +45,7 @@ import {
   subscribePartnerBidsForJob,
   subscribePartnerServiceJobs,
 } from '../../services/jobsService';
+import { buildOfficialWhatsappSupportUrl } from '../../services/rentalService';
 import {
   evaluateTaskAlertForWorker,
   isTaskDueFor5MinReminder,
@@ -1499,7 +1501,11 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
                     {!isJobCompleted && isEscrowConfirmed && (
                       <p className="text-slate-400 tabular-nums text-[11px] pt-1 border-t border-white/10">
-                        {isUr ? 'Kul' : 'Total'}: {formatPKR(split.grossAmount)} · Partner 80%: {formatPKR(split.partnerPayout)} · 20% Escrow: {formatPKR(adv.advance20Online)}
+                        {isUr ? 'Kul' : 'Total'}: {formatPKR(split.grossAmount)} ·{' '}
+                        {isUr ? 'Partner Ko Cash (80%)' : 'Pay Cash to Partner (80%)'}:{' '}
+                        {formatPKR(split.partnerPayout)} ·{' '}
+                        {isUr ? 'Company Advance (20%)' : 'Advance Paid to Company (20%)'}:{' '}
+                        {formatPKR(adv.advance20Online)}
                       </p>
                     )}
                   </div>
@@ -1513,11 +1519,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         <p className="text-xs font-extrabold text-white tabular-nums">{formatPKR(split.grossAmount)}</p>
                       </div>
                       <div className="rounded-lg bg-emerald-950/90 border border-emerald-500/40 p-1.5">
-                        <p className="text-[9px] text-emerald-300 font-bold uppercase">Partner 80%</p>
+                        <p className="text-[9px] text-emerald-300 font-bold uppercase">
+                          {isUr ? 'Partner Cash (80%)' : 'Pay Cash to Partner (80%)'}
+                        </p>
                         <p className="text-xs font-extrabold text-emerald-300 tabular-nums">{formatPKR(split.partnerPayout)}</p>
                       </div>
                       <div className="rounded-lg bg-black/40 p-1.5">
-                        <p className="text-[9px] text-amber-300 font-bold uppercase">App 20%</p>
+                        <p className="text-[9px] text-amber-300 font-bold uppercase">
+                          {isUr ? 'Company Advance (20%)' : 'Advance Paid to Company (20%)'}
+                        </p>
                         <p className="text-xs font-extrabold text-[#E5C76B] tabular-nums">{formatPKR(split.platformFee)}</p>
                       </div>
                     </div>
@@ -1649,6 +1659,23 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </div>
                     );
                   })()}
+
+                  {/* Partner Dispute / Support Button on In Progress / Completed jobs */}
+                  {(job.status === 'in_progress' || isJobCompleted || job.status === 'disputed') && (
+                    <a
+                      href={buildOfficialWhatsappSupportUrl(
+                        isUr
+                          ? `Assalam o Alaikum LahoreTask Support, partner ko job ${job.referenceCode} (${job.jobId}) mein masla aa raha hai / madad chahiye.`
+                          : `Hello LahoreTask Support, Partner needs dispute/support help for job ${job.referenceCode} (${job.jobId}).`
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full min-h-[38px] px-3 rounded-xl bg-amber-950/50 hover:bg-amber-900/60 border border-amber-500/45 text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                      <span>{isUr ? 'Dispute / Support (Madad)' : 'Dispute / Support'}</span>
+                    </a>
+                  )}
 
                   {/* Row 3: Plain small text link for View / Hide Details */}
                   {hasDetails && (
@@ -2671,6 +2698,23 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         );
                       })()}
 
+                      {/* Partner Dispute / Support Button on In Progress / Completed jobs */}
+                      {(job.status === 'in_progress' || isJobCompleted || job.status === 'disputed') && (
+                        <a
+                          href={buildOfficialWhatsappSupportUrl(
+                            isUr
+                              ? `Assalam o Alaikum LahoreTask Support, partner ko job ${job.referenceCode} (${job.jobId}) mein masla aa raha hai / madad chahiye.`
+                              : `Hello LahoreTask Support, Partner needs dispute/support help for job ${job.referenceCode} (${job.jobId}).`
+                          )}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="w-full min-h-[38px] px-3 rounded-xl bg-amber-950/50 hover:bg-amber-900/60 border border-amber-500/45 text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                          <span>{isUr ? 'Dispute / Support (Madad)' : 'Dispute / Support'}</span>
+                        </a>
+                      )}
+
                       {/* Row 3: Plain small text link for View / Hide Details */}
                       <div className="flex justify-end">
                         <button
@@ -2822,7 +2866,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             <span>{isUr ? 'Kamai Ka Hisaab' : 'Earnings Breakup'}</span>
                           </span>
                           <span className="px-2 py-0.5 rounded-full bg-emerald-900/60 text-emerald-200 text-[10px] font-extrabold">
-                            {isUr ? '20% App Commission' : '20% App Commission'}
+                            {isUr ? 'Company Ko Advance (20%)' : 'Advance Paid to Company (20%)'}
                           </span>
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-center">
@@ -2835,13 +2879,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             </p>
                           </div>
                           <div className="rounded-lg bg-emerald-950/90 border border-emerald-500/40 p-2">
-                            <p className="text-[10px] text-emerald-300 font-bold uppercase">Partner 80%</p>
+                            <p className="text-[10px] text-emerald-300 font-bold uppercase">
+                              {isUr ? 'Partner Cash (80%)' : 'Pay Cash to Partner (80%)'}
+                            </p>
                             <p className="text-sm sm:text-base font-extrabold text-emerald-300 tabular-nums mt-0.5">
                               {formatPKR(split.partnerPayout)}
                             </p>
                           </div>
                           <div className="rounded-lg bg-black/40 p-2">
-                            <p className="text-[10px] text-amber-300 font-bold uppercase">App 20%</p>
+                            <p className="text-[10px] text-amber-300 font-bold uppercase">
+                              {isUr ? 'Company Advance (20%)' : 'Advance Paid to Company (20%)'}
+                            </p>
                             <p className="text-sm sm:text-base font-extrabold text-[#E5C76B] tabular-nums mt-0.5">
                               {formatPKR(split.platformFee)}
                             </p>
@@ -3226,8 +3274,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             jobId,
             'info',
             isUr
-              ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
-              : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | You (80%): ${formatPKR(cSplit.partnerPayout)} | App (20%): ${formatPKR(cSplit.platformFee)}`
+              ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner Ko Cash (80%): ${formatPKR(cSplit.partnerPayout)} | Company Advance (20%): ${formatPKR(cSplit.platformFee)}`
+              : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | Pay Cash to Partner (80%): ${formatPKR(cSplit.partnerPayout)} | Advance Paid to Company (20%): ${formatPKR(cSplit.platformFee)}`
           );
           setInfoMsg(isUr ? 'Kaam mukammal ho gaya!' : 'Job completed!');
           setCompleteSheetJob(null);

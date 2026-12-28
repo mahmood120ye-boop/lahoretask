@@ -92,6 +92,7 @@ import {
 } from '../utils/i18n';
 import { JobEscrowPaymentModal } from './jobs/JobEscrowPaymentModal';
 import { MaskedJobChatModal } from './jobs/MaskedJobChatModal';
+import { JobReleaseSuccessModal } from './jobs/JobReleaseSuccessModal';
 import { PaymentVerificationActions } from './jobs/PaymentVerificationActions';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -245,6 +246,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   >({});
   const [chatJob, setChatJob] = useState<ServiceJobRequest | null>(null);
   const [paymentModalJob, setPaymentModalJob] = useState<ServiceJobRequest | null>(null);
+  const [releaseSuccessJob, setReleaseSuccessJob] = useState<ServiceJobRequest | null>(null);
   const [chatUnreadByJob, setChatUnreadByJob] = useState<Record<string, JobChatUnreadSummary>>({});
   const [selectedDetailJobId, setSelectedDetailJobId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; caption?: string } | null>(null);
@@ -1357,18 +1359,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     {bids.length === 0 ? (
                       effectiveBidsCount > 0 || hasPartnerRateOffer ? (
                         effectiveBidsCount > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => setChatJob(job)}
-                            className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/50 hover:border-[#D4AF37] text-xs font-bold text-[#F4E4B0] flex items-center justify-between gap-2 cursor-pointer"
-                          >
-                            <span>
-                              {isUr
-                                ? `${effectiveBidsCount} Partner Offer aayi hai — Chat aur Offers mein dekhein`
-                                : `${effectiveBidsCount} Partner Offer(s) received — Open Chat & Offers to review`}
-                            </span>
-                            <MessageCircle className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                          </button>
+                          <div className="w-full px-3.5 py-2.5 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-xs font-semibold text-[#F4E4B0]">
+                            {isUr
+                              ? `${effectiveBidsCount} Partner Offer aayi hai — upar "Chat aur Offers" dabayein`
+                              : `${effectiveBidsCount} Partner Offer(s) received — tap "Chat & Offers" above to review`}
+                          </div>
                         ) : null
                       ) : (
                         <p className="text-xs text-slate-400">
@@ -1697,34 +1692,19 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       </div>
                     )}
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setChatJob(job)}
-                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
-                      >
-                        <MessageCircle className="w-4 h-4" />
-                        <span>{isUr ? 'Partner Chat' : 'Chat with Worker'}</span>
-                        {chatSummary.unreadCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
-                            {chatSummary.unreadCount}
-                          </span>
-                        )}
-                      </button>
-                      <a
-                        href={buildOfficialWhatsappSupportUrl(
-                          isUr
-                            ? `Assalam o Alaikum LahoreTask Support, booking ${job.referenceCode} ke baray mein madad chahiye.`
-                            : `Hello LahoreTask Support, inquiry about booking ${job.referenceCode}.`
-                        )}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-sm font-bold text-emerald-300 inline-flex items-center justify-center gap-2"
-                      >
-                        <ShieldCheck className="w-5 h-5" />
-                        <span>{isUr ? 'Madad' : 'Official Support'}</span>
-                      </a>
-                    </div>
+                    <a
+                      href={buildOfficialWhatsappSupportUrl(
+                        isUr
+                          ? `Assalam o Alaikum LahoreTask Support, booking ${job.referenceCode} ke baray mein madad chahiye.`
+                          : `Hello LahoreTask Support, inquiry about booking ${job.referenceCode}.`
+                      )}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600/20 border border-emerald-500/40 text-sm font-bold text-emerald-300 inline-flex items-center justify-center gap-2"
+                    >
+                      <ShieldCheck className="w-5 h-5" />
+                      <span>{isUr ? 'Madad' : 'Official Support'}</span>
+                    </a>
 
                     {isCompletedStage && fullSplit.grossAmount > 0 && (
                       <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/40 p-3.5 space-y-1.5 text-xs">
@@ -1737,11 +1717,15 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             <span className="text-white font-bold">{formatPKR(fullSplit.grossAmount)}</span>
                           </div>
                           <div>
-                            <span className="text-slate-400 block">Partner 80%</span>
+                            <span className="text-slate-400 block">
+                              {isUr ? 'Partner Ko Cash Dein (80%)' : 'Pay Cash to Partner (80%)'}
+                            </span>
                             <span className="text-emerald-300 font-bold">{formatPKR(fullSplit.partnerPayout)}</span>
                           </div>
                           <div>
-                            <span className="text-slate-400 block">App 20%</span>
+                            <span className="text-slate-400 block">
+                              {isUr ? 'Company Ko Advance Ada (20%)' : 'Advance Paid to Company (20%)'}
+                            </span>
                             <span className="text-[#F4E4B0] font-bold">{formatPKR(fullSplit.platformFee)}</span>
                           </div>
                         </div>
@@ -1776,14 +1760,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           <p className="text-xl font-extrabold text-emerald-400 tracking-widest tabular-nums mt-0.5">
                             {otps.completeOtp}
                           </p>
-                          <span className="text-[10px] text-slate-400">
+                          <span className="text-[10px] text-amber-300 font-semibold block">
                             {job.completeOtpVerifiedAt
                               ? isUr
                                 ? 'Tasdeeq Shuda'
                                 : 'Verified'
                               : isUr
-                              ? 'SIRF kaam check karne ke baad dein'
-                              : 'Share ONLY after checking work'}
+                              ? `Kaam pasand aye tab hi cash (${formatPKR(escrowSplit.remaining80AfterWork)}) dein aur OTP batayein.`
+                              : `Pay cash (${formatPKR(escrowSplit.remaining80AfterWork)}) and share OTP only when satisfied with the work.`}
                           </span>
                         </div>
                       </div>
@@ -1881,10 +1865,21 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             {isUr ? 'Khudkar Release' : 'Auto-Release in'}: {autoReleaseCountdown}
                           </span>
                         </div>
+                        <div
+                          role="note"
+                          className="rounded-xl bg-amber-950/55 border border-amber-400/60 px-3 py-2 flex items-start gap-2 text-xs font-bold text-amber-100"
+                        >
+                          <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                          <span>
+                            {isUr
+                              ? `Kaam pasand aye tab hi cash dein aur OTP batayein. (80% Cash: ${formatPKR(escrowSplit.remaining80AfterWork)})`
+                              : `Pay cash (${formatPKR(escrowSplit.remaining80AfterWork)}) and share the OTP only when you are satisfied with the work.`}
+                          </span>
+                        </div>
                         <p className="text-[11px] text-slate-300">
                           {isUr
-                            ? 'Agar aap 24 ghante mein confirm ya dispute na karein to Escrow payment release ho jayegi.'
-                            : 'If you do not confirm or raise a dispute within 24 hours, your Escrow payment will be automatically released.'}
+                            ? 'Agar aap confirm na karein to booking 24 ghantay (1 din) baad khud auto-confirm ho jayegi.'
+                            : 'If you do not confirm, the booking will automatically confirm after 24 hours (1 day).'}
                         </p>
                         <div className="flex flex-wrap gap-2">
                           <button
@@ -1893,15 +1888,36 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             onClick={() =>
                               void runHandymanAction(
                                 job.jobId,
-                                () => customerConfirmAndReleaseEscrow(job),
-                                isUr
-                                  ? 'Escrow se payment release ho gayi!'
-                                  : 'Payment released from Escrow!'
+                                async () => {
+                                  await customerConfirmAndReleaseEscrow(job);
+                                  const nowIso = new Date().toISOString();
+                                  const releasedJob: ServiceJobRequest = {
+                                    ...job,
+                                    status: 'released',
+                                    escrowStatus: 'released',
+                                    customerConfirmedAt: nowIso,
+                                    releasedAt: nowIso,
+                                  };
+                                  setLocalHandymanJobs((prev) =>
+                                    prev.map((item) =>
+                                      item.jobId === job.jobId ? releasedJob : item
+                                    )
+                                  );
+                                  onHandymanJobUpdated?.(releasedJob);
+                                  setReleaseSuccessJob(releasedJob);
+                                },
+                                '',
+                                job.jobId
                               )
                             }
-                            className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer"
+                            className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5"
                           >
-                            {isUr ? 'Tasdeeq Karein aur Payment Release Karein' : 'Confirm & Release Payment'}
+                            {actionBusyId === job.jobId && (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            )}
+                            <span>
+                              {isUr ? 'Tasdeeq Karein aur Payment Release Karein' : 'Confirm & Release Payment'}
+                            </span>
                           </button>
                           <button
                             type="button"
@@ -3310,6 +3326,34 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
               ? 'Payment tasdeeq baqi hai! Admin tasdeeq ke baad booking confirm hogi.'
               : 'Payment Verification Pending! Booking will confirm after Admin verifies your TXN ID.'
           );
+        }}
+      />
+
+      <JobReleaseSuccessModal
+        job={
+          releaseSuccessJob
+            ? handymanJobs.find((j) => j.jobId === releaseSuccessJob.jobId) || releaseSuccessJob
+            : null
+        }
+        language={language}
+        onClose={() => setReleaseSuccessJob(null)}
+        onRated={(jobId, rating, review, submittedAt) => {
+          const current =
+            handymanJobs.find((j) => j.jobId === jobId) || releaseSuccessJob;
+          if (current) {
+            const ratedJob: ServiceJobRequest = {
+              ...current,
+              status: 'released',
+              escrowStatus: 'released',
+              customerRating: rating,
+              customerReview: review,
+              feedbackSubmittedAt: submittedAt,
+            };
+            setLocalHandymanJobs((prev) =>
+              prev.map((item) => (item.jobId === jobId ? ratedJob : item))
+            );
+            onHandymanJobUpdated?.(ratedJob);
+          }
         }}
       />
 

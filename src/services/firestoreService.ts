@@ -515,9 +515,22 @@ export async function getMyWorkerApplication(uid: string): Promise<WorkerProfile
   const readDocByUid = async (
     collectionName: 'workers' | 'activeWorkers'
   ): Promise<WorkerProfile | null> => {
+    const docRef = doc(db, collectionName, targetUid);
+    const readFromCache = async (): Promise<WorkerProfile | null> => {
+      try {
+        const cachedSnap = await getDocFromCache(docRef);
+        if (cachedSnap.exists()) {
+          return mapWorkerProfileDoc(cachedSnap);
+        }
+      } catch {
+        // Cache miss is expected on first load
+      }
+      return null;
+    };
+
     try {
       const snap = await Promise.race([
-        getDoc(doc(db, collectionName, targetUid)),
+        getDoc(docRef),
         new Promise<never>((_, reject) =>
           globalThis.setTimeout(() => reject(new Error(`${collectionName}-get-timeout`)), 5000)
         ),
@@ -542,10 +555,29 @@ export async function getMyWorkerApplication(uid: string): Promise<WorkerProfile
           databaseId: firestoreDatabaseId,
         });
       }
+
+      const cached = await readFromCache();
+      if (cached) {
+        return cached;
+      }
+
+      if (code === 'permission-denied' || code === 'unauthenticated') {
+        return null;
+      }
     }
 
+    if (
+      !firebaseProjectId ||
+      !auth.currentUser ||
+      typeof fetch !== 'function' ||
+      (typeof navigator !== 'undefined' && navigator.onLine === false)
+    ) {
+      return null;
+    }
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timeoutId = controller ? globalThis.setTimeout(() => controller.abort(), 6000) : null;
     try {
-      if (!firebaseProjectId || !auth.currentUser) return null;
       const token = await auth.currentUser.getIdToken(false);
       const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(
         firebaseProjectId
@@ -555,6 +587,7 @@ export async function getMyWorkerApplication(uid: string): Promise<WorkerProfile
       const res = await fetch(url, {
         method: 'GET',
         headers: { Authorization: `Bearer ${token}` },
+        signal: controller?.signal,
       });
       if (!res.ok) {
         if (res.status !== 404) {
@@ -565,7 +598,7 @@ export async function getMyWorkerApplication(uid: string): Promise<WorkerProfile
               { status: res.status, databaseId: firestoreDatabaseId }
             );
           } else {
-            console.error(
+            console.warn(
               `[LahoreTask][WorkerVerification] REST GET failed for ${collectionName}/${targetUid}`,
               { status: res.status, databaseId: firestoreDatabaseId, body: errText.slice(0, 300) }
             );
@@ -583,11 +616,24 @@ export async function getMyWorkerApplication(uid: string): Promise<WorkerProfile
         data: () => decoded,
       });
     } catch (restErr) {
-      console.error(
-        `[LahoreTask][WorkerVerification] REST fallback error for ${collectionName}/${targetUid}`,
+      const restMsg = restErr instanceof Error ? restErr.message : String(restErr || '');
+      const isTransientNetworkErr =
+        (restErr instanceof Error && restErr.name === 'AbortError') ||
+        restMsg.toLowerCase().includes('failed to fetch') ||
+        restMsg.toLowerCase().includes('networkerror') ||
+        restMsg.toLowerCase().includes('network request failed') ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false);
+      console.warn(
+        `[LahoreTask][WorkerVerification] REST fallback ${
+          isTransientNetworkErr ? 'unreachable' : 'error'
+        } for ${collectionName}/${targetUid}`,
         restErr
       );
       return null;
+    } finally {
+      if (timeoutId !== null) {
+        globalThis.clearTimeout(timeoutId);
+      }
     }
   };
 

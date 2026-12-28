@@ -931,7 +931,7 @@ export default function App() {
               4500,
               'getMyWorkerApplication'
             ).catch((workerErr) => {
-              console.error('[App] getMyWorkerApplication failed during auth setup:', workerErr);
+              console.warn('[App] getMyWorkerApplication failed during auth setup:', workerErr);
               return null;
             });
             didResolveWorkerLookup = true;
@@ -943,7 +943,9 @@ export default function App() {
                 if (lastAuthUidRef.current !== firebaseUser.uid) return;
                 const bgApproved = isWorkerProfileApproved(bgApp);
                 setIsFirestoreWorkerApproved(bgApproved);
-                setCachedVerifiedPartnerUid(bgApproved ? firebaseUser.uid : null);
+                if (bgApproved || typeof navigator === 'undefined' || navigator.onLine !== false) {
+                  setCachedVerifiedPartnerUid(bgApproved ? firebaseUser.uid : null);
+                }
                 setWorkerApplication(bgApp);
                 setWorkerProfile(bgApproved ? bgApp : null);
                 setWorkerLookupSettled(true);
