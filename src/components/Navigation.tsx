@@ -275,7 +275,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   language = 'en',
   user,
   isLoginView = false,
-  isPartner: _isPartner = false,
+  isPartner = false,
   isPartnerJobsActive = false,
   onOpenPartnerJobs,
   onSelectTab,
@@ -286,6 +286,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   upcomingCount,
 }) => {
   const isUr = language === 'ur';
+  const showPartnerJobs = Boolean((isPartner || isPartnerJobsActive) && (onOpenPartnerJobs || isPartnerJobsActive));
   const isHomeActive = !user
     ? !isLoginView && !isPartnerJobsActive
     : !isPartnerJobsActive && activeTab === 'home';
@@ -336,7 +337,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
       aria-label="Bottom Navigation"
       className="md:hidden fixed bottom-0 left-0 right-0 z-40 bg-[#0B0D13]/95 backdrop-blur-md border-t border-[#D4AF37]/25 pb-safe"
     >
-      <div className="grid grid-cols-4 h-16 items-center">
+      <div className={`grid ${showPartnerJobs ? 'grid-cols-4' : 'grid-cols-3'} h-16 items-center`}>
         <button
           type="button"
           onClick={handleHomeClick}
@@ -350,18 +351,20 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
           </span>
         </button>
 
-        <button
-          type="button"
-          onClick={handleJobsClick}
-          className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
-            isJobsActive ? 'text-[#D4AF37]' : 'text-slate-300 hover:text-white'
-          }`}
-        >
-          <Briefcase className={`w-5 h-5 ${isJobsActive ? 'stroke-[2.25]' : ''}`} />
-          <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
-            {isUr ? 'Kaam' : 'Jobs'}
-          </span>
-        </button>
+        {showPartnerJobs && (
+          <button
+            type="button"
+            onClick={handleJobsClick}
+            className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
+              isJobsActive ? 'text-[#D4AF37]' : 'text-slate-300 hover:text-white'
+            }`}
+          >
+            <Briefcase className={`w-5 h-5 ${isJobsActive ? 'stroke-[2.25]' : ''}`} />
+            <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
+              {isUr ? 'Kaam' : 'Jobs'}
+            </span>
+          </button>
+        )}
 
         <button
           type="button"

@@ -270,7 +270,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     job.partnerId === partnerUid ||
     job.acceptedPartnerUid === partnerUid ||
     job.workerId === partnerUid ||
-    (myBidsByJob[job.jobId]?.length || 0) > 0;
+    (myBidsByJob[job.jobId]?.length || 0) > 0 ||
+    (Boolean(job.referenceCode) && (myBidsByJob[job.referenceCode]?.length || 0) > 0);
 
   const openJobs = useMemo(
     () =>
@@ -406,8 +407,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             return false;
           }
           if (isSettledOrConfirmedStatus(j)) return false;
-          if (!isRateSentStatus(j.status)) return false;
-          const bids = myBidsByJob[j.jobId] || [];
+          const isDirectRateSent =
+            isRateSentStatus(j.status) ||
+            (j.partnerId === partnerUid && Boolean(j.partnerRate)) ||
+            (j.workerId === partnerUid && Boolean(j.partnerRate));
+          if (!isDirectRateSent) return false;
+          const bids = myBidsByJob[j.jobId] || (j.referenceCode ? myBidsByJob[j.referenceCode] : []) || [];
           const hasAcceptedOrRejected = bids.some(
             (b) => b.status === 'accepted' || b.status === 'rejected'
           );
@@ -423,7 +428,11 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   );
 
   const rateSentJobIds = useMemo(
-    () => new Set(rateSentJobs.map((j) => j.jobId)),
+    () =>
+      new Set([
+        ...rateSentJobs.map((j) => j.jobId),
+        ...rateSentJobs.map((j) => j.referenceCode).filter(Boolean),
+      ]),
     [rateSentJobs]
   );
 
@@ -552,20 +561,27 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     };
   }, [partnerUid, isVerified, isUr, isFirestoreApproved, effectivePartnerPhone, jobsRetryKey]);
 
-  // Subscribe to this partner's own bids on all fetched + accepted jobs (no collectionGroup index needed)
+  // Subscribe to this partner's own bids & chat offers on all fetched + accepted jobs (no collectionGroup index needed)
   const bidSubJobIdsKey = useMemo(
     () =>
       Array.from(
         new Set([
           ...allPartnerJobs
-            .filter((j) => isOpenForBidsStatus(j.status) || isRateSentStatus(j.status))
+            .filter(
+              (j) =>
+                isOpenForBidsStatus(j.status) ||
+                isRateSentStatus(j.status) ||
+                j.partnerId === partnerUid ||
+                j.workerId === partnerUid ||
+                j.acceptedPartnerUid === partnerUid
+            )
             .map((j) => j.jobId),
           ...acceptedJobs.map((j) => j.jobId),
         ])
       )
         .sort()
         .join('|'),
-    [allPartnerJobs, acceptedJobs]
+    [allPartnerJobs, acceptedJobs, partnerUid]
   );
 
   useEffect(() => {
@@ -588,12 +604,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           ) {
             return prev;
           }
-          return { ...prev, [jobId]: bids };
+          const next = { ...prev, [jobId]: bids };
+          const matchedJob = allPartnerJobs.find((j) => j.jobId === jobId);
+          if (matchedJob?.referenceCode && matchedJob.referenceCode !== jobId) {
+            next[matchedJob.referenceCode] = bids;
+          }
+          return next;
         });
       })
     );
     return () => unsubs.forEach((u) => u());
-  }, [bidSubJobIdsKey, partnerUid]);
+  }, [bidSubJobIdsKey, partnerUid, allPartnerJobs]);
 
   // Subscribe to unread chat summaries for visible jobs (filtered by this partner's thread)
   const chatSubJobIdsKey = useMemo(
@@ -737,8 +758,14 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
   const myBidsList = useMemo(() => {
     const jobMap = new Map<string, ServiceJobRequest>();
-    allPartnerJobs.forEach((j) => jobMap.set(j.jobId, j));
-    acceptedJobs.forEach((j) => jobMap.set(j.jobId, j));
+    allPartnerJobs.forEach((j) => {
+      jobMap.set(j.jobId, j);
+      if (j.referenceCode) jobMap.set(j.referenceCode, j);
+    });
+    acceptedJobs.forEach((j) => {
+      jobMap.set(j.jobId, j);
+      if (j.referenceCode) jobMap.set(j.referenceCode, j);
+    });
 
     // Only keep waiting (pending) offers on non-accepted/non-confirmed jobs, deduped to 1 card per booking
     const latestPendingByJob = new Map<string, { bid: ServiceJobBid; job?: ServiceJobRequest }>();
@@ -746,7 +773,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       if (myAcceptedJobIds.has(jobId) || rateSentJobIds.has(jobId)) return;
       const job = jobMap.get(jobId);
       if (job && job.referenceCode && myAcceptedRefs.has(job.referenceCode)) return;
-      if (isSettledOrConfirmedStatus(job)) return;
+      if (job && isSettledOrConfirmedStatus(job)) return;
       // If any bid on this job is already accepted or rejected, do NOT show in Rate Sent
       if (bids.some((b) => b.status === 'accepted' || b.status === 'rejected')) return;
 
@@ -754,7 +781,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         .filter((b) => b.status === 'pending')
         .sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
       if (pendingBids.length > 0) {
-        latestPendingByJob.set(jobId, { bid: pendingBids[0], job });
+        const dedupeKey = job?.referenceCode || job?.jobId || jobId;
+        latestPendingByJob.set(dedupeKey, { bid: pendingBids[0], job });
       }
     });
     return Array.from(latestPendingByJob.values()).sort((a, b) =>

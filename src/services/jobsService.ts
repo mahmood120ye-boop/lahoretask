@@ -2939,14 +2939,38 @@ export function subscribePartnerBidsForJob(
   partnerUid: string,
   onData: (bids: ServiceJobBid[]) => void
 ): Unsubscribe {
+  let structuredBids: ServiceJobBid[] = [];
+  let chatOffers: ServiceJobBid[] = [];
+  let disposed = false;
+
+  const emitMerged = () => {
+    if (disposed) return;
+    const byId = new Map<string, ServiceJobBid>();
+    for (const b of structuredBids) {
+      byId.set(b.bidId, b);
+    }
+    for (const c of chatOffers) {
+      if (!byId.has(c.bidId)) {
+        byId.set(c.bidId, c);
+      }
+    }
+    const merged = Array.from(byId.values()).sort((a, b) => {
+      const ta = Date.parse(a.createdAt || '') || 0;
+      const tb = Date.parse(b.createdAt || '') || 0;
+      return tb - ta;
+    });
+    onData(merged);
+  };
+
   const q = query(
     collection(db, 'service_job_requests', jobId, 'bids'),
     where('partnerUid', '==', partnerUid)
   );
-  return onSnapshot(
+
+  const unsubBids = onSnapshot(
     q,
     (snap) => {
-      const list = snap.docs.map((d) => {
+      structuredBids = snap.docs.map((d) => {
         const data = d.data() as Record<string, unknown>;
         return {
           bidId: String(data.bidId || d.id),
@@ -2966,10 +2990,67 @@ export function subscribePartnerBidsForJob(
           updatedAt: toIso(data.updatedAt),
         };
       });
-      onData(list);
+      emitMerged();
     },
-    () => onData([])
+    () => {
+      structuredBids = [];
+      emitMerged();
+    }
   );
+
+  const chatCol = collection(db, 'service_job_requests', jobId, 'chat_messages');
+  const unsubChat = onSnapshot(
+    chatCol,
+    (snap) => {
+      chatOffers = snap.docs
+        .map((d) => {
+          const data = d.data() as Record<string, unknown>;
+          return { data, docId: d.id };
+        })
+        .filter(({ data }) => {
+          if (data.type !== 'offer') return false;
+          const pUid = String(data.partnerUid || data.senderUid || '');
+          return pUid === partnerUid;
+        })
+        .map(({ data, docId }) => {
+          const amt = Number(data.offerAmount || 0);
+          const offerSt = String(data.offerStatus || 'pending').toLowerCase();
+          const status: ServiceJobBid['status'] =
+            offerSt === 'accepted' ? 'accepted' : offerSt === 'rejected' ? 'rejected' : 'pending';
+          const wName = String(data.workerName || data.senderDisplayName || 'Partner');
+          const wSpecialty = String(data.workerSpecialty || '');
+          const wArea = String(data.workerArea || 'Lahore');
+          const visitTime = [wSpecialty, wArea].filter(Boolean).join(' · ');
+          return {
+            bidId: String(data.messageId || docId),
+            jobId,
+            partnerUid,
+            partnerFirstName: extractFirstNameOnly(wName, 'Partner').slice(0, 32),
+            partnerDisplayName: wName.slice(0, 60),
+            partnerVerified: true,
+            partnerRating: Number(data.workerRating) || 5,
+            partnerReviewsCount: 0,
+            bidAmount: amt,
+            visitTime,
+            note: String(data.text || `Official Offer: ${formatPKR(amt)}`),
+            status,
+            createdAt: toIso(data.createdAt),
+            updatedAt: toIso(data.updatedAt || data.createdAt),
+          };
+        });
+      emitMerged();
+    },
+    () => {
+      chatOffers = [];
+      emitMerged();
+    }
+  );
+
+  return () => {
+    disposed = true;
+    unsubBids();
+    unsubChat();
+  };
 }
 
 /**
@@ -3594,38 +3675,41 @@ export async function sendJobChatOffer(input: {
     }
   }
 
-  if (!saved) {
-    const bidAmount = Math.min(500000, Math.max(200, cleanAmount));
-    const bidRef = doc(db, 'service_job_requests', input.jobId, 'bids', messageId);
-    const bidMetaParts = [
-      (input.partnerSpecialty || 'General Handyman').slice(0, 30),
-      (input.partnerArea || 'Lahore').slice(0, 24),
-    ];
-    try {
-      await setDoc(bidRef, {
-        bidId: messageId,
-        jobId: input.jobId,
-        partnerUid: effectivePartnerUid,
-        partnerFirstName: extractFirstNameOnly(input.partnerName, 'Partner').slice(0, 32),
-        partnerDisplayName: (input.partnerName || 'Partner').slice(0, 60),
-        partnerVerified: true,
-        partnerRating: Number(input.partnerRating) || 5,
-        partnerReviewsCount: 0,
-        bidAmount,
-        visitTime: bidMetaParts.join(' · ').slice(0, 60),
-        note: offerText.slice(0, 240),
-        status: 'pending',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } catch (bidErr) {
-      handleFirestoreError(
-        bidErr,
-        OperationType.CREATE,
-        `service_job_requests/${input.jobId}/bids/${messageId}`
-      );
+    // Best-effort mirror to bids subcollection as well so both collections stay in sync
+    if (cleanAmount >= 200 && cleanAmount <= 500000) {
+      const bidAmount = Math.min(500000, Math.max(200, cleanAmount));
+      const bidRef = doc(db, 'service_job_requests', input.jobId, 'bids', messageId);
+      const bidMetaParts = [
+        (input.partnerSpecialty || 'General Handyman').slice(0, 30),
+        (input.partnerArea || 'Lahore').slice(0, 24),
+      ];
+      try {
+        await setDoc(bidRef, {
+          bidId: messageId,
+          jobId: input.jobId,
+          partnerUid: effectivePartnerUid,
+          partnerFirstName: extractFirstNameOnly(input.partnerName, 'Partner').slice(0, 32),
+          partnerDisplayName: (input.partnerName || 'Partner').slice(0, 60),
+          partnerVerified: true,
+          partnerRating: Number(input.partnerRating) || 5,
+          partnerReviewsCount: 0,
+          bidAmount,
+          visitTime: bidMetaParts.join(' · ').slice(0, 60),
+          note: offerText.slice(0, 240),
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (bidErr) {
+        if (!saved) {
+          handleFirestoreError(
+            bidErr,
+            OperationType.CREATE,
+            `service_job_requests/${input.jobId}/bids/${messageId}`
+          );
+        }
+      }
     }
-  }
 
   // Keep bidsCount sync best-effort so counter edge cases never block offer delivery
   try {
