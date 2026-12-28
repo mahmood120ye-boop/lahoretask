@@ -9,6 +9,11 @@ import {
 } from '../../services/jobsService';
 import { LanguageMode } from '../../types';
 import { ServiceJobRequest } from '../../types/jobs';
+import {
+  formatJobDisplayStatusLabel,
+  getAdvancePayButtonLabel,
+  getEscrowBreakdownLabels,
+} from '../../utils/i18n';
 import { ManualEscrowPaymentSection } from '../ManualEscrowPaymentSection';
 
 interface JobEscrowPaymentModalProps {
@@ -52,9 +57,19 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
   if (!isOpen || !job) return null;
 
   const breakdown = getJobEscrowBreakdownAmounts(job);
+  const breakdownLabels = getEscrowBreakdownLabels(language);
   const isConfirmed = isJobEscrowConfirmed(job);
   const isAwaitingVerification =
     isJobAdvanceAwaitingVerification(job) || submittedInSession;
+  const modalStatusLabel = formatJobDisplayStatusLabel(
+    {
+      status: job.status,
+      isEscrowActive: isConfirmed,
+      isOfferAcceptedAwaitingPayment: !isConfirmed,
+      isAwaitingVerification,
+    },
+    language
+  );
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -80,7 +95,13 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
       setSubmittedInSession(true);
       onPaymentSubmitted(updated);
     } catch (err) {
-      setSubmitError(err instanceof Error ? err.message : 'Unable to submit payment TXN.');
+      setSubmitError(
+        err instanceof Error
+          ? err.message
+          : isUr
+          ? 'Payment TXN jama nahi ho saki.'
+          : 'Unable to submit payment TXN.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -90,7 +111,7 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label={isUr ? '20% Advance Payment' : '20% Advance Payment'}
+      aria-label={isUr ? 'Booking Pakki Karein (20% Advance)' : 'Confirm Booking (20% Advance)'}
       onClick={(e) => {
         if (e.target === e.currentTarget && !submitting) {
           onClose();
@@ -101,7 +122,10 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
       <div className="w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-3xl bg-[#090B10] border-2 border-[#D4AF37]/60 shadow-[0_20px_50px_rgba(0,0,0,0.85)]">
         <header className="sticky top-0 z-10 bg-[#121622]/95 backdrop-blur border-b border-[#D4AF37]/25 px-5 py-4 flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#D4AF37]">
+              {isUr ? 'Booking Pakki Karein (20% Advance)' : 'Confirm Booking (20% Advance)'}
+            </p>
+            <div className="flex flex-wrap items-center gap-2 text-xs mt-0.5">
               <span className="font-bold text-[#E5C76B] tabular-nums">{job.referenceCode}</span>
               <span className="text-slate-500">·</span>
               <span
@@ -113,11 +137,7 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
                     : 'text-[#F4E4B0]'
                 }`}
               >
-                {isConfirmed
-                  ? 'Confirmed'
-                  : isAwaitingVerification
-                  ? 'Payment Verification Pending'
-                  : 'Payment Pending / Advance Baaki Hai'}
+                {modalStatusLabel}
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-white mt-0.5 truncate">
@@ -140,10 +160,12 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
             <div className="rounded-2xl bg-emerald-950/50 border border-emerald-500/50 p-4 space-y-2 text-sm">
               <div className="flex items-center gap-2 text-emerald-300 font-extrabold">
                 <ShieldCheck className="w-5 h-5" />
-                <span>Confirmed</span>
+                <span>{isUr ? 'Booking Confirm Ho Gayi' : 'Confirmed'}</span>
               </div>
               <p className="text-xs text-slate-200">
-                Rs. {breakdown.advance20Online} advance mil gaya, baqi Rs. {breakdown.remaining80AfterWork} kaam ke baad.
+                {isUr
+                  ? `Rs. ${breakdown.advance20Online} advance mil gaya, baqi Rs. ${breakdown.remaining80AfterWork} kaam ke baad.`
+                  : `Rs. ${breakdown.advance20Online} advance received; remaining Rs. ${breakdown.remaining80AfterWork} payable after work.`}
               </p>
               <button
                 type="button"
@@ -162,25 +184,25 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
                 <Clock className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
                 <div className="space-y-1">
                   <p className="text-sm font-extrabold text-amber-200">
-                    Payment Verification Pending
+                    {isUr ? 'Payment Tasdeeq Baqi Hai' : 'Payment Verification Pending'}
                   </p>
                   <p className="text-xs text-slate-300">
                     {isUr
-                      ? 'Aapki TXN ID jama ho gayi hai. Admin verification ke baad booking confirm hogi.'
+                      ? 'Aapki TXN ID jama ho gayi hai. Admin tasdeeq ke baad booking confirm hogi.'
                       : 'Your payment TXN ID has been submitted. Admin verification will confirm this booking.'}
                   </p>
                 </div>
               </div>
               <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5 text-xs tabular-nums">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-slate-300 font-semibold">Total Rate:</span>
+                  <span className="text-slate-300 font-semibold">{breakdownLabels.totalRate}</span>
                   <span className="text-white font-extrabold">{formatPKR(breakdown.totalAmount)}</span>
                 </div>
                 <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                   <span className="text-[#F4E4B0] font-bold">
-                    Abhi advance dein:
+                    {breakdownLabels.advanceTitle}
                     <span className="block text-[10px] font-normal text-slate-400">
-                      (20%, booking pakki karne ke liye)
+                      {breakdownLabels.advanceSub}
                     </span>
                   </span>
                   <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -189,9 +211,9 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
                 </div>
                 <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                   <span className="text-emerald-300 font-bold">
-                    Kaam ke baad dein:
+                    {breakdownLabels.afterWorkTitle}
                     <span className="block text-[10px] font-normal text-slate-400">
-                      (80%, partner ko kaam khatam honay par)
+                      {breakdownLabels.afterWorkSub}
                     </span>
                   </span>
                   <span className="text-emerald-400 font-extrabold shrink-0">
@@ -250,7 +272,7 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
                     ? isUr
                       ? 'Submit ho raha hai...'
                       : 'Submitting...'
-                    : 'Advance Bhej Dein'}
+                    : getAdvancePayButtonLabel(language, formatPKR(breakdown.advance20Online))}
                 </span>
               </button>
             </form>

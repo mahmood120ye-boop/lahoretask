@@ -12,6 +12,7 @@ import {
   formatPKR,
 } from '../data/services';
 import { LanguageMode } from '../types';
+import { getEscrowBreakdownLabels } from '../utils/i18n';
 
 async function copyTextSafely(text: string): Promise<boolean> {
   try {
@@ -73,6 +74,7 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
   idPrefix = 'booking',
 }) => {
   const isUr = language === 'ur';
+  const breakdownLabels = getEscrowBreakdownLabels(language);
   const [copiedSource, setCopiedSource] = useState<
     'jazzcash-btn' | 'easypaisa-btn' | 'jazzcash-num' | 'easypaisa-num' | null
   >(null);
@@ -133,9 +135,15 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
       <div className="space-y-2.5 rounded-xl bg-[#131620] border border-white/10 p-3.5 text-sm">
         <div className="flex items-center justify-between gap-3">
           <span className="text-slate-300 font-semibold">
-            {totalPriceLabel && totalPriceLabel !== 'Kul Qeemat' && totalPriceLabel !== 'Total Price' && totalPriceLabel !== 'Accepted Partner Rate' && totalPriceLabel !== 'Manzoor Shuda Rate'
-              ? `Total Rate (${totalPriceLabel}):`
-              : 'Total Rate:'}
+            {totalPriceLabel &&
+            totalPriceLabel !== 'Kul Qeemat' &&
+            totalPriceLabel !== 'Total Price' &&
+            totalPriceLabel !== 'Accepted Partner Rate' &&
+            totalPriceLabel !== 'Manzoor Shuda Rate'
+              ? isUr
+                ? `Kul Rate (${totalPriceLabel}):`
+                : `Total Rate (${totalPriceLabel}):`
+              : breakdownLabels.totalRate}
           </span>
           <span className="text-base font-extrabold text-white tabular-nums">
             {totalPriceDisplay}
@@ -155,10 +163,10 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
         <div className="flex items-start justify-between gap-3 pt-2 border-t border-white/10">
           <div>
             <span className="block font-bold text-[#D4AF37]">
-              Abhi advance dein:
+              {breakdownLabels.advanceTitle}
             </span>
             <span className="block text-[11px] text-slate-400">
-              (20%, booking pakki karne ke liye)
+              {breakdownLabels.advanceSub}
             </span>
           </div>
           <span className="text-base font-extrabold text-[#F4E4B0] tabular-nums shrink-0">
@@ -169,10 +177,10 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
         <div className="flex items-start justify-between gap-3 pt-2 border-t border-white/10">
           <div>
             <span className="block font-bold text-emerald-300">
-              Kaam ke baad dein:
+              {breakdownLabels.afterWorkTitle}
             </span>
             <span className="block text-[11px] text-slate-400">
-              (80%, partner ko kaam khatam honay par)
+              {breakdownLabels.afterWorkSub}
             </span>
           </div>
           <span className="text-base font-extrabold text-emerald-400 tabular-nums shrink-0">
@@ -185,10 +193,16 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
       <div className="rounded-xl border border-[#D4AF37] bg-[#D4AF37] text-[#09090B] px-4 py-3">
         <span className="flex items-center gap-2 text-xs sm:text-sm font-extrabold leading-snug">
           <Smartphone className="w-4 h-4 shrink-0" />
-          <span>JazzCash / EasyPaisa Escrow Advance (20%)</span>
+          <span>
+            {isUr
+              ? 'JazzCash / EasyPaisa 20% Advance'
+              : 'JazzCash / EasyPaisa Escrow Advance (20%)'}
+          </span>
         </span>
         <span className="block text-[11px] mt-1 text-[#09090B]/85 font-semibold leading-snug">
-          Abhi 20% advance bhej kar TXN ID submit karein. Admin verification ke baad booking confirm hogi, baqi 80% kaam ke baad dein.
+          {isUr
+            ? 'Abhi 20% advance bhej kar TXN ID submit karein. Admin tasdeeq ke baad booking confirm hogi, baqi 80% kaam ke baad dein.'
+            : 'Send the 20% advance now and submit your Transaction ID (TID). Your booking confirms after Admin verification, and the remaining 80% is paid after work.'}
         </span>
       </div>
 
@@ -343,7 +357,7 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
               htmlFor={txnInputId}
               className="block text-xs font-bold text-[#F4E4B0] mb-1.5"
             >
-              {isUr ? 'TXN Code *' : 'Transaction ID *'}
+              {isUr ? 'TXN Code / TID *' : 'Transaction ID (TID) *'}
             </label>
             <input
               id={txnInputId}

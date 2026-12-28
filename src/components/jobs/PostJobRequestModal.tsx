@@ -259,7 +259,11 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
     const isOtherArea = lahoreArea === 'Other';
     let resolvedArea = lahoreArea.trim();
     if (!trimmedStreet || !resolvedArea) {
-      setErrorMsg('Please enter your complete address so partners can reach you.');
+      setErrorMsg(
+        isUr
+          ? 'Barah-e-karam apna poora pata darj karein taake partner aap tak pahunch sake.'
+          : 'Please enter your complete address so partners can reach you.'
+      );
       return;
     }
     if (isOtherArea) {
@@ -280,7 +284,9 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
         : `${trimmedStreet}, ${resolvedArea}`;
     if (combinedAddress.length > 200) {
       setErrorMsg(
-        `Address is too long (${combinedAddress.length}/200 characters). Please shorten it to 200 characters or fewer.`
+        isUr
+          ? `Pata bohat lamba hai (${combinedAddress.length}/200 harf). Barah-e-karam 200 harf ya kam likhein.`
+          : `Address is too long (${combinedAddress.length}/200 characters). Please shorten it to 200 characters or fewer.`
       );
       return;
     }
@@ -296,7 +302,9 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
         setPreferredTime(getFirstValidModalSlot(tmr, nowMs) || MODAL_TIME_SLOTS[0]);
       }
       setErrorMsg(
-        `Ye waqt guzar chuka hai (${formatKarachiTime12h(nowMs)}), agla time ya kal chunein.`
+        isUr
+          ? `Ye waqt guzar chuka hai (${formatKarachiTime12h(nowMs)}), agla time ya kal chunein.`
+          : `This time slot has passed (${formatKarachiTime12h(nowMs)}). Please pick a later slot or tomorrow.`
       );
       return;
     }
@@ -431,7 +439,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
               htmlFor="modal-customer-name"
               className="block text-xs font-bold text-[#F4E4B0] mb-1"
             >
-              {isUr ? 'Your name / آپ کا نام *' : 'Your name *'}
+              {isUr ? 'Aap Ka Naam *' : 'Your name *'}
             </label>
             <input
               id="modal-customer-name"
@@ -451,12 +459,12 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
           <div className="rounded-xl bg-[#131620]/70 border border-[#D4AF37]/30 p-3 space-y-2.5">
             <div className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0]">
               <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-              <span>Full Address / مکمل پتہ *</span>
+              <span>{isUr ? 'Poora Pata *' : 'Full Address *'}</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div>
                 <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  House / Street / Landmark *
+                  {isUr ? 'Ghar / Gali / Nishani *' : 'House / Street / Landmark *'}
                 </label>
                 <input
                   type="text"
@@ -465,14 +473,14 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                     setErrorMsg('');
                     setHouseStreet(e.target.value);
                   }}
-                  placeholder="House #, Street, Nearby landmark"
+                  placeholder={isUr ? 'Ghar #, Gali, Qareebi nishani' : 'House #, Street, Nearby landmark'}
                   required
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm text-white placeholder:text-slate-500"
                 />
               </div>
               <div>
                 <label className="block text-[11px] font-semibold text-slate-300 mb-1">
-                  Area / Society *
+                  {isUr ? 'Ilaqa / Society *' : 'Area / Society *'}
                 </label>
                 <div className="relative mb-1.5">
                   <Search className="w-3.5 h-3.5 text-slate-400 pointer-events-none absolute left-3 top-1/2 -translate-y-1/2" />
@@ -480,7 +488,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                     type="text"
                     value={areaSearchQuery}
                     onChange={(e) => setAreaSearchQuery(e.target.value)}
-                    placeholder="Area search karein..."
+                    placeholder={isUr ? 'Area search karein...' : 'Search area...'}
                     aria-label="Search area"
                     className="w-full min-h-[36px] pl-8 pr-8 rounded-xl bg-[#0B0D13] border border-[#D4AF37]/25 text-xs text-white placeholder:text-slate-500"
                   />
@@ -530,7 +538,11 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                               : 'text-white hover:bg-[#D4AF37]/15'
                           }`}
                         >
-                          {opt === 'Other' ? 'Other (apna area khud likhein)' : opt}
+                          {opt === 'Other'
+                            ? isUr
+                              ? 'Other (apna area khud likhein)'
+                              : 'Other (enter your area)'
+                            : opt}
                         </button>
                       ))}
                     </div>
@@ -549,7 +561,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                   required
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-sm text-white"
                 >
-                  <option value="">Select Area / Society</option>
+                  <option value="">{isUr ? 'Area / Society Chunein' : 'Select Area / Society'}</option>
                   {HANDYMAN_ADDRESS_AREA_OPTIONS.filter((opt) => {
                     const q = areaSearchQuery.trim().toLowerCase();
                     if (opt === 'Other') return true;
@@ -570,7 +582,7 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                   htmlFor="modal-custom-area"
                   className="block text-[11px] font-bold text-[#F4E4B0] mb-1"
                 >
-                  Apna Area Likhein *
+                  {isUr ? 'Apna Area Likhein *' : 'Enter Your Area *'}
                 </label>
                 <input
                   id="modal-custom-area"
@@ -581,17 +593,21 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
                     setErrorMsg('');
                     setCustomArea(e.target.value);
                   }}
-                  placeholder="e.g. Mughalpura, Baghbanpura"
+                  placeholder={isUr ? 'Maslan: Mughalpura, Baghbanpura' : 'e.g. Mughalpura, Baghbanpura'}
                   required
                   className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#131620] border border-[#D4AF37]/40 text-sm text-white placeholder:text-slate-500"
                 />
                 {/\d/.test(customArea) ? (
                   <p className="mt-1 text-[11px] font-semibold text-red-300">
-                    Area ke naam mein numbers ya phone number na likhein.
+                    {isUr
+                      ? 'Area ke naam mein numbers ya phone number na likhein.'
+                      : 'Please do not enter digits or phone numbers in the area name.'}
                   </p>
                 ) : (
                   <p className="mt-1 text-[11px] text-slate-400">
-                    Sirf area ka naam likhein (max {CUSTOM_BOOKING_AREA_MAX_LENGTH} harf, number na likhein).
+                    {isUr
+                      ? `Sirf area ka naam likhein (max ${CUSTOM_BOOKING_AREA_MAX_LENGTH} harf, number na likhein).`
+                      : `Enter area name only (max ${CUSTOM_BOOKING_AREA_MAX_LENGTH} characters, no digits).`}
                   </p>
                 )}
               </div>
@@ -600,7 +616,9 @@ export const PostJobRequestModal: React.FC<PostJobRequestModalProps> = ({
               (lahoreArea === 'Other' ? customArea.trim() : lahoreArea.trim()) &&
               `${houseStreet.trim()}, ${lahoreArea === 'Other' ? customArea.trim() : lahoreArea.trim()}`.length > 200 && (
                 <p className="text-[11px] font-semibold text-red-300">
-                  Address is too long ({`${houseStreet.trim()}, ${lahoreArea === 'Other' ? customArea.trim() : lahoreArea.trim()}`.length}/200 characters). Please shorten it to 200 characters or fewer.
+                  {isUr
+                    ? `Pata bohat lamba hai (${`${houseStreet.trim()}, ${lahoreArea === 'Other' ? customArea.trim() : lahoreArea.trim()}`.length}/200 harf). Barah-e-karam 200 harf ya kam likhein.`
+                    : `Address is too long (${`${houseStreet.trim()}, ${lahoreArea === 'Other' ? customArea.trim() : lahoreArea.trim()}`.length}/200 characters). Please shorten it to 200 characters or fewer.`}
                 </p>
               )}
           </div>

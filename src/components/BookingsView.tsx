@@ -82,7 +82,12 @@ import {
   getJobCategoryDisplayName,
   isJobTimeExpired,
 } from '../utils/handymanAutoDetect';
-import { getStoredLanguage } from '../utils/i18n';
+import {
+  formatJobDisplayStatusLabel,
+  getAdvancePayButtonLabel,
+  getEscrowBreakdownLabels,
+  getStoredLanguage,
+} from '../utils/i18n';
 import { JobEscrowPaymentModal } from './jobs/JobEscrowPaymentModal';
 import { MaskedJobChatModal } from './jobs/MaskedJobChatModal';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
@@ -204,6 +209,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   onRequireLogin: _onRequireLogin = () => {},
 }) => {
   const isUr = language === 'ur';
+  const breakdownLabels = getEscrowBreakdownLabels(language);
   const ratingLabels = isUr ? RATING_LABELS_UR : RATING_LABELS_EN;
   const usesLiftedJobs = liftedHandymanJobs !== undefined;
 
@@ -270,7 +276,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
       },
       (err) => {
         setLocalHandymanJobsError(
-          `Firestore error loading Handyman bookings: ${extractFirestoreErrorMessage(err)}`
+          isUr
+            ? `Bookings load karne mein masla aaya: ${extractFirestoreErrorMessage(err)}`
+            : `Firestore error loading Handyman bookings: ${extractFirestoreErrorMessage(err)}`
         );
         setLocalHandymanJobsLoading(false);
       },
@@ -440,7 +448,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
       await fn();
       setActionInfoMsg(successText);
     } catch (err) {
-      const msg = `Unable to complete action: ${extractFirestoreErrorMessage(err)}`;
+      const msg = isUr
+        ? `Karwai mukammal nahi ho saki: ${extractFirestoreErrorMessage(err)}`
+        : `Unable to complete action: ${extractFirestoreErrorMessage(err)}`;
       setCancelError(msg);
       if (jobId) {
         setJobActionErrors((prev) => ({ ...prev, [jobId]: msg }));
@@ -784,37 +794,17 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
               job.status !== 'Confirmed' &&
               job.status !== 'cancelled' &&
               job.status !== 'released';
-            const statusText = isExpired
-              ? 'Expired / Time Passed'
-              : isJobAwaitingVerification
-              ? 'Payment Verification Pending'
-              : isOfferAcceptedAwaitingPayment
-              ? 'Payment Pending / Advance Baaki Hai'
-              : job.status === 'Rate Sent' || hasPartnerRateOffer
-              ? 'Rate Sent'
-              : isOpenForBidsStatus(job.status)
-              ? 'Pending'
-              : job.status === 'escrow_confirmed' || (job.status === 'Confirmed' && isEscrowActive)
-              ? 'Confirmed'
-              : job.status === 'in_progress'
-              ? isUr
-                ? 'Kaam Jaari Hai'
-                : 'In Progress'
-              : job.status === 'completed_awaiting_release'
-              ? isUr
-                ? 'Mukammal · Release Intezar'
-                : 'Completed · Awaiting Release'
-              : job.status === 'released'
-              ? isUr
-                ? 'Mukammal'
-                : 'Completed'
-              : job.status === 'disputed'
-              ? isUr
-                ? 'Review Mein Hai'
-                : 'Under Review'
-              : isUr
-              ? 'Mansookh'
-              : 'Cancelled';
+            const statusText = formatJobDisplayStatusLabel(
+              {
+                status: job.status,
+                isExpired,
+                isEscrowActive,
+                isOfferAcceptedAwaitingPayment,
+                isAwaitingVerification: isJobAwaitingVerification,
+                hasPartnerRateOffer,
+              },
+              language
+            );
 
             const pendingActionForJob =
               pendingJobActionId?.jobId === job.jobId ? pendingJobActionId.action : null;
@@ -991,7 +981,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             <span>
                               {isExpanded
                                 ? isUr
-                                  ? 'Chupayein'
+                                  ? 'Chhupayein'
                                   : 'Hide Details'
                                 : isUr
                                 ? 'Tafseel Dekhein'
@@ -1015,7 +1005,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           {resolvedFullAddress && (
                             <p className="text-slate-200 break-words">
                               <span className="text-slate-400 font-semibold">
-                                {isUr ? 'Address: ' : 'Full Address: '}
+                                {isUr ? 'Poora Pata: ' : 'Full Address: '}
                               </span>
                               {resolvedFullAddress}
                             </p>
@@ -1023,23 +1013,27 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           {partnerNameDisplay && (
                             <p className="inline-flex items-center gap-1.5 font-medium text-white">
                               <UserCheck className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                              <span>Partner: {partnerNameDisplay}</span>
+                              <span>
+                                {isUr ? 'Partner:' : 'Partner:'} {partnerNameDisplay}
+                              </span>
                               {job.acceptedPartnerVerified && <VerifiedBadge language={language} />}
                             </p>
                           )}
                           {job.agreedAmount ? (
                             <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-300 font-semibold">Total Rate:</span>
+                                <span className="text-slate-300 font-semibold">
+                                  {breakdownLabels.totalRate}
+                                </span>
                                 <span className="text-white font-extrabold">
                                   {formatPKR(escrowSplit.totalAmount)}
                                 </span>
                               </div>
                               <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                 <span className="text-[#F4E4B0] font-bold">
-                                  Abhi advance dein:
+                                  {breakdownLabels.advanceTitle}
                                   <span className="block text-[10px] font-normal text-slate-400">
-                                    (20%, booking pakki karne ke liye)
+                                    {breakdownLabels.advanceSub}
                                   </span>
                                 </span>
                                 <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -1048,9 +1042,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               </div>
                               <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                 <span className="text-emerald-300 font-bold">
-                                  Kaam ke baad dein:
+                                  {breakdownLabels.afterWorkTitle}
                                   <span className="block text-[10px] font-normal text-slate-400">
-                                    (80%, partner ko kaam khatam honay par)
+                                    {breakdownLabels.afterWorkSub}
                                   </span>
                                 </span>
                                 <span className="text-emerald-400 font-extrabold shrink-0">
@@ -1139,7 +1133,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                   }
                                   className="min-h-[32px] px-2.5 py-1 rounded-lg border border-amber-400/45 text-amber-200 hover:bg-amber-950/50 text-xs font-semibold cursor-pointer transition-colors"
                                 >
-                                  {isUr ? 'Cancel' : 'Cancel'}
+                                  {isUr ? 'Mansookh' : 'Cancel'}
                                 </button>
                               )}
                               <button
@@ -1150,7 +1144,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                 className="min-h-[32px] px-2.5 py-1 rounded-lg border border-red-500/55 text-red-200 hover:bg-red-950/55 text-xs font-semibold inline-flex items-center gap-1 cursor-pointer transition-colors"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                                <span>{isUr ? 'Delete' : 'Delete'}</span>
+                                <span>{isUr ? 'Delete Karein' : 'Delete'}</span>
                               </button>
                             </div>
                             <p className="text-[10.5px] text-slate-400 text-right leading-snug">
@@ -1185,7 +1179,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <p className="text-base font-extrabold text-[#F4E4B0] tabular-nums">
-                          Partner Rate: Rs. {job.partnerRate}
+                          {isUr ? 'Partner Rate:' : 'Partner Rate:'} Rs. {job.partnerRate}
                         </p>
                         {job.partnerName && (
                           <p className="text-xs text-slate-300 mt-0.5">
@@ -1212,7 +1206,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               },
                               isUr
                                 ? 'Aap ne offer accept kar liya hai! Booking pakki karne ke liye 20% advance payment jama karein.'
-                                : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.'
+                                : 'Offer accepted! Please submit your 20% advance payment to confirm your booking.'
                             )
                           }
                           className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
@@ -1220,7 +1214,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           {actionBusyId === `${job.jobId}-accept-rate` && (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           )}
-                          <span>Accept</span>
+                          <span>{isUr ? 'Qubool Karein' : 'Accept'}</span>
                         </button>
                         <button
                           type="button"
@@ -1238,7 +1232,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                 onHandymanJobUpdated?.(updated);
                               },
                               isUr
-                                ? 'Rate mustarad kar diya gaya. Booking wapas Pending par chali gayi.'
+                                ? 'Rate mustarad kar diya gaya. Booking wapas intezar par chali gayi.'
                                 : 'Partner rate rejected. Booking returned to Pending.'
                             )
                           }
@@ -1247,22 +1241,24 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           {actionBusyId === `${job.jobId}-reject-rate` && (
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                           )}
-                          <span>Reject</span>
+                          <span>{isUr ? 'Mustarad' : 'Reject'}</span>
                         </button>
                       </div>
                     </div>
                     <div className="rounded-xl bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="text-slate-300 font-semibold">Total Rate:</span>
+                        <span className="text-slate-300 font-semibold">
+                          {breakdownLabels.totalRate}
+                        </span>
                         <span className="text-white font-extrabold">
                           {formatPKR(directOfferAdv.totalAmount)}
                         </span>
                       </div>
                       <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                         <span className="text-[#F4E4B0] font-bold">
-                          Abhi advance dein:
+                          {breakdownLabels.advanceTitle}
                           <span className="block text-[10px] font-normal text-slate-400">
-                            (20%, booking pakki karne ke liye)
+                            {breakdownLabels.advanceSub}
                           </span>
                         </span>
                         <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -1271,9 +1267,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       </div>
                       <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                         <span className="text-emerald-300 font-bold">
-                          Kaam ke baad dein:
+                          {breakdownLabels.afterWorkTitle}
                           <span className="block text-[10px] font-normal text-slate-400">
-                            (80%, partner ko kaam khatam honay par)
+                            {breakdownLabels.afterWorkSub}
                           </span>
                         </span>
                         <span className="text-emerald-400 font-extrabold shrink-0">
@@ -1303,17 +1299,21 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       >
                         <MessageCircle className="w-4 h-4" />
                         <span>
-                          {isUr ? 'Chat & Offers' : 'Chat & Offers'}
+                          {isUr ? 'Chat aur Offers' : 'Chat & Offers'}
                         </span>
                         {chatSummary.pendingOffersCount > 0 && (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold tabular-nums">
                             {chatSummary.pendingOffersCount}{' '}
-                            {chatSummary.pendingOffersCount === 1 ? 'Offer' : 'Offers'}
+                            {isUr
+                              ? 'Offer'
+                              : chatSummary.pendingOffersCount === 1
+                              ? 'Offer'
+                              : 'Offers'}
                           </span>
                         )}
                         {chatSummary.unreadCount > 0 && (
                           <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-extrabold tabular-nums">
-                            {chatSummary.unreadCount} New
+                            {chatSummary.unreadCount} {isUr ? 'Naya' : 'New'}
                           </span>
                         )}
                       </button>
@@ -1324,7 +1324,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 {(job.status === 'open_for_bids' || job.status === 'Pending') && (
                   <div className="space-y-2 pt-2 border-t border-white/10">
                     <p className="text-xs font-bold text-[#F4E4B0]">
-                      {`Verified Partner Bids (${effectiveBidsCount})`}
+                      {isUr
+                        ? `Tasdeeq Shuda Partner Bids (${effectiveBidsCount})`
+                        : `Verified Partner Bids (${effectiveBidsCount})`}
                     </p>
                     {jobActionErrors[job.jobId] && (
                       <div
@@ -1344,7 +1346,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           >
                             <span>
                               {isUr
-                                ? `${effectiveBidsCount} Partner Offer aayi hai — Chat & Offers mein dekhein`
+                                ? `${effectiveBidsCount} Partner Offer aayi hai — Chat aur Offers mein dekhein`
                                 : `${effectiveBidsCount} Partner Offer(s) received — Open Chat & Offers to review`}
                             </span>
                             <MessageCircle className="w-4 h-4 text-[#D4AF37] shrink-0" />
@@ -1383,7 +1385,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               </span>
                               {bid.status === 'accepted' ? (
                                 <span className="px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-xs font-bold">
-                                  Accepted
+                                  {isUr ? 'Manzoor Shuda' : 'Accepted'}
                                 </span>
                               ) : (
                                 <button
@@ -1426,7 +1428,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                       },
                                       isUr
                                         ? 'Aap ne offer accept kar liya hai! Ab 20% advance payment submit karein.'
-                                        : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
+                                        : 'Offer accepted! Please submit your 20% advance payment.',
                                       job.jobId
                                     )
                                   }
@@ -1446,14 +1448,16 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           {bid.status !== 'accepted' && (
                             <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-300 font-semibold">Total Rate:</span>
+                                <span className="text-slate-300 font-semibold">
+                                  {breakdownLabels.totalRate}
+                                </span>
                                 <span className="text-white font-extrabold">{formatPKR(bidAdv.totalAmount)}</span>
                               </div>
                               <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                 <span className="text-[#F4E4B0] font-bold">
-                                  Abhi advance dein:
+                                  {breakdownLabels.advanceTitle}
                                   <span className="block text-[10px] font-normal text-slate-400">
-                                    (20%, booking pakki karne ke liye)
+                                    {breakdownLabels.advanceSub}
                                   </span>
                                 </span>
                                 <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -1462,9 +1466,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               </div>
                               <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                 <span className="text-emerald-300 font-bold">
-                                  Kaam ke baad dein:
+                                  {breakdownLabels.afterWorkTitle}
                                   <span className="block text-[10px] font-normal text-slate-400">
-                                    (80%, partner ko kaam khatam honay par)
+                                    {breakdownLabels.afterWorkSub}
                                   </span>
                                 </span>
                                 <span className="text-emerald-400 font-extrabold shrink-0">
@@ -1492,11 +1496,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           <Clock className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
                           <div className="space-y-1">
                             <p className="text-sm font-extrabold text-amber-200">
-                              Payment Verification Pending
+                              {isUr ? 'Payment Tasdeeq Baqi Hai' : 'Payment Verification Pending'}
                             </p>
                             <p className="text-xs text-slate-300">
                               {isUr
-                                ? 'Aapki TXN ID jama ho gayi hai. Admin verification ke baad booking confirm hogi.'
+                                ? 'Aapki TXN ID jama ho gayi hai. Admin tasdeeq ke baad booking confirm hogi.'
                                 : 'Your payment TXN ID has been submitted. Admin verification will confirm this booking.'}
                             </p>
                           </div>
@@ -1511,7 +1515,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             </span>
                           </div>
                           <div>
-                            <span className="text-slate-400 block">Transaction ID</span>
+                            <span className="text-slate-400 block">
+                              {isUr ? 'Transaction ID (TXN)' : 'Transaction ID'}
+                            </span>
                             <span className="text-[#F4E4B0] font-bold break-all">
                               {job.escrowTransactionId || '—'}
                             </span>
@@ -1519,14 +1525,16 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         </div>
                         <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5 text-xs tabular-nums">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-300 font-semibold">Total Rate:</span>
+                            <span className="text-slate-300 font-semibold">
+                              {breakdownLabels.totalRate}
+                            </span>
                             <span className="text-white font-extrabold">{formatPKR(escrowSplit.totalAmount)}</span>
                           </div>
                           <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                             <span className="text-[#F4E4B0] font-bold">
-                              Abhi advance dein:
+                              {breakdownLabels.advanceTitle}
                               <span className="block text-[10px] font-normal text-slate-400">
-                                (20%, booking pakki karne ke liye)
+                                {breakdownLabels.advanceSub}
                               </span>
                             </span>
                             <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -1535,9 +1543,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           </div>
                           <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                             <span className="text-emerald-300 font-bold">
-                              Kaam ke baad dein:
+                              {breakdownLabels.afterWorkTitle}
                               <span className="block text-[10px] font-normal text-slate-400">
-                                (80%, partner ko kaam khatam honay par)
+                                {breakdownLabels.afterWorkSub}
                               </span>
                             </span>
                             <span className="text-emerald-400 font-extrabold shrink-0">
@@ -1551,7 +1559,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           className="w-full min-h-[48px] px-4 rounded-xl bg-slate-800 border border-amber-500/40 text-amber-200 text-sm font-extrabold inline-flex items-center justify-center gap-2 opacity-75 cursor-not-allowed"
                         >
                           <Clock className="w-4 h-4 text-amber-300" />
-                          <span>Submitted — Payment Verification Pending</span>
+                          <span>
+                            {isUr
+                              ? 'Jama Ho Gayi — Payment Tasdeeq Baqi Hai'
+                              : 'Submitted — Payment Verification Pending'}
+                          </span>
                         </button>
                       </div>
                     ) : (
@@ -1559,27 +1571,33 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs sm:text-sm font-extrabold text-[#F4E4B0] inline-flex items-center gap-1.5">
                             <Lock className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                            <span>Payment Pending / Advance Baaki Hai</span>
+                            <span>
+                              {isUr ? 'Advance Payment Baqi Hai' : 'Payment Pending (Advance Due)'}
+                            </span>
                           </span>
                           {bidLockCountdown && (
                             <span className="text-xs font-extrabold text-amber-300 tabular-nums">
-                              Lock Timer: {bidLockCountdown}
+                              {isUr ? 'Lock Waqt:' : 'Lock Timer:'} {bidLockCountdown}
                             </span>
                           )}
                         </div>
                         <p className="text-xs text-slate-200">
-                          Aap ne offer accept kar liya hai. Payment yahan se kar dein, ya Bookings mein ja kar bhi kar sakte hain.
+                          {isUr
+                            ? 'Aap ne offer accept kar liya hai. Payment yahan se kar dein, ya Bookings mein ja kar bhi kar sakte hain.'
+                            : 'You accepted the offer. Pay here now, or pay anytime later from Bookings.'}
                         </p>
                         <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5 text-xs tabular-nums">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-300 font-semibold">Total Rate:</span>
+                            <span className="text-slate-300 font-semibold">
+                              {breakdownLabels.totalRate}
+                            </span>
                             <span className="text-white font-extrabold">{formatPKR(escrowSplit.totalAmount)}</span>
                           </div>
                           <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                             <span className="text-[#F4E4B0] font-bold">
-                              Abhi advance dein:
+                              {breakdownLabels.advanceTitle}
                               <span className="block text-[10px] font-normal text-slate-400">
-                                (20%, booking pakki karne ke liye)
+                                {breakdownLabels.advanceSub}
                               </span>
                             </span>
                             <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -1588,9 +1606,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           </div>
                           <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                             <span className="text-emerald-300 font-bold">
-                              Kaam ke baad dein:
+                              {breakdownLabels.afterWorkTitle}
                               <span className="block text-[10px] font-normal text-slate-400">
-                                (80%, partner ko kaam khatam honay par)
+                                {breakdownLabels.afterWorkSub}
                               </span>
                             </span>
                             <span className="text-emerald-400 font-extrabold shrink-0">
@@ -1604,7 +1622,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           className="w-full min-h-[50px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold cursor-pointer inline-flex items-center justify-center gap-2 shadow-lg transition-colors"
                         >
                           <ShieldCheck className="w-4 h-4 shrink-0" />
-                          <span>Advance Bhej Dein: {formatPKR(escrowSplit.advance20Online)}</span>
+                          <span>
+                            {getAdvancePayButtonLabel(
+                              language,
+                              formatPKR(escrowSplit.advance20Online)
+                            )}
+                          </span>
                         </button>
                       </div>
                     )}
@@ -1621,7 +1644,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
                         >
                           <Phone className="w-4 h-4" />
-                          <span>Call {partnerNameDisplay || 'Worker'}</span>
+                          <span>
+                            {isUr
+                              ? `${partnerNameDisplay || 'Partner'} Ko Call Karein`
+                              : `Call ${partnerNameDisplay || 'Worker'}`}
+                          </span>
                         </a>
                         <a
                           href={`https://wa.me/${partnerWaDigits}?text=${encodeURIComponent(
@@ -1632,7 +1659,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           className="w-full min-h-[42px] px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <MessageCircle className="w-4 h-4" />
-                          <span>WhatsApp {partnerNameDisplay || 'Worker'}</span>
+                          <span>
+                            {isUr
+                              ? `${partnerNameDisplay || 'Partner'} WhatsApp`
+                              : `WhatsApp ${partnerNameDisplay || 'Worker'}`}
+                          </span>
                         </a>
                       </div>
                     )}
@@ -1671,7 +1702,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         </p>
                         <div className="grid grid-cols-3 gap-2 tabular-nums">
                           <div>
-                            <span className="text-slate-400 block">Total</span>
+                            <span className="text-slate-400 block">{isUr ? 'Kul' : 'Total'}</span>
                             <span className="text-white font-bold">{formatPKR(fullSplit.grossAmount)}</span>
                           </div>
                           <div>
@@ -1699,7 +1730,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           <span className="text-[10px] text-emerald-300">
                             {job.startOtpVerifiedAt
                               ? isUr
-                                ? 'Verified — Kaam Shuru'
+                                ? 'Tasdeeq Shuda — Kaam Shuru'
                                 : 'Verified — Work Started'
                               : isUr
                               ? 'Partner ke aane par dein'
@@ -1716,7 +1747,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           </p>
                           <span className="text-[10px] text-slate-400">
                             {job.completeOtpVerifiedAt
-                              ? 'Verified'
+                              ? isUr
+                                ? 'Tasdeeq Shuda'
+                                : 'Verified'
                               : isUr
                               ? 'SIRF kaam check karne ke baad dein'
                               : 'Share ONLY after checking work'}
@@ -1744,7 +1777,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         {q.status === 'pending_customer_approval' && (
                           <p className="text-[11px] font-bold text-emerald-300 pt-1">
                             {isUr
-                              ? 'Rate locked hai (Confirmed). Rate, commission aur payout tabdeel nahi ho sakte.'
+                              ? 'Booking confirm hone ke baad rate lock hai. Rate, commission aur payout tabdeel nahi ho sakte.'
                               : 'Rate is locked after Confirmed. Agreed rate, commission & payout cannot be changed.'}
                           </p>
                         )}
@@ -2064,7 +2097,15 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         }
                         className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37] hover:text-[#F4E4B0] cursor-pointer"
                       >
-                        <span>{expandedBookingIds[booking.id] ? 'Hide Details' : 'View Details'}</span>
+                        <span>
+                          {expandedBookingIds[booking.id]
+                            ? isUr
+                              ? 'Chhupayein'
+                              : 'Hide Details'
+                            : isUr
+                            ? 'Tafseel Dekhein'
+                            : 'View Details'}
+                        </span>
                         {expandedBookingIds[booking.id] ? (
                           <ChevronUp className="w-3.5 h-3.5" />
                         ) : (
@@ -2077,19 +2118,25 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       <div className="mt-2 pt-2 border-t border-white/10 space-y-1 text-xs text-slate-300">
                         {booking.address && (
                           <p className="break-words">
-                            <span className="text-slate-400 font-semibold">Full Address: </span>
+                            <span className="text-slate-400 font-semibold">
+                              {isUr ? 'Poora Pata: ' : 'Full Address: '}
+                            </span>
                             {booking.address}
                           </p>
                         )}
                         <p>
-                          <span className="text-slate-400 font-semibold">Payment: </span>
+                          <span className="text-slate-400 font-semibold">
+                            {isUr ? 'Adaigi: ' : 'Payment: '}
+                          </span>
                           {formatPaymentMethodLabel(booking.paymentMethod, language)} ·{' '}
                           {formatPaymentStatusLabel(booking.paymentStatus, language)}
                         </p>
                         {booking.assignedWorker && (
                           <p className="inline-flex items-center gap-1.5 font-medium text-white flex-wrap">
                             <UserCheck className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                            <span>Partner: {booking.assignedWorker}</span>
+                            <span>
+                              {isUr ? 'Partner:' : 'Partner:'} {booking.assignedWorker}
+                            </span>
                             {(booking.assignedWorkerVerified === true ||
                               activeWorkers.some(
                                 (w) =>
@@ -2442,37 +2489,17 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
         const detailPendingAction =
           pendingJobActionId?.jobId === detailJob.jobId ? pendingJobActionId.action : null;
         const detailHasPartnerRate = detailHasPartnerRateValue;
-        const detailStatusText = detailExpired
-          ? 'Expired / Time Passed'
-          : detailIsAwaitingVerification
-          ? 'Payment Verification Pending'
-          : detailIsOfferAcceptedAwaitingPayment
-          ? 'Payment Pending / Advance Baaki Hai'
-          : detailJob.status === 'Rate Sent' || detailHasPartnerRate
-          ? 'Rate Sent'
-          : isOpenForBidsStatus(detailJob.status)
-          ? 'Pending'
-          : detailJob.status === 'escrow_confirmed' || (detailJob.status === 'Confirmed' && detailIsEscrowActive)
-          ? 'Confirmed'
-          : detailJob.status === 'in_progress'
-          ? isUr
-            ? 'Kaam Jaari Hai'
-            : 'In Progress'
-          : detailJob.status === 'completed_awaiting_release'
-          ? isUr
-            ? 'Approval Ka Intezar'
-            : 'Awaiting Completion Approval'
-          : detailJob.status === 'released'
-          ? isUr
-            ? 'Mukammal'
-            : 'Completed'
-          : detailJob.status === 'disputed'
-          ? isUr
-            ? 'Review Mein Hai'
-            : 'Under Review'
-          : isUr
-          ? 'Mansookh'
-          : 'Cancelled';
+        const detailStatusText = formatJobDisplayStatusLabel(
+          {
+            status: detailJob.status,
+            isExpired: detailExpired,
+            isEscrowActive: detailIsEscrowActive,
+            isOfferAcceptedAwaitingPayment: detailIsOfferAcceptedAwaitingPayment,
+            isAwaitingVerification: detailIsAwaitingVerification,
+            hasPartnerRateOffer: detailHasPartnerRate,
+          },
+          language
+        );
         const detailPhotos: Array<{ url: string; caption: string }> = [
           ...(Array.isArray(detailJob.photos) ? detailJob.photos : []).map((url, idx, arr) => ({
             url,
@@ -2557,7 +2584,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-xl bg-[#131620] border border-[#D4AF37]/20 p-4 text-sm">
                   <div className="space-y-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 block">
-                      {isUr ? 'Service' : 'Service'}
+                      {isUr ? 'Khidmat' : 'Service'}
                     </span>
                     <span className="text-white font-semibold inline-flex items-center gap-1.5">
                       <Wrench className="w-4 h-4 text-[#D4AF37] shrink-0" />
@@ -2569,7 +2596,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
                   <div className="space-y-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 block">
-                      {isUr ? 'Date / Time' : 'Date & Time'}
+                      {isUr ? 'Tareekh aur Waqt' : 'Date & Time'}
                     </span>
                     <span className="text-white font-semibold inline-flex items-center gap-1.5 tabular-nums">
                       <Calendar className="w-4 h-4 text-[#D4AF37] shrink-0" />
@@ -2582,7 +2609,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
                   <div className="space-y-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 block">
-                      {isUr ? 'Area' : 'Area'}
+                      {isUr ? 'Ilaqa' : 'Area'}
                     </span>
                     <span className="text-white font-semibold inline-flex items-center gap-1.5">
                       <MapPin className="w-4 h-4 text-[#D4AF37] shrink-0" />
@@ -2592,7 +2619,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
                   <div className="space-y-0.5">
                     <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400 block">
-                      {isUr ? 'Address' : 'Address'}
+                      {isUr ? 'Pata' : 'Address'}
                     </span>
                     <span className="text-slate-100 font-medium break-words block">
                       {detailAddress || (isUr ? 'Darj nahi kiya gaya' : 'Not provided')}
@@ -2619,16 +2646,18 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       </div>
                       <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-300 font-semibold">Total Rate:</span>
+                          <span className="text-slate-300 font-semibold">
+                            {breakdownLabels.totalRate}
+                          </span>
                           <span className="text-white font-extrabold">
                             {formatPKR(detailEscrowSplit.totalAmount)}
                           </span>
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1.5 border-t border-white/10">
                           <span className="text-[#F4E4B0] font-bold">
-                            Abhi advance dein:
+                            {breakdownLabels.advanceTitle}
                             <span className="block text-[11px] font-normal text-slate-400">
-                              (20%, booking pakki karne ke liye)
+                              {breakdownLabels.advanceSub}
                             </span>
                           </span>
                           <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -2637,9 +2666,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1.5 border-t border-white/10">
                           <span className="text-emerald-300 font-bold">
-                            Kaam ke baad dein:
+                            {breakdownLabels.afterWorkTitle}
                             <span className="block text-[11px] font-normal text-slate-400">
-                              (80%, partner ko kaam khatam honay par)
+                              {breakdownLabels.afterWorkSub}
                             </span>
                           </span>
                           <span className="text-emerald-400 font-extrabold shrink-0">
@@ -2654,7 +2683,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             className="w-full min-h-[44px] px-4 py-2 rounded-xl bg-amber-950/50 border border-amber-400/50 text-amber-200 text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2"
                           >
                             <Clock className="w-4 h-4 text-amber-300 shrink-0" />
-                            <span>Payment Verification Pending</span>
+                            <span>
+                              {isUr ? 'Payment Tasdeeq Baqi Hai' : 'Payment Verification Pending'}
+                            </span>
                           </div>
                         ) : (
                           <button
@@ -2666,7 +2697,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             className="w-full min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer transition-colors inline-flex items-center justify-center gap-2 shadow-md"
                           >
                             <ShieldCheck className="w-4 h-4 shrink-0" />
-                            <span>Advance Bhej Dein: {formatPKR(detailEscrowSplit.advance20Online)}</span>
+                            <span>
+                              {getAdvancePayButtonLabel(
+                                language,
+                                formatPKR(detailEscrowSplit.advance20Online)
+                              )}
+                            </span>
                           </button>
                         ))}
                     </div>
@@ -2687,7 +2723,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 {detailJob.voiceNoteUrl && (
                   <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/35 p-3 flex flex-wrap items-center gap-2.5">
                     <Mic className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                    <span className="text-xs font-bold text-[#F4E4B0]">Voice Note</span>
+                    <span className="text-xs font-bold text-[#F4E4B0]">
+                      {isUr ? 'Awaz Paigham' : 'Voice Note'}
+                    </span>
                     <audio controls src={detailJob.voiceNoteUrl} className="flex-1 min-w-[180px] h-8" />
                   </div>
                 )}
@@ -2754,16 +2792,18 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       >
                         <MessageCircle className="w-5 h-5" />
                         <span>
-                          {isUr ? 'Chat & Offers Kholein' : 'Open Chat & Offers'}
+                          {isUr ? 'Chat aur Offers Kholein' : 'Open Chat & Offers'}
                         </span>
                         {(chatUnreadByJob[detailJob.jobId]?.pendingOffersCount || 0) > 0 && (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold tabular-nums">
-                            {chatUnreadByJob[detailJob.jobId]?.pendingOffersCount} Offers
+                            {chatUnreadByJob[detailJob.jobId]?.pendingOffersCount}{' '}
+                            {isUr ? 'Offers' : 'Offers'}
                           </span>
                         )}
                         {(chatUnreadByJob[detailJob.jobId]?.unreadCount || 0) > 0 && (
                           <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-extrabold tabular-nums">
-                            {chatUnreadByJob[detailJob.jobId]?.unreadCount} New
+                            {chatUnreadByJob[detailJob.jobId]?.unreadCount}{' '}
+                            {isUr ? 'Naya' : 'New'}
                           </span>
                         )}
                       </button>
@@ -2780,7 +2820,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               className="w-full min-h-[44px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                             >
                               <Phone className="w-4 h-4" />
-                              <span>Call {name}</span>
+                              <span>{isUr ? `${name} Ko Call Karein` : `Call ${name}`}</span>
                             </a>
                             <a
                               href={`https://wa.me/${phone
@@ -2793,7 +2833,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               className="w-full min-h-[44px] px-4 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                             >
                               <MessageCircle className="w-4 h-4" />
-                              <span>WhatsApp {name}</span>
+                              <span>{isUr ? `${name} WhatsApp` : `WhatsApp ${name}`}</span>
                             </a>
                           </div>
                         );
@@ -2804,7 +2844,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 {/* Bids / Direct Partner Rate */}
                 <div className="space-y-2.5">
                   <h3 className="text-xs font-bold uppercase tracking-wide text-[#F4E4B0] tabular-nums">
-                    {`Bids (${detailEffectiveBidsCount})`}
+                    {isUr
+                      ? `Rates / Bids (${detailEffectiveBidsCount})`
+                      : `Bids (${detailEffectiveBidsCount})`}
                   </h3>
                   {jobActionErrors[detailJob.jobId] && (
                     <div
@@ -2850,7 +2892,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                 },
                                 isUr
                                   ? 'Aap ne offer accept kar liya hai! Booking pakki karne ke liye 20% advance payment jama karein.'
-                                  : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
+                                  : 'Offer accepted! Please submit your 20% advance payment to confirm your booking.',
                                 detailJob.jobId
                               )
                             }
@@ -2859,7 +2901,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             {actionBusyId === `${detailJob.jobId}-accept-rate` && (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             )}
-                            <span>Accept</span>
+                            <span>{isUr ? 'Qubool Karein' : 'Accept'}</span>
                           </button>
                           <button
                             type="button"
@@ -2877,7 +2919,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                   onHandymanJobUpdated?.(updated);
                                 },
                                 isUr
-                                  ? 'Rate mustarad kar diya gaya. Booking wapas Pending par chali gayi.'
+                                  ? 'Rate mustarad kar diya gaya. Booking wapas intezar par chali gayi.'
                                   : 'Partner rate rejected. Booking returned to Pending.'
                               )
                             }
@@ -2886,20 +2928,22 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             {actionBusyId === `${detailJob.jobId}-reject-rate` && (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             )}
-                            <span>Reject</span>
+                            <span>{isUr ? 'Mustarad' : 'Reject'}</span>
                           </button>
                         </div>
                       </div>
                       <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-300 font-semibold">Total Rate:</span>
+                          <span className="text-slate-300 font-semibold">
+                            {breakdownLabels.totalRate}
+                          </span>
                           <span className="text-white font-extrabold">{formatPKR(detailDirectAdv.totalAmount)}</span>
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                           <span className="text-[#F4E4B0] font-bold">
-                            Abhi advance dein:
+                            {breakdownLabels.advanceTitle}
                             <span className="block text-[10px] font-normal text-slate-400">
-                              (20%, booking pakki karne ke liye)
+                              {breakdownLabels.advanceSub}
                             </span>
                           </span>
                           <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -2908,9 +2952,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                           <span className="text-emerald-300 font-bold">
-                            Kaam ke baad dein:
+                            {breakdownLabels.afterWorkTitle}
                             <span className="block text-[10px] font-normal text-slate-400">
-                              (80%, partner ko kaam khatam honay par)
+                              {breakdownLabels.afterWorkSub}
                             </span>
                           </span>
                           <span className="text-emerald-400 font-extrabold shrink-0">
@@ -2934,7 +2978,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       >
                         <span>
                           {isUr
-                            ? `${detailEffectiveBidsCount} Partner Offer aayi hai — Chat & Offers mein dekhein`
+                            ? `${detailEffectiveBidsCount} Partner Offer aayi hai — Chat aur Offers mein dekhein`
                             : `${detailEffectiveBidsCount} Partner Offer(s) received — Open Chat & Offers to review`}
                         </span>
                         <MessageCircle className="w-4 h-4 text-[#D4AF37] shrink-0" />
@@ -3018,7 +3062,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                       },
                                       isUr
                                         ? 'Aap ne offer accept kar liya hai! Ab 20% advance payment submit karein.'
-                                        : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
+                                        : 'Offer accepted! Please submit your 20% advance payment.',
                                       detailJob.jobId
                                     )
                                   }
@@ -3038,14 +3082,16 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           {bid.status !== 'accepted' && (
                             <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-xs tabular-nums">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-300 font-semibold">Total Rate:</span>
+                                <span className="text-slate-300 font-semibold">
+                                  {breakdownLabels.totalRate}
+                                </span>
                                 <span className="text-white font-extrabold">{formatPKR(detailBidAdv.totalAmount)}</span>
                               </div>
                               <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                 <span className="text-[#F4E4B0] font-bold">
-                                  Abhi advance dein:
+                                  {breakdownLabels.advanceTitle}
                                   <span className="block text-[10px] font-normal text-slate-400">
-                                    (20%, booking pakki karne ke liye)
+                                    {breakdownLabels.advanceSub}
                                   </span>
                                 </span>
                                 <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -3054,9 +3100,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               </div>
                               <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                 <span className="text-emerald-300 font-bold">
-                                  Kaam ke baad dein:
+                                  {breakdownLabels.afterWorkTitle}
                                   <span className="block text-[10px] font-normal text-slate-400">
-                                    (80%, partner ko kaam khatam honay par)
+                                    {breakdownLabels.afterWorkSub}
                                   </span>
                                 </span>
                                 <span className="text-emerald-400 font-extrabold shrink-0">
@@ -3122,7 +3168,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             }
                             className="min-h-[42px] px-4 py-2 rounded-xl border border-amber-400/45 text-amber-200 hover:bg-amber-950/50 text-xs sm:text-sm font-semibold cursor-pointer transition-colors"
                           >
-                            Cancel
+                            {isUr ? 'Mansookh' : 'Cancel'}
                           </button>
                         )}
                         <button
@@ -3136,7 +3182,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           className="min-h-[42px] px-4 py-2 rounded-xl border border-red-500/55 text-red-200 hover:bg-red-950/55 text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
                         >
                           <Trash2 className="w-4 h-4" />
-                          <span>{isUr ? 'Delete' : 'Delete'}</span>
+                          <span>{isUr ? 'Delete Karein' : 'Delete'}</span>
                         </button>
                       </div>
                     )
@@ -3211,7 +3257,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
           onHandymanJobUpdated?.(updatedJob);
           setActionInfoMsg(
             isUr
-              ? 'Payment Verification Pending! Admin verification ke baad booking confirm hogi.'
+              ? 'Payment tasdeeq baqi hai! Admin tasdeeq ke baad booking confirm hogi.'
               : 'Payment Verification Pending! Booking will confirm after Admin verifies your TXN ID.'
           );
         }}

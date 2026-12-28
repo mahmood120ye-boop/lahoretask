@@ -60,6 +60,11 @@ import { MaskedJobChatModal } from './MaskedJobChatModal';
 import { PostJobRequestModal } from './PostJobRequestModal';
 import { PhotoLightboxModal } from '../PhotoLightboxModal';
 import { VerifiedBadge } from '../VerifiedBadge';
+import {
+  formatJobDisplayStatusLabel,
+  getAdvancePayButtonLabel,
+  getEscrowBreakdownLabels,
+} from '../../utils/i18n';
 
 interface CustomerBiddingJobsPanelProps {
   currentUser: UserProfile | null;
@@ -89,6 +94,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
   onJobPosted,
 }) => {
   const isUr = language === 'ur';
+  const breakdownLabels = getEscrowBreakdownLabels(language);
   const [jobs, setJobs] = useState<ServiceJobRequest[]>([]);
   const [bidsByJob, setBidsByJob] = useState<Record<string, ServiceJobBid[]>>({});
   const [quotesByJob, setQuotesByJob] = useState<Record<string, ServiceJobRevisedQuote[]>>({});
@@ -127,12 +133,16 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
       currentUser.id,
       setJobs,
       (err) => {
-        setErrorMsg(`Firestore error loading jobs: ${extractFirestoreErrorMessage(err)}`);
+        setErrorMsg(
+          isUr
+            ? `Kaam load karne mein masla aaya: ${extractFirestoreErrorMessage(err)}`
+            : `Error loading jobs: ${extractFirestoreErrorMessage(err)}`
+        );
       },
       currentUser.phone
     );
     return () => unsub();
-  }, [currentUser?.id, currentUser?.phone]);
+  }, [currentUser?.id, currentUser?.phone, isUr]);
 
   const fetchedOtpIdsRef = useRef<Set<string>>(new Set());
   const fetchedEscrowIdsRef = useRef<Set<string>>(new Set());
@@ -281,7 +291,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
       await fn();
       setInfoMsg(successText);
     } catch (err) {
-      const msg = `Unable to complete action: ${extractFirestoreErrorMessage(err)}`;
+      const msg = isUr
+        ? `Ye amal mukammal nahi ho saka: ${extractFirestoreErrorMessage(err)}`
+        : `Unable to complete action: ${extractFirestoreErrorMessage(err)}`;
       setErrorMsg(msg);
       if (jobId) {
         setErrorByJob((prev) => ({ ...prev, [jobId]: msg }));
@@ -300,7 +312,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
           </h2>
           <p className="text-xs text-slate-400">
             {isUr
-              ? 'Pay 20% advance in Escrow to confirm booking, remaining 80% after work completion.'
+              ? 'Booking confirm karne ke liye 20% advance Escrow mein jama karein, baqi 80% kaam mukammal hone ke baad dein.'
               : 'Pay 20% advance in Escrow to confirm booking, remaining 80% after work completion.'}
           </p>
         </div>
@@ -440,7 +452,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                     <p className="text-[11px] text-slate-300 mt-0.5 font-medium tabular-nums">
                       {job.preferredDate} · {job.preferredTime}
                       {effectiveBidsCount > 0
-                        ? ` · ${effectiveBidsCount} ${effectiveBidsCount === 1 ? 'Bid' : 'Bids'}`
+                        ? isUr
+                          ? ` · ${effectiveBidsCount} ${effectiveBidsCount === 1 ? 'Rate' : 'Rates'}`
+                          : ` · ${effectiveBidsCount} ${effectiveBidsCount === 1 ? 'Bid' : 'Bids'}`
                         : ''}
                     </p>
                   </div>
@@ -460,17 +474,17 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           : 'bg-[#131620] border-[#D4AF37]/35 text-[#F4E4B0]'
                       }`}
                     >
-                      {isExpired
-                        ? 'Expired'
-                        : isJobAwaitingVerification
-                        ? 'Payment Verification Pending'
-                        : isOfferAcceptedAwaitingPayment
-                        ? 'Payment Pending / Advance Baaki Hai'
-                        : job.status === 'open_for_bids' || job.status === 'Pending'
-                        ? 'Pending'
-                        : job.status === 'escrow_confirmed' || (job.status === 'Confirmed' && isEscrowActive)
-                        ? 'Confirmed'
-                        : job.status.replace(/_/g, ' ')}
+                      {formatJobDisplayStatusLabel(
+                        {
+                          status: job.status,
+                          isExpired,
+                          isEscrowActive,
+                          isOfferAcceptedAwaitingPayment,
+                          isAwaitingVerification: isJobAwaitingVerification,
+                          hasPartnerRateOffer,
+                        },
+                        language
+                      )}
                     </span>
                     {job.agreedAmount !== undefined && (
                       <p className="text-xs font-extrabold text-[#F4E4B0] tabular-nums">
@@ -488,23 +502,25 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                     )}
                     {fullAddressValue && (
                       <p className="text-[11px] text-slate-200 break-words">
-                        <span className="text-slate-400 font-semibold">Address: </span>
+                        <span className="text-slate-400 font-semibold">
+                          {isUr ? 'Poora Pata: ' : 'Address: '}
+                        </span>
                         {fullAddressValue}
                       </p>
                     )}
                     {(job.agreedAmount !== undefined || escrowSplit.totalAmount > 0) && (
                       <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-[11px] tabular-nums">
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-slate-300 font-semibold">Total Rate:</span>
+                          <span className="text-slate-300 font-semibold">{breakdownLabels.totalRate}</span>
                           <span className="text-white font-extrabold">
                             {formatPKR(escrowSplit.totalAmount)}
                           </span>
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                           <span className="text-[#F4E4B0] font-bold">
-                            Abhi advance dein:
+                            {breakdownLabels.advanceTitle}
                             <span className="block text-[10px] font-normal text-slate-400">
-                              (20%, booking pakki karne ke liye)
+                              {breakdownLabels.advanceSub}
                             </span>
                           </span>
                           <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -513,9 +529,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         </div>
                         <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                           <span className="text-emerald-300 font-bold">
-                            Kaam ke baad dein:
+                            {breakdownLabels.afterWorkTitle}
                             <span className="block text-[10px] font-normal text-slate-400">
-                              (80%, partner ko kaam khatam honay par)
+                              {breakdownLabels.afterWorkSub}
                             </span>
                           </span>
                           <span className="text-emerald-400 font-extrabold shrink-0">
@@ -529,7 +545,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                             className="mt-2 w-full min-h-[40px] px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                           >
                             <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                            <span>Advance Bhej Dein: {formatPKR(escrowSplit.advance20Online)}</span>
+                            <span>
+                              {getAdvancePayButtonLabel(language, formatPKR(escrowSplit.advance20Online))}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -537,7 +555,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                     {job.voiceNoteUrl && (
                       <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 p-2 flex flex-wrap items-center gap-2">
                         <Mic className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                        <span className="text-[11px] font-bold text-[#F4E4B0]">Voice Note</span>
+                        <span className="text-[11px] font-bold text-[#F4E4B0]">
+                          {isUr ? 'Awaz Paigham' : 'Voice Note'}
+                        </span>
                         <audio controls src={job.voiceNoteUrl} className="flex-1 min-w-[160px] h-7" />
                       </div>
                     )}
@@ -640,7 +660,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         className="min-h-[38px] px-3.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <MessageCircle className="w-4 h-4" />
-                        <span>{isUr ? 'Chat & Offers Kholein' : 'Chat & Offers'}</span>
+                        <span>{isUr ? 'Chat aur Offers Kholein' : 'Chat & Offers'}</span>
                         {chatSummary.pendingOffersCount > 0 && (
                           <span className="px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold tabular-nums">
                             {chatSummary.pendingOffersCount}
@@ -696,7 +716,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                             }
                             className="min-h-[34px] px-2.5 py-1 rounded-lg border border-amber-400/50 text-amber-200 hover:bg-amber-950/50 text-[11px] font-bold cursor-pointer disabled:opacity-50"
                           >
-                            Cancel
+                            {isUr ? 'Mansookh' : 'Cancel'}
                           </button>
                         )}
                         <button
@@ -719,7 +739,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           }
                           className="min-h-[34px] px-2.5 py-1 rounded-lg border border-red-500/60 text-red-200 hover:bg-red-950/60 text-[11px] font-bold cursor-pointer disabled:opacity-50"
                         >
-                          Delete
+                          {isUr ? 'Delete Karein' : 'Delete'}
                         </button>
                       </div>
                       <p className="text-[10px] text-slate-400 text-right leading-snug">
@@ -739,7 +759,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                 {isOpenBidsStage && (
                   <div className="space-y-2 pt-2 border-t border-white/10">
                     <p className="text-[11px] font-bold text-[#F4E4B0]">
-                      {`Verified Partner Bids (${effectiveBidsCount})`}
+                      {isUr
+                        ? `Tasdeeq Shuda Partner Bids (${effectiveBidsCount})`
+                        : `Verified Partner Bids (${effectiveBidsCount})`}
                     </p>
                     {errorByJob[job.jobId] && (
                       <div
@@ -758,7 +780,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         >
                           <span>
                             {isUr
-                              ? `${effectiveBidsCount} Partner Offer aayi hai — Chat & Offers mein dekhein`
+                              ? `${effectiveBidsCount} Partner Offer aayi hai — Chat aur Offers mein dekhein`
                               : `${effectiveBidsCount} Partner Offer(s) received — Open Chat & Offers to review`}
                           </span>
                           <MessageCircle className="w-4 h-4 text-[#D4AF37] shrink-0" />
@@ -790,7 +812,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                                 </span>
                               </div>
                               <p className="text-[11px] text-slate-300 truncate">
-                                {isUr ? 'Visit' : 'Visit'}: {bid.visitTime}
+                                {isUr ? 'Aane ka waqt' : 'Visit'}: {bid.visitTime}
                                 {bid.note ? ` · "${bid.note}"` : ''}
                               </p>
                             </div>
@@ -800,7 +822,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                               </span>
                               {bid.status === 'accepted' ? (
                                 <span className="px-2.5 py-1 rounded-lg bg-emerald-950/90 border border-emerald-500/50 text-emerald-300 text-[11px] font-extrabold">
-                                  Accepted
+                                  {isUr ? 'Manzoor Shuda' : 'Accepted'}
                                 </span>
                               ) : (
                                 <button
@@ -842,7 +864,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                                       },
                                       isUr
                                         ? 'Aap ne offer accept kar liya hai! Ab 20% advance payment submit karein.'
-                                        : 'Aap ne offer accept kar liya hai! Please submit your 20% advance payment.',
+                                        : 'Offer accepted! Please submit your 20% advance payment.',
                                       job.jobId
                                     )
                                   }
@@ -862,14 +884,14 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           {bid.status !== 'accepted' && (
                             <div className="rounded-lg bg-[#06070A] border border-white/10 p-2.5 space-y-1.5 text-[11px] tabular-nums">
                               <div className="flex items-center justify-between gap-2">
-                                <span className="text-slate-300 font-semibold">Total Rate:</span>
+                                <span className="text-slate-300 font-semibold">{breakdownLabels.totalRate}</span>
                                 <span className="text-white font-extrabold">{formatPKR(bidAdv.totalAmount)}</span>
                               </div>
                               <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                 <span className="text-[#F4E4B0] font-bold">
-                                  Abhi advance dein:
+                                  {breakdownLabels.advanceTitle}
                                   <span className="block text-[10px] font-normal text-slate-400">
-                                    (20%, booking pakki karne ke liye)
+                                    {breakdownLabels.advanceSub}
                                   </span>
                                 </span>
                                 <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -878,9 +900,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                               </div>
                               <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                                 <span className="text-emerald-300 font-bold">
-                                  Kaam ke baad dein:
+                                  {breakdownLabels.afterWorkTitle}
                                   <span className="block text-[10px] font-normal text-slate-400">
-                                    (80%, partner ko kaam khatam honay par)
+                                    {breakdownLabels.afterWorkSub}
                                   </span>
                                 </span>
                                 <span className="text-emerald-400 font-extrabold shrink-0">
@@ -908,11 +930,11 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           <Clock className="w-5 h-5 text-amber-300 shrink-0 mt-0.5" />
                           <div className="space-y-1">
                             <p className="text-sm font-extrabold text-amber-200">
-                              Payment Verification Pending
+                              {isUr ? 'Payment Tasdeeq Baqi Hai' : 'Payment Verification Pending'}
                             </p>
                             <p className="text-xs text-slate-300">
                               {isUr
-                                ? 'Aapki TXN ID jama ho gayi hai. Admin verification ke baad booking Confirm hogi.'
+                                ? 'Aapki TXN ID jama ho gayi hai. Admin tasdeeq ke baad booking confirm hogi.'
                                 : 'Your payment TXN ID has been submitted. Admin verification will confirm this booking.'}
                             </p>
                           </div>
@@ -927,7 +949,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                             </span>
                           </div>
                           <div>
-                            <span className="text-slate-400 block">Transaction ID</span>
+                            <span className="text-slate-400 block">
+                              {isUr ? 'Transaction ID (TXN)' : 'Transaction ID'}
+                            </span>
                             <span className="text-[#F4E4B0] font-bold break-all">
                               {job.escrowTransactionId || '—'}
                             </span>
@@ -935,14 +959,14 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         </div>
                         <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5 text-xs tabular-nums">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-300 font-semibold">Total Rate:</span>
+                            <span className="text-slate-300 font-semibold">{breakdownLabels.totalRate}</span>
                             <span className="text-white font-extrabold">{formatPKR(escrowSplit.totalAmount)}</span>
                           </div>
                           <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                             <span className="text-[#F4E4B0] font-bold">
-                              Abhi advance dein:
+                              {breakdownLabels.advanceTitle}
                               <span className="block text-[10px] font-normal text-slate-400">
-                                (20%, booking pakki karne ke liye)
+                                {breakdownLabels.advanceSub}
                               </span>
                             </span>
                             <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -951,9 +975,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           </div>
                           <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                             <span className="text-emerald-300 font-bold">
-                              Kaam ke baad dein:
+                              {breakdownLabels.afterWorkTitle}
                               <span className="block text-[10px] font-normal text-slate-400">
-                                (80%, partner ko kaam khatam honay par)
+                                {breakdownLabels.afterWorkSub}
                               </span>
                             </span>
                             <span className="text-emerald-400 font-extrabold shrink-0">
@@ -967,7 +991,11 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           className="w-full min-h-[48px] px-4 rounded-xl bg-slate-800 border border-amber-500/40 text-amber-200 text-sm font-extrabold inline-flex items-center justify-center gap-2 opacity-75 cursor-not-allowed"
                         >
                           <Clock className="w-4 h-4 text-amber-300" />
-                          <span>Submitted — Payment Verification Pending</span>
+                          <span>
+                            {isUr
+                              ? 'Jama Ho Gayi — Payment Tasdeeq Baqi Hai'
+                              : 'Submitted — Payment Verification Pending'}
+                          </span>
                         </button>
                       </div>
                     ) : (
@@ -975,27 +1003,33 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs sm:text-sm font-extrabold text-[#F4E4B0] inline-flex items-center gap-1.5">
                             <Lock className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                            <span>Payment Pending / Advance Baaki Hai</span>
+                            <span>
+                              {isUr
+                                ? 'Advance Payment Baqi Hai'
+                                : 'Payment Pending (Advance Due)'}
+                            </span>
                           </span>
                           {bidLockCountdown && (
                             <span className="text-xs font-extrabold text-amber-300 tabular-nums">
-                              Lock Timer: {bidLockCountdown}
+                              {isUr ? 'Lock Waqt:' : 'Lock Timer:'} {bidLockCountdown}
                             </span>
                           )}
                         </div>
                         <p className="text-xs text-slate-200">
-                          Aap ne offer accept kar liya hai. Payment yahan se kar dein, ya Bookings mein ja kar bhi kar sakte hain.
+                          {isUr
+                            ? 'Aap ne offer accept kar liya hai. Payment yahan se kar dein, ya Bookings mein ja kar bhi kar sakte hain.'
+                            : 'You accepted the offer. Pay here now, or pay anytime later from Bookings.'}
                         </p>
                         <div className="rounded-xl bg-[#06070A] border border-white/10 p-3 space-y-1.5 text-xs tabular-nums">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-slate-300 font-semibold">Total Rate:</span>
+                            <span className="text-slate-300 font-semibold">{breakdownLabels.totalRate}</span>
                             <span className="text-white font-extrabold">{formatPKR(escrowSplit.totalAmount)}</span>
                           </div>
                           <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                             <span className="text-[#F4E4B0] font-bold">
-                              Abhi advance dein:
+                              {breakdownLabels.advanceTitle}
                               <span className="block text-[10px] font-normal text-slate-400">
-                                (20%, booking pakki karne ke liye)
+                                {breakdownLabels.advanceSub}
                               </span>
                             </span>
                             <span className="text-[#F4E4B0] font-extrabold shrink-0">
@@ -1004,9 +1038,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           </div>
                           <div className="flex items-start justify-between gap-2 pt-1 border-t border-white/10">
                             <span className="text-emerald-300 font-bold">
-                              Kaam ke baad dein:
+                              {breakdownLabels.afterWorkTitle}
                               <span className="block text-[10px] font-normal text-slate-400">
-                                (80%, partner ko kaam khatam honay par)
+                                {breakdownLabels.afterWorkSub}
                               </span>
                             </span>
                             <span className="text-emerald-400 font-extrabold shrink-0">
@@ -1020,7 +1054,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           className="w-full min-h-[50px] px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold cursor-pointer inline-flex items-center justify-center gap-2 shadow-lg transition-colors"
                         >
                           <ShieldCheck className="w-4 h-4 shrink-0" />
-                          <span>Advance Bhej Dein: {formatPKR(escrowSplit.advance20Online)}</span>
+                          <span>
+                            {getAdvancePayButtonLabel(language, formatPKR(escrowSplit.advance20Online))}
+                          </span>
                         </button>
                       </div>
                     )}
@@ -1037,7 +1073,11 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           className="w-full min-h-[52px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 shadow-md cursor-pointer"
                         >
                           <Phone className="w-4 h-4" />
-                          <span>Call {partnerNameDisplay || 'Worker'}</span>
+                          <span>
+                            {isUr
+                              ? `${partnerNameDisplay || 'Partner'} Ko Call Karein`
+                              : `Call ${partnerNameDisplay || 'Worker'}`}
+                          </span>
                         </a>
                         <a
                           href={`https://wa.me/${partnerWaDigits}?text=${encodeURIComponent(
@@ -1048,7 +1088,11 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           className="w-full min-h-[40px] px-3 rounded-xl bg-[#25D366] hover:bg-[#20ba5a] text-black text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <MessageCircle className="w-4 h-4" />
-                          <span>WhatsApp {partnerNameDisplay || 'Worker'}</span>
+                          <span>
+                            {isUr
+                              ? `${partnerNameDisplay || 'Partner'} WhatsApp`
+                              : `WhatsApp ${partnerNameDisplay || 'Worker'}`}
+                          </span>
                         </a>
                       </div>
                     )}
@@ -1087,7 +1131,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         </p>
                         <div className="grid grid-cols-3 gap-2 tabular-nums">
                           <div>
-                            <span className="text-slate-400 block">Total</span>
+                            <span className="text-slate-400 block">{isUr ? 'Kul' : 'Total'}</span>
                             <span className="text-white font-bold">{formatPKR(fullSplit.grossAmount)}</span>
                           </div>
                           <div>
@@ -1133,7 +1177,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           </p>
                           <span className="text-[10px] text-slate-400">
                             {job.completeOtpVerifiedAt
-                              ? 'Verified'
+                              ? isUr
+                                ? 'Tasdeeq Shuda'
+                                : 'Verified'
                               : isUr
                                 ? 'SIRF kaam check karne ke baad dein'
                                 : 'Share ONLY after checking work'}
@@ -1162,7 +1208,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         {q.status === 'pending_customer_approval' && (
                           <p className="text-[11px] font-bold text-emerald-300 pt-1">
                             {isUr
-                              ? 'Rate locked hai (Confirmed). Rate, commission aur payout tabdeel nahi ho sakte.'
+                              ? 'Confirm hone ke baad rate lock ho jata hai — rate, commission aur payout tabdeel nahi ho sakte.'
                               : 'Rate is locked after Confirmed. Agreed rate, commission & payout cannot be changed.'}
                           </p>
                         )}
@@ -1390,7 +1436,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
           );
           setInfoMsg(
             isUr
-              ? 'Payment Verification Pending! Admin verification ke baad booking confirm hogi.'
+              ? 'Payment tasdeeq baqi hai! Admin tasdeeq ke baad booking confirm hogi.'
               : 'Payment Verification Pending! Booking will confirm after Admin verifies your TXN ID.'
           );
         }}

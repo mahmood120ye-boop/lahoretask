@@ -5,7 +5,7 @@
 export const CHAT_ANTI_BYPASS_WARNING_EN =
   'Phone number sharing is not allowed before payment. Keep chat in app for safety.';
 export const CHAT_ANTI_BYPASS_WARNING_UR =
-  'Phone number sharing is not allowed before payment. Keep chat in app for safety.';
+  'Payment se pehle phone number share karna mana hai. Hifazat ke liye app ke andar baat karein.';
 
 export interface ChatFilterResult {
   sanitizedText: string;
