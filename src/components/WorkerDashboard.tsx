@@ -481,9 +481,9 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         <div className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-10 h-16 flex items-center justify-between gap-2.5 sm:gap-4">
           <button
             type="button"
-            onClick={handlePartnerHome}
-            aria-label={isUr ? 'Partner Dashboard Ghar' : 'Partner Dashboard Home'}
-            title={isUr ? 'Partner Dashboard' : 'Partner Dashboard'}
+            onClick={onExitToCustomerApp}
+            aria-label={isUr ? 'Home par jayein' : 'Back to home'}
+            title={isUr ? 'Home par jayein' : 'Back to home'}
             className="shrink-0 flex items-center rounded-full cursor-pointer hover:opacity-90 active:scale-95 transition-transform focus:outline-none"
           >
             <BrandLogo size="sm" />
@@ -512,7 +512,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
             )}
             <button
               type="button"
-              onClick={handlePartnerHome}
+              onClick={onExitToCustomerApp}
               className="inline-flex min-h-[36px] sm:min-h-[40px] px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border border-[#D4AF37]/45 bg-[#131620] hover:bg-[#1A1F2E] text-xs font-bold text-[#F4E4B0] hover:text-white items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 transition-colors"
             >
               <Home className="w-3.5 h-3.5 text-[#D4AF37]" />
@@ -749,7 +749,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           statusFilter={statusTab}
           onOpenMyJobs={() => setPartnerTab('my_jobs')}
           onCountsChange={handleCountsChange}
-          onExitToCustomerApp={handlePartnerHome}
+          onExitToCustomerApp={onExitToCustomerApp}
           isFirestoreApproved={isFirestoreApproved}
           onRefreshApproval={onRefreshApproval}
         />

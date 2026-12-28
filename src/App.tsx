@@ -2387,17 +2387,12 @@ export default function App() {
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onSelectTab={(tab) => {
-            if (tab === 'home') {
-              setIsPrivacyOpen(false);
-              setSelectedCategoryId(null);
-              setPartnerHomeSignal((prev) => prev + 1);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-              return;
-            }
             exitSpecialRoute();
             setIsPrivacyOpen(false);
             setSelectedCategoryId(null);
+            if (tab === 'home') setPublicPage('home');
             setActiveTab(tab);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
           onNavigateSection={handleNavigateSection}
           onOpenSignIn={(tab) => handleOpenSignIn(tab)}
