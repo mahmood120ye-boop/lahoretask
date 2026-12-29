@@ -414,6 +414,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
               chatSummary.pendingOffersCount || 0,
               hasPartnerRateOffer ? 1 : 0
             );
+            const isFixedOfferJob = job.categoryId === 'carwash';
             const partnerNameDisplay =
               (job.workerName || job.acceptedPartnerName || job.partnerName || '').trim();
             const partnerPhoneClean = (job.workerPhone || job.acceptedPartnerPhone || '').trim();
@@ -465,7 +466,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                       {formatPreferredDateDisplay(job.preferredDate, language)} ·{' '}
                       {formatPreferredTimeDisplay(job.preferredTime, language)}
                       {effectiveBidsCount > 0
-                        ? isUr
+                        ? isFixedOfferJob
+                          ? ` · ${effectiveBidsCount} ${effectiveBidsCount === 1 ? 'Offer' : 'Offers'}`
+                          : isUr
                           ? ` · ${effectiveBidsCount} ${effectiveBidsCount === 1 ? 'Rate' : 'Rates'}`
                           : ` · ${effectiveBidsCount} ${effectiveBidsCount === 1 ? 'Bid' : 'Bids'}`
                         : ''}
@@ -781,7 +784,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                 {isOpenBidsStage && (
                   <div className="space-y-2 pt-2 border-t border-white/10">
                     <p className="text-[11px] font-bold text-[#F4E4B0]">
-                      {isUr
+                      {isFixedOfferJob
+                        ? `Verified Partner Offers (${effectiveBidsCount})`
+                        : isUr
                         ? `Tasdeeq Shuda Partner Bids (${effectiveBidsCount})`
                         : `Verified Partner Bids (${effectiveBidsCount})`}
                     </p>
@@ -802,7 +807,11 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         </div>
                       ) : (
                         <p className="text-[11px] text-slate-400">
-                          {isUr
+                          {isFixedOfferJob
+                            ? isUr
+                              ? 'Partner offers ka intezar...'
+                              : 'Waiting for partner offers...'
+                            : isUr
                             ? `${formatAreaOptionLabel(job.lahoreArea, language)} ke CNIC tasdeeq shuda partners ki bid ka intezar hai...`
                             : `Waiting for CNIC-Verified Partners in ${formatAreaOptionLabel(job.lahoreArea, language)} to submit bids...`}
                         </p>
@@ -889,9 +898,13 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                                     ? isUr
                                       ? 'Accept ho raha hai...'
                                       : 'Accepting...'
-                                    : isUr
-                                      ? 'Bid Qubool Karein'
-                                      : 'Accept Bid'}
+                                    : isFixedOfferJob
+                                      ? isUr
+                                        ? 'Offer Qubool Karein'
+                                        : 'Accept Offer'
+                                      : isUr
+                                        ? 'Bid Qubool Karein'
+                                        : 'Accept Bid'}
                                 </button>
                               )}
                             </div>

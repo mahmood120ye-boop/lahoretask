@@ -909,6 +909,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
               chatSummary.pendingOffersCount || 0,
               hasPartnerRateOffer ? 1 : 0
             );
+            const isFixedOfferJob = job.categoryId === 'carwash';
             const partnerNameDisplay = (
               job.workerName ||
               job.acceptedPartnerName ||
@@ -1051,7 +1052,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             </span>
                           ) : (
                             <span className="text-xs font-bold text-[#F4E4B0] tabular-nums">
-                              {isUr
+                              {isFixedOfferJob
+                                ? `${effectiveBidsCount} ${
+                                    effectiveBidsCount === 1 ? 'Offer' : 'Offers'
+                                  }`
+                                : isUr
                                 ? `${effectiveBidsCount} Rates`
                                 : `${effectiveBidsCount} ${
                                     effectiveBidsCount === 1 ? 'Bid' : 'Bids'
@@ -1429,7 +1434,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 {(job.status === 'open_for_bids' || job.status === 'Pending') && (
                   <div className="space-y-2 pt-2 border-t border-white/10">
                     <p className="text-xs font-bold text-[#F4E4B0]">
-                      {isUr
+                      {isFixedOfferJob
+                        ? `Verified Partner Offers (${effectiveBidsCount})`
+                        : isUr
                         ? `Tasdeeq Shuda Partner Bids (${effectiveBidsCount})`
                         : `Verified Partner Bids (${effectiveBidsCount})`}
                     </p>
@@ -1452,7 +1459,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         ) : null
                       ) : (
                         <p className="text-xs text-slate-400">
-                          {isUr
+                          {isFixedOfferJob
+                            ? isUr
+                              ? 'Partner offers ka intezar...'
+                              : 'Waiting for partner offers...'
+                            : isUr
                             ? `${formatAreaOptionLabel(job.lahoreArea, language)} ke CNIC tasdeeq shuda partners ki bid ka intezar hai...`
                             : `Waiting for CNIC-Verified Partners in ${formatAreaOptionLabel(job.lahoreArea, language)} to submit bids...`}
                         </p>
@@ -1536,6 +1547,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                     ? isUr
                                       ? 'Confirm ho raha hai...'
                                       : 'Accepting...'
+                                    : isFixedOfferJob
+                                    ? isUr
+                                      ? 'Offer Qubool Karein'
+                                      : 'Accept Offer'
                                     : isUr
                                     ? 'Bid Qubool Karein'
                                     : 'Accept Bid'}
@@ -3081,9 +3096,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 )}
 
                 {/* Bids / Direct Partner Rate */}
+                {(() => {
+                  const isDetailFixedOfferJob = detailJob.categoryId === 'carwash';
+                  return (
                 <div className="space-y-2.5">
                   <h3 className="text-xs font-bold uppercase tracking-wide text-[#F4E4B0] tabular-nums">
-                    {isUr
+                    {isDetailFixedOfferJob
+                      ? `Verified Partner Offers (${detailEffectiveBidsCount})`
+                      : isUr
                       ? `Rates / Bids (${detailEffectiveBidsCount})`
                       : `Bids (${detailEffectiveBidsCount})`}
                   </h3>
@@ -3224,7 +3244,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       </button>
                     ) : !detailHasPartnerRate ? (
                       <p className="rounded-xl bg-[#131620] border border-white/10 p-4 text-xs text-slate-400">
-                        {isUr
+                        {isDetailFixedOfferJob
+                          ? isUr
+                            ? 'Partner offers ka intezar...'
+                            : 'Waiting for partner offers...'
+                          : isUr
                           ? `${formatAreaOptionLabel(detailJob.lahoreArea, language)} ke CNIC tasdeeq shuda partners ki bid ka intezar hai...`
                           : `No bids received yet for ${formatAreaOptionLabel(detailJob.lahoreArea, language)}.`}
                       </p>
@@ -3311,6 +3335,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                     ? isUr
                                       ? 'Confirm ho raha hai...'
                                       : 'Accepting...'
+                                    : isDetailFixedOfferJob
+                                    ? isUr
+                                      ? 'Offer Qubool Karein'
+                                      : 'Accept Offer'
                                     : isUr
                                     ? 'Bid Qubool Karein'
                                     : 'Accept Bid'}
@@ -3356,6 +3384,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     </div>
                   )}
                 </div>
+                  );
+                })()}
 
                 {/* Footer Actions */}
                 <div className="pt-4 border-t border-[#D4AF37]/20 flex flex-wrap items-center justify-between gap-3">
@@ -3431,6 +3461,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         ? isUr
                           ? 'Is booking ka waqt guzar chuka hai.'
                           : 'This booking has expired.'
+                        : detailJob.categoryId === 'carwash'
+                        ? isUr
+                          ? 'Offer aane ya booking confirm hone ke baad cancel/delete band ho jata hai.'
+                          : 'Cancel/Delete is available while waiting for offers.'
                         : isUr
                         ? 'Bid aane ya booking confirm hone ke baad cancel/delete band ho jata hai.'
                         : 'Cancel/Delete is available while waiting for bids.'}

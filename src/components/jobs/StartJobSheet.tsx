@@ -421,7 +421,6 @@ export const StartJobSheet: React.FC<StartJobSheetProps> = ({
                       <input
                         type="file"
                         accept="image/*"
-                        capture="environment"
                         disabled={isCompressing || isSubmitting}
                         className="sr-only"
                         onChange={handleFileChange}
@@ -449,19 +448,18 @@ export const StartJobSheet: React.FC<StartJobSheetProps> = ({
                   <>
                     <Camera className="w-6 h-6 text-[#F4E4B0]" />
                     <span className="text-sm font-extrabold text-white">
-                      {isUr ? 'Kaam Se Pehle Photo Lein' : 'Take Before Work Photo'}
+                      {isUr ? 'Photo Lein ya Gallery Se Chunein' : 'Take Photo or Choose from Gallery'}
                     </span>
                     <span className="text-[11px] text-slate-400">
                       {isUr
-                        ? 'Kaam shuru karne se pehle camera se photo lena zaroori hai'
-                        : 'Required before entering Start OTP — take a live photo'}
+                        ? 'Kaam shuru karne se pehle photo lagana zaroori hai'
+                        : 'Required before entering Start OTP'}
                     </span>
                   </>
                 )}
                 <input
                   type="file"
                   accept="image/*"
-                  capture="environment"
                   disabled={isCompressing || isSubmitting}
                   className="sr-only"
                   onChange={handleFileChange}
