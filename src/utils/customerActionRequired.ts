@@ -86,12 +86,14 @@ export function getCustomerActionRequiredItems(params: {
   bookings: BookingRecord[];
   handymanJobs: ServiceJobRequest[];
   pendingChatOffersByJob?: Record<string, number>;
+  pendingChatOfferAmountsByJob?: Record<string, number>;
   language: LanguageMode;
 }): CustomerActionItem[] {
   const {
     bookings,
     handymanJobs,
     pendingChatOffersByJob = {},
+    pendingChatOfferAmountsByJob = {},
     language,
   } = params;
   const isUr = language === 'ur';
@@ -213,6 +215,31 @@ export function getCustomerActionRequiredItems(params: {
         job.bidsCount || 0,
         hasPartnerRateOffer ? 1 : 0
       );
+      const chatOfferAmount = pendingChatOfferAmountsByJob[job.jobId] || 0;
+      const latestOfferAmount =
+        chatOfferAmount > 0
+          ? chatOfferAmount
+          : hasPartnerRateOffer
+          ? Number(job.partnerRate)
+          : 0;
+      const formattedAmount =
+        latestOfferAmount > 0
+          ? `Rs. ${Math.round(latestOfferAmount).toLocaleString('en-PK')}`
+          : '';
+      const offerTitle = isUr
+        ? formattedAmount
+          ? `Aap ko nayi offer mili hai: ${formattedAmount}`
+          : 'Aap ko nayi offer mili hai'
+        : formattedAmount
+        ? `You have a new offer: ${formattedAmount}`
+        : 'You have a new offer';
+      const offerSubtext = isUr
+        ? offerCount > 1
+          ? `${offerCount} partners ne offers bheji hain`
+          : 'Partner ne aap ki booking par offer bheji hai.'
+        : offerCount > 1
+        ? `${offerCount} partners have sent offers`
+        : 'A partner has sent an offer for your booking.';
       items.push({
         id: `job:${job.jobId}:offers`,
         kind: 'offers',
@@ -220,15 +247,9 @@ export function getCustomerActionRequiredItems(params: {
         source: 'service_job',
         targetId: job.jobId,
         referenceCode: refCode,
-        serviceTitle,
+        serviceTitle: offerTitle,
         partnerName,
-        statusLine: isUr
-          ? offerCount > 1
-            ? `${offerCount} nayi offers aayi hain — rate check karke chun lein.`
-            : 'Nayi offer aa gayi hai — rate check karke manzoor karein.'
-          : offerCount > 1
-          ? `${offerCount} new offers received — review and choose a partner.`
-          : 'New offer received — review the rate and accept.',
+        statusLine: offerSubtext,
         buttonLabel: isUr ? 'Offers Dekhein' : 'View Offers',
         targetModal: 'chat_offers',
         dismissible: true,

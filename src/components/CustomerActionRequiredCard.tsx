@@ -60,7 +60,7 @@ export const CustomerActionRequiredCard: React.FC<CustomerActionRequiredCardProp
           iconWrap: 'bg-[#D4AF37]/20 border-[#D4AF37]/50 text-[#F4E4B0]',
           badge: 'bg-[#D4AF37]/15 text-[#F4E4B0] border-[#D4AF37]/40',
           btn: 'bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B]',
-          label: isUr ? 'Ahem Karwai' : 'Action Required',
+          label: isUr ? 'Nayi Offer' : 'New Offer',
           Icon: MessageCircle,
         };
       case 'on_the_way':

@@ -4076,6 +4076,7 @@ export interface JobChatUnreadSummary {
   unreadCount: number;
   pendingOffersCount: number;
   totalMessagesCount: number;
+  latestPendingOfferAmount?: number;
 }
 
 export function subscribeJobChatUnreadSummary(
@@ -4095,6 +4096,7 @@ export function subscribeJobChatUnreadSummary(
     partnerUid?: string;
     type?: string;
     offerStatus?: string;
+    offerAmount?: number;
     createdAtMs: number;
   }> = [];
 
@@ -4112,12 +4114,18 @@ export function subscribeJobChatUnreadSummary(
 
     let unreadCount = 0;
     let pendingOffersCount = 0;
+    let latestPendingOfferAmount = 0;
+    let latestPendingOfferAt = -1;
     filtered.forEach((m) => {
       if (m.senderUid !== userUid && m.createdAtMs > lastRead) {
         unreadCount += 1;
       }
       if (m.type === 'offer' && m.offerStatus === 'pending') {
         pendingOffersCount += 1;
+        if (m.offerAmount && m.offerAmount > 0 && m.createdAtMs >= latestPendingOfferAt) {
+          latestPendingOfferAt = m.createdAtMs;
+          latestPendingOfferAmount = m.offerAmount;
+        }
       }
     });
 
@@ -4125,6 +4133,7 @@ export function subscribeJobChatUnreadSummary(
       unreadCount,
       pendingOffersCount,
       totalMessagesCount: filtered.length,
+      ...(latestPendingOfferAmount > 0 ? { latestPendingOfferAmount } : {}),
     });
   };
 
@@ -4150,12 +4159,20 @@ export function subscribeJobChatUnreadSummary(
         } else if (typeof data.createdAt === 'string') {
           createdAtMs = Date.parse(data.createdAt) || 0;
         }
+        const parsedOfferAmount =
+          typeof data.offerAmount === 'number'
+            ? data.offerAmount
+            : Number(data.offerAmount || 0);
         return {
           senderUid: String(data.senderUid || ''),
           senderRole: String(data.senderRole || 'customer'),
           partnerUid: typeof data.partnerUid === 'string' ? data.partnerUid : undefined,
           type: typeof data.type === 'string' ? data.type : 'text',
           offerStatus: typeof data.offerStatus === 'string' ? data.offerStatus : undefined,
+          offerAmount:
+            Number.isFinite(parsedOfferAmount) && parsedOfferAmount > 0
+              ? parsedOfferAmount
+              : undefined,
           createdAtMs,
         };
       });

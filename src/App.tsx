@@ -325,6 +325,7 @@ export default function App() {
     });
   };
   const [pendingChatOffersByJob, setPendingChatOffersByJob] = useState<Record<string, number>>({});
+  const [pendingChatOfferAmountsByJob, setPendingChatOfferAmountsByJob] = useState<Record<string, number>>({});
   const [dismissedActionIds, setDismissedActionIds] = useState<string[]>(() =>
     readDismissedActionIds()
   );
@@ -1262,6 +1263,7 @@ export default function App() {
   useEffect(() => {
     if (!authReady || !uid || isAdminRoute || isWorkerRoute || !openJobsKey) {
       setPendingChatOffersByJob({});
+      setPendingChatOfferAmountsByJob({});
       return;
     }
     const jobIds = openJobsKey.split('|').filter(Boolean);
@@ -1272,6 +1274,13 @@ export default function App() {
             return prev;
           }
           return { ...prev, [jobId]: summary.pendingOffersCount };
+        });
+        setPendingChatOfferAmountsByJob((prev) => {
+          const nextAmt = summary.latestPendingOfferAmount || 0;
+          if ((prev[jobId] || 0) === nextAmt) {
+            return prev;
+          }
+          return { ...prev, [jobId]: nextAmt };
         });
       })
     );
@@ -2716,6 +2725,7 @@ export default function App() {
         bookings,
         handymanJobs,
         pendingChatOffersByJob,
+        pendingChatOfferAmountsByJob,
         language,
       })
     : [];
