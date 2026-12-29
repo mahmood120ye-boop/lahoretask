@@ -121,6 +121,45 @@ export async function triggerFreeWorkerAppAlert(input: {
   }
 }
 
+export async function triggerFreeWorkerPaymentReleasedAlert(input: {
+  job: ServiceJobRequest;
+  partnerCashRs: number;
+  isUr?: boolean;
+}): Promise<void> {
+  const { job, partnerCashRs, isUr = true } = input;
+  const title = isUr ? 'Payment Clear Ho Gaya' : 'Payment Cleared';
+  const body = isUr
+    ? `${job.referenceCode} — Cash Customer Se Lena Hai: Rs ${partnerCashRs.toLocaleString()}`
+    : `${job.referenceCode} — Collect Cash from Customer: Rs ${partnerCashRs.toLocaleString()}`;
+
+  try {
+    await playNewWorkerSound();
+  } catch {
+    // ignore autoplay restriction
+  }
+
+  if (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted'
+  ) {
+    try {
+      const n = new Notification(title, {
+        body,
+        tag: `lt-released-${job.jobId}`,
+        icon: '/pwa-192x192.png',
+      });
+      n.onclick = () => {
+        window.focus();
+        window.location.hash = '#worker';
+        n.close();
+      };
+    } catch {
+      // ignore iframe restriction
+    }
+  }
+}
+
 /**
  * Requests browser Notification permission cleanly (free, optional).
  */

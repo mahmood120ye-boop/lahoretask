@@ -27,8 +27,8 @@ import {
   WorkerProfile,
   WorkerProgress,
 } from '../types';
-import { isWorkerProfileApproved } from '../types/jobs';
-import { getStoredLanguage } from '../utils/i18n';
+import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
+import { formatCompletedDateDisplay, getStoredLanguage } from '../utils/i18n';
 import { doesJobMatchWorker } from '../utils/workerMatching';
 import { BrandLogo } from './BrandLogo';
 import {
@@ -36,6 +36,12 @@ import {
   PartnerPanelCounts,
   PartnerTabMode,
 } from './jobs/PartnerBiddingJobsPanel';
+import {
+  PartnerNotificationsPanel,
+  PartnerPaymentClearBanner,
+  readPartnerAckReleasedIds,
+  savePartnerAckReleasedIds,
+} from './PartnerPaymentClearBanner';
 import { VerifiedBadge } from './VerifiedBadge';
 
 interface WorkerDashboardProps {
@@ -165,8 +171,34 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         return s.includes('rental') || s.includes('wedding');
       })()
   );
-  const [statusTab, setStatusTab] = useState<'Active' | 'Completed'>('Active');
   const [partnerTab, setPartnerTab] = useState<PartnerTabMode>('new_tasks');
+  const [releasedJobs, setReleasedJobs] = useState<ServiceJobRequest[]>([]);
+  const [ackReleasedIds, setAckReleasedIds] = useState<string[]>(() =>
+    readPartnerAckReleasedIds(currentUser.id)
+  );
+  const [showNotifications, setShowNotifications] = useState(false);
+
+  useEffect(() => {
+    setAckReleasedIds(readPartnerAckReleasedIds(currentUser.id));
+  }, [currentUser.id]);
+
+  const handleAckReleasedJob = useCallback(
+    (jobId: string) => {
+      setAckReleasedIds((prev) => {
+        if (prev.includes(jobId)) return prev;
+        const next = [...prev, jobId];
+        savePartnerAckReleasedIds(currentUser.id, next);
+        return next;
+      });
+    },
+    [currentUser.id]
+  );
+
+  const unackReleasedJobs = useMemo(
+    () => releasedJobs.filter((j) => !ackReleasedIds.includes(j.jobId)),
+    [releasedJobs, ackReleasedIds]
+  );
+
   const [tabCounts, setTabCounts] = useState<PartnerPanelCounts>({
     newTasks: 0,
     myBids: 0,
@@ -193,7 +225,6 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
 
   const handlePartnerHome = useCallback(() => {
     setPartnerTab('new_tasks');
-    setStatusTab('Active');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -210,6 +241,18 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
   }, [homeSignal, isAuthorized, handlePartnerHome]);
 
   const handleCountsChange = useCallback((counts: PartnerPanelCounts) => {
+    if (counts.releasedJobs) {
+      setReleasedJobs((prev) => {
+        const next = counts.releasedJobs || [];
+        if (
+          prev.length === next.length &&
+          prev.every((p, i) => p.jobId === next[i]?.jobId && p.releasedAt === next[i]?.releasedAt)
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    }
     setTabCounts((prev) => {
       if (
         prev.newTasks === counts.newTasks &&
@@ -297,9 +340,11 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
     };
   }, [completedJobs, activeJobs, tabCounts]);
 
-  const displayedJobs = statusTab === 'Active' ? activeJobs : completedJobs;
-  const currentTabUnifiedCount =
-    statusTab === 'Active' ? unifiedActiveCount : unifiedCompletedCount;
+  const isCompletedTab = partnerTab === 'completed';
+  const displayedJobs = isCompletedTab ? completedJobs : activeJobs;
+  const currentTabUnifiedCount = isCompletedTab
+    ? unifiedCompletedCount
+    : unifiedActiveCount;
 
   if (!isAuthorized) {
     const isRejected =
@@ -530,24 +575,112 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8 pb-24 md:pb-8 space-y-6">
-        {/* Strict Partner Mode Navigation: New Tasks / My Bids / My Jobs */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="grid grid-cols-3 gap-1.5 w-full sm:flex-1 p-1 bg-[#131620] border border-[#D4AF37]/25 rounded-xl">
+      <main className="max-w-6xl mx-auto px-3 sm:px-6 lg:px-10 py-4 sm:py-6 pb-24 md:pb-8 space-y-4 sm:space-y-5">
+        {/* Persistent Payment Clear Banner — stays until partner taps OK */}
+        {unackReleasedJobs.length > 0 && (
+          <PartnerPaymentClearBanner
+            jobs={unackReleasedJobs}
+            language={language}
+            onAcknowledge={handleAckReleasedJob}
+            onViewCompleted={() => {
+              setPartnerTab('completed');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        )}
+
+        {/* Partner Earnings Summary Card — ALWAYS visible immediately on open */}
+        <section
+          aria-label={isUr ? 'Aapki kamai ka khulasa' : 'Partner earnings summary'}
+          className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/35 p-3 sm:p-4 space-y-2.5 shadow-[0_6px_24px_rgba(0,0,0,0.35)]"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs sm:text-sm font-extrabold text-[#F4E4B0] uppercase tracking-wide">
+              {isUr ? 'Aapki Kamai (80% Cash / 20% Company)' : 'Your Earnings (80% Cash / 20% Company)'}
+            </h2>
+            <button
+              type="button"
+              onClick={() => setShowNotifications((v) => !v)}
+              className="relative inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-xl bg-[#131620] border border-[#D4AF37]/40 hover:border-[#D4AF37] text-xs font-bold text-[#F4E4B0] cursor-pointer transition-colors"
+              aria-label={isUr ? 'Payment Notifications' : 'Payment Notifications'}
+            >
+              <Bell className="w-3.5 h-3.5 text-[#D4AF37]" />
+              <span>{isUr ? 'Alerts' : 'Alerts'}</span>
+              {unackReleasedJobs.length > 0 ? (
+                <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-[#06130E] text-[10px] font-extrabold leading-none tabular-nums">
+                  {unackReleasedJobs.length}
+                </span>
+              ) : releasedJobs.length > 0 ? (
+                <span className="px-1.5 py-0.5 rounded-full bg-white/15 text-slate-200 text-[10px] font-extrabold leading-none tabular-nums">
+                  {releasedJobs.length}
+                </span>
+              ) : null}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-3 gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setPartnerTab('completed')}
+              className="text-left rounded-xl bg-[#131620] hover:bg-[#1A1F2E] border border-[#D4AF37]/25 p-2.5 sm:p-3.5 cursor-pointer transition-colors"
+            >
+              <span className="block text-[11px] sm:text-xs font-bold text-slate-300 leading-tight">
+                {isUr ? 'Mukammal Kaam' : 'Completed Jobs'}
+              </span>
+              <span className="mt-1 block text-xl sm:text-2xl font-extrabold text-white tabular-nums">
+                {isLoading || tabCounts.isAcceptedLoading ? '…' : unifiedCompletedCount}
+              </span>
+            </button>
+
+            <div className="rounded-xl bg-emerald-950/50 border border-emerald-500/40 p-2.5 sm:p-3.5">
+              <span className="block text-[11px] sm:text-xs font-bold text-emerald-300 leading-tight">
+                {isUr ? 'Total Cash Kamai (80%)' : 'Total Cash Earned (80%)'}
+              </span>
+              <span className="mt-1 block text-base sm:text-2xl font-extrabold text-emerald-300 tabular-nums leading-tight break-words">
+                {formatPKR(workerEarningsSummary.completedWorkerTotal)}
+              </span>
+            </div>
+
+            <div className="rounded-xl bg-[#131620] border border-white/15 p-2.5 sm:p-3.5">
+              <span className="block text-[11px] sm:text-xs font-bold text-amber-200 leading-tight">
+                {isUr ? 'Company Advance (20%)' : 'Company Advance (20%)'}
+              </span>
+              <span className="mt-1 block text-base sm:text-2xl font-extrabold text-[#F4E4B0] tabular-nums leading-tight break-words">
+                {formatPKR(workerEarningsSummary.completedAdminTotal)}
+              </span>
+            </div>
+          </div>
+        </section>
+
+        {/* Notifications Panel — keeps cleared payment messages after OK is tapped */}
+        <PartnerNotificationsPanel
+          isOpen={showNotifications}
+          releasedJobs={releasedJobs}
+          language={language}
+          onClose={() => setShowNotifications(false)}
+          onOpenCompleted={() => {
+            setPartnerTab('completed');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+        />
+
+        {/* Top-Level Partner Navigation: Pending / Rate Sent / Confirmed / Completed */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="grid grid-cols-4 gap-1 sm:gap-1.5 w-full sm:flex-1 p-1 bg-[#131620] border border-[#D4AF37]/25 rounded-xl">
             <button
               type="button"
               onClick={() => setPartnerTab('new_tasks')}
-              className={`min-h-[54px] px-1.5 sm:px-3 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
+              className={`min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'new_tasks'
                   ? 'bg-[#D4AF37] text-[#06070A]'
                   : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>{isUr ? 'Pending Jobs' : 'Pending Jobs'}</span>
+              <span>{isUr ? 'Naye Kaam' : 'Pending'}</span>
               {tabCounts.isLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
               ) : (
-                <span className="text-xs sm:text-sm font-extrabold tabular-nums">
+                <span className="text-sm sm:text-base font-extrabold tabular-nums">
                   {tabCounts.newTasks}
                 </span>
               )}
@@ -555,17 +688,17 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
             <button
               type="button"
               onClick={() => setPartnerTab('my_bids')}
-              className={`min-h-[54px] px-1.5 sm:px-3 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
+              className={`min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'my_bids'
                   ? 'bg-[#D4AF37] text-[#06070A]'
                   : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>{isUr ? 'Rate Sent Jobs' : 'Rate Sent Jobs'}</span>
+              <span>{isUr ? 'Rate Sent' : 'Rate Sent'}</span>
               {tabCounts.isLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
               ) : (
-                <span className="text-xs sm:text-sm font-extrabold tabular-nums">
+                <span className="text-sm sm:text-base font-extrabold tabular-nums">
                   {tabCounts.myBids}
                 </span>
               )}
@@ -573,23 +706,42 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
             <button
               type="button"
               onClick={() => setPartnerTab('my_jobs')}
-              className={`relative min-h-[54px] px-1.5 sm:px-3 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
+              className={`relative min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'my_jobs'
                   ? 'bg-[#D4AF37] text-[#06070A]'
                   : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>{isUr ? 'Confirmed Jobs' : 'Confirmed Jobs'}</span>
+              <span>{isUr ? 'Confirm' : 'Confirmed'}</span>
               {tabCounts.isAcceptedLoading || isLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
               ) : (
-                <span className="text-xs sm:text-sm font-extrabold tabular-nums">
+                <span className="text-sm sm:text-base font-extrabold tabular-nums">
                   {unifiedActiveCount}
                 </span>
               )}
               {tabCounts.newlyConfirmedCount > 0 && (
                 <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-extrabold leading-none">
                   +{tabCounts.newlyConfirmedCount}
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => setPartnerTab('completed')}
+              data-testid="partner-completed-tab"
+              className={`min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
+                partnerTab === 'completed'
+                  ? 'bg-emerald-500 text-[#06130E]'
+                  : 'bg-[#0B0D13] text-emerald-300 border border-emerald-500/35 hover:border-emerald-400'
+              }`}
+            >
+              <span>{isUr ? 'Mukammal' : 'Completed'}</span>
+              {tabCounts.isAcceptedLoading || isLoading ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
+              ) : (
+                <span className="text-sm sm:text-base font-extrabold tabular-nums">
+                  {unifiedCompletedCount}
                 </span>
               )}
             </button>
@@ -603,7 +755,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   setNotifPermission(res)
                 )
               }
-              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/45 hover:bg-emerald-600/30 text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5 cursor-pointer"
+              className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600/20 border border-emerald-500/45 hover:bg-emerald-600/30 text-xs font-bold text-emerald-300 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
             >
               <Bell className="w-3.5 h-3.5" />
               <span>{isUr ? 'Naye Kaam Alert On Karein' : 'Enable Free Task Alerts'}</span>
@@ -611,133 +763,37 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           )}
         </div>
 
-        {partnerTab === 'my_jobs' && (
-        <>
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pt-2 border-t border-white/10">
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold text-white flex items-center gap-2">
-              <CheckCircle2 className="w-6 h-6 text-emerald-400 shrink-0" />
-              <span>{isUr ? 'Confirmed Jobs' : 'Confirmed Jobs'}</span>
-            </h1>
-            <p className="mt-1 text-sm sm:text-base text-slate-400">
-              {isUr
-                ? 'Aapke naam par confirm kiye gaye sab kaam — chat, OTP aur fixed bookings ek jagah.'
-                : 'All jobs confirmed & assigned to you — chat offers and instant courier deliveries in one unified list.'}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-3">
-            {isAdmin && (
-              <div
-                className="inline-flex items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/20 rounded-xl"
-                role="group"
-                aria-label={isUr ? 'Kaam ki taqseem chunein' : 'Filter job assignment scope'}
-              >
-                <button
-                  type="button"
-                  onClick={() => setScopeMode('assigned')}
-                  className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-sm font-semibold cursor-pointer transition-colors ${
-                    scopeMode === 'assigned'
-                      ? 'bg-[#D4AF37] text-[#06070A]'
-                      : 'text-slate-300 hover:text-[#E5C76B]'
-                  }`}
-                >
-                  {isUr ? 'Mere Kaam' : 'Assigned to Me'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setScopeMode('all')}
-                  className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-sm font-semibold cursor-pointer transition-colors ${
-                    scopeMode === 'all'
-                      ? 'bg-[#D4AF37] text-[#06070A]'
-                      : 'text-slate-300 hover:text-[#E5C76B]'
-                  }`}
-                >
-                  {isUr ? 'Sab Kaam' : 'All Jobs'}
-                </button>
-              </div>
-            )}
-
+        {(partnerTab === 'my_jobs' || partnerTab === 'completed') && isAdmin && (
+          <div className="flex justify-end">
             <div
               className="inline-flex items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/20 rounded-xl"
-              role="tablist"
-              aria-label={isUr ? 'Kaam ki halat ke mutabiq dekhein' : 'Job status filter'}
+              role="group"
+              aria-label={isUr ? 'Kaam ki taqseem chunein' : 'Filter job assignment scope'}
             >
               <button
                 type="button"
-                role="tab"
-                aria-selected={statusTab === 'Active'}
-                onClick={() => setStatusTab('Active')}
-                className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-sm font-semibold cursor-pointer transition-colors tabular-nums ${
-                  statusTab === 'Active'
+                onClick={() => setScopeMode('assigned')}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
+                  scopeMode === 'assigned'
                     ? 'bg-[#D4AF37] text-[#06070A]'
                     : 'text-slate-300 hover:text-[#E5C76B]'
                 }`}
               >
-                {isUr
-                  ? isLoading || tabCounts.isAcceptedLoading
-                    ? 'Jaari'
-                    : `Jaari (${unifiedActiveCount})`
-                  : isLoading || tabCounts.isAcceptedLoading
-                  ? 'Active'
-                  : `Active (${unifiedActiveCount})`}
+                {isUr ? 'Mere Kaam' : 'Assigned to Me'}
               </button>
               <button
                 type="button"
-                role="tab"
-                aria-selected={statusTab === 'Completed'}
-                onClick={() => setStatusTab('Completed')}
-                className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-sm font-semibold cursor-pointer transition-colors tabular-nums ${
-                  statusTab === 'Completed'
+                onClick={() => setScopeMode('all')}
+                className={`min-h-[38px] px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold cursor-pointer transition-colors ${
+                  scopeMode === 'all'
                     ? 'bg-[#D4AF37] text-[#06070A]'
                     : 'text-slate-300 hover:text-[#E5C76B]'
                 }`}
               >
-                {isUr
-                  ? isLoading || tabCounts.isAcceptedLoading
-                    ? 'Mukammal'
-                    : `Mukammal (${unifiedCompletedCount})`
-                  : isLoading || tabCounts.isAcceptedLoading
-                  ? 'Completed'
-                  : `Completed (${unifiedCompletedCount})`}
+                {isUr ? 'Sab Kaam' : 'All Jobs'}
               </button>
             </div>
           </div>
-        </div>
-
-        {/* Worker 80% / Platform 20% Unified Earnings Summary */}
-        <section
-          aria-label={isUr ? 'Partner 80 fisad payout ka hisab' : 'Partner 80 percent payout summary'}
-          className="grid grid-cols-1 sm:grid-cols-3 gap-3"
-        >
-          <div className="rounded-2xl bg-[#0B0D13] border border-emerald-500/35 p-4">
-            <span className="block text-xs font-semibold text-emerald-300">
-              {isUr ? 'Mukammal Kamai (80% Partner Payout)' : 'Completed Earnings (80% Partner Payout)'}
-            </span>
-            <span className="mt-1 block text-xl sm:text-2xl font-extrabold text-emerald-400 tabular-nums">
-              {formatPKR(workerEarningsSummary.completedWorkerTotal)}
-            </span>
-          </div>
-
-          <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/35 p-4">
-            <span className="block text-xs font-semibold text-[#F4E4B0]">
-              {isUr ? 'Jaari Kaam ka Hissa (80% Partner Payout)' : 'Active Jobs Share (80% Partner Payout)'}
-            </span>
-            <span className="mt-1 block text-xl sm:text-2xl font-extrabold text-[#E5C76B] tabular-nums">
-              {formatPKR(workerEarningsSummary.activeWorkerTotal)}
-            </span>
-          </div>
-
-          <div className="rounded-2xl bg-[#0B0D13] border border-white/15 p-4">
-            <span className="block text-xs font-semibold text-slate-400">
-              {isUr ? 'Platform Fee (20% Mukammal Par)' : 'Platform Fee (20% on Completed)'}
-            </span>
-            <span className="mt-1 block text-xl sm:text-2xl font-extrabold text-white tabular-nums">
-              {formatPKR(workerEarningsSummary.completedAdminTotal)}
-            </span>
-          </div>
-        </section>
-        </>
         )}
 
         {/* Always mounted so free sound/bell alerts stay active across tabs */}
@@ -746,7 +802,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           workerProfile={workerProfile}
           language={language}
           activeTab={partnerTab}
-          statusFilter={statusTab}
+          statusFilter={isCompletedTab ? 'Completed' : 'Active'}
           onOpenMyJobs={() => setPartnerTab('my_jobs')}
           onCountsChange={handleCountsChange}
           onExitToCustomerApp={onExitToCustomerApp}
@@ -754,7 +810,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           onRefreshApproval={onRefreshApproval}
         />
 
-        {partnerTab === 'my_jobs' && (
+        {(partnerTab === 'my_jobs' || partnerTab === 'completed') && (
         <>
         {errorMsg && (
           <div className="p-3.5 rounded-xl bg-red-950/60 border border-red-500/40 text-xs font-medium text-red-200">
@@ -780,15 +836,17 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
             ))}
           </div>
         ) : currentTabUnifiedCount === 0 &&
-          !(statusTab === 'Active' && (tabCounts.pendingVerificationCount || 0) > 0) ? (
+          !(!isCompletedTab && (tabCounts.pendingVerificationCount || 0) > 0) ? (
           <div className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-10 text-center">
             <Wrench className="w-8 h-8 text-[#D4AF37] mx-auto mb-3" />
             <h2 className="font-display text-xl font-bold text-white">
               {isUr
-                ? statusTab === 'Active'
-                  ? 'Abhi koi jaari kaam nahi hai'
-                  : 'Abhi koi mukammal kaam nahi hai'
-                : `No ${statusTab.toLowerCase()} jobs right now`}
+                ? isCompletedTab
+                  ? 'Abhi koi mukammal kaam nahi hai'
+                  : 'Abhi koi jaari kaam nahi hai'
+                : isCompletedTab
+                ? 'No completed jobs right now'
+                : 'No active jobs right now'}
             </h2>
             <p className="mt-1.5 text-sm text-slate-400 max-w-md mx-auto">
               {scopeMode === 'assigned'
@@ -854,16 +912,34 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                       <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
                         <span className="inline-flex items-center gap-1 tabular-nums">
                           <Calendar className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                          <span>{job.date} · {job.timeSlot}</span>
+                          <span>
+                            {job.status === 'Completed' && (isUr ? 'Muqarrar Waqt: ' : 'Scheduled: ')}
+                            {job.date} · {job.timeSlot}
+                          </span>
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
                           <span>{areaSnippet}</span>
                         </span>
-                        {updatedAtLabel && (
+                        {job.status !== 'Completed' && updatedAtLabel && (
                           <span className="text-slate-500 tabular-nums">{updatedAtLabel}</span>
                         )}
                       </div>
+                      {job.status === 'Completed' && (() => {
+                        const completedLabel = formatCompletedDateDisplay(
+                          job.workerUpdatedAt || job.createdAt,
+                          language
+                        );
+                        if (!completedLabel) return null;
+                        return (
+                          <div className="mt-1.5 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-[11px] font-extrabold text-emerald-200 tabular-nums">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                            <span>
+                              {isUr ? 'Mukammal Hua:' : 'Completed:'} {completedLabel}
+                            </span>
+                          </div>
+                        );
+                      })()}
                     </div>
 
                     <div className="sm:text-right shrink-0 space-y-0.5">
@@ -872,14 +948,22 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                       </span>
                       {(() => {
                         const { workerShare, adminFee } = calcWorkerSplit(job.price);
+                        const isJobDone = job.status === 'Completed';
                         return (
                           <div className="flex flex-wrap sm:justify-end items-center gap-1.5 text-[11px] font-bold tabular-nums">
                             <span className="text-emerald-400">
-                              80%: {formatPKR(workerShare)}
+                              {isJobDone
+                                ? isUr
+                                  ? 'Cash Mil Gaya (80%):'
+                                  : 'Cash Received (80%):'
+                                : isUr
+                                ? 'Cash Lena Hai (80%):'
+                                : 'Collect Cash (80%):'}{' '}
+                              {formatPKR(workerShare)}
                             </span>
                             <span className="text-slate-600" aria-hidden="true">·</span>
                             <span className="text-[#E5C76B]">
-                              20%: {formatPKR(adminFee)}
+                              {isUr ? 'Company 20%:' : 'Company 20%:'} {formatPKR(adminFee)}
                             </span>
                           </div>
                         );
@@ -894,7 +978,15 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                         }
                         className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37] hover:text-[#F4E4B0] cursor-pointer"
                       >
-                        <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                        <span>
+                          {isExpanded
+                            ? isUr
+                              ? 'Chhupayein'
+                              : 'Hide Details'
+                            : isUr
+                            ? 'Tafseel Dekhein'
+                            : 'View Details'}
+                        </span>
                         {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
                       </button>
                     </div>

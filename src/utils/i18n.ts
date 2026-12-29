@@ -43,19 +43,44 @@ export interface EscrowBreakdownLabels {
 export function getEscrowBreakdownLabels(
   lang: LanguageMode,
   advanceState: EscrowAdvanceDisplayState = 'pending',
-  audience: 'customer' | 'partner' = 'customer'
+  audience: 'customer' | 'partner' = 'customer',
+  isPaymentReleased = false
 ): EscrowBreakdownLabels {
   if (lang === 'ur') {
-    if (advanceState === 'submitted') {
-      if (audience === 'partner') {
+    if (audience === 'partner') {
+      const afterWorkTitle = isPaymentReleased
+        ? 'Cash Mil Gaya / Payment Clear (80%):'
+        : 'Cash Customer Se Lena Hai (80%):';
+      const afterWorkSub = isPaymentReleased
+        ? '(payment clear ho gayi)'
+        : '(kaam mukammal hone par customer se naqad)';
+      if (advanceState === 'submitted') {
         return {
           totalRate: 'Kul Rate:',
-          advanceTitle: 'Company Ko Advance (20%):',
+          advanceTitle: 'Company 20% Advance:',
           advanceSub: '(TID bheja gaya hai, admin tasdeeq baqi hai)',
-          afterWorkTitle: 'Partner Ko Cash Dein (80%):',
-          afterWorkSub: '(kaam mukammal hone par naqad)',
+          afterWorkTitle,
+          afterWorkSub,
         };
       }
+      if (advanceState === 'confirmed') {
+        return {
+          totalRate: 'Kul Rate:',
+          advanceTitle: 'Company 20% Advance Ada ✓',
+          advanceSub: '(company ke paas confirm ho gaya)',
+          afterWorkTitle,
+          afterWorkSub,
+        };
+      }
+      return {
+        totalRate: 'Kul Rate:',
+        advanceTitle: 'Company 20% Advance:',
+        advanceSub: '(admin tasdeeq baqi hai)',
+        afterWorkTitle,
+        afterWorkSub,
+      };
+    }
+    if (advanceState === 'submitted') {
       return {
         totalRate: 'Kul Rate:',
         advanceTitle: 'Company Ko Advance Jama (20%):',
@@ -73,15 +98,6 @@ export function getEscrowBreakdownLabels(
         afterWorkSub: '(kaam mukammal hone par naqad)',
       };
     }
-    if (audience === 'partner') {
-      return {
-        totalRate: 'Kul Rate:',
-        advanceTitle: 'Company Ko Advance (20%):',
-        advanceSub: '(admin tasdeeq baqi hai)',
-        afterWorkTitle: 'Partner Ko Cash Dein (80%):',
-        afterWorkSub: '(kaam mukammal hone par naqad)',
-      };
-    }
     return {
       totalRate: 'Kul Rate:',
       advanceTitle: 'Company Ko Advance (20%):',
@@ -90,16 +106,40 @@ export function getEscrowBreakdownLabels(
       afterWorkSub: '(kaam mukammal hone par naqad)',
     };
   }
-  if (advanceState === 'submitted') {
-    if (audience === 'partner') {
+  if (audience === 'partner') {
+    const afterWorkTitle = isPaymentReleased
+      ? 'Cash Received / Payment Cleared (80%):'
+      : 'Collect Cash from Customer (80%):';
+    const afterWorkSub = isPaymentReleased
+      ? '(payment cleared)'
+      : '(cash from customer after work finishes)';
+    if (advanceState === 'submitted') {
       return {
         totalRate: 'Total Rate:',
-        advanceTitle: 'Advance to Company (20%):',
+        advanceTitle: 'Advance Paid to Company (20%):',
         advanceSub: '(TID submitted, Admin verification pending)',
-        afterWorkTitle: 'Pay Cash to Partner (80%):',
-        afterWorkSub: '(cash after work finishes)',
+        afterWorkTitle,
+        afterWorkSub,
       };
     }
+    if (advanceState === 'confirmed') {
+      return {
+        totalRate: 'Total Rate:',
+        advanceTitle: 'Advance Paid to Company (20%) ✓',
+        advanceSub: '(company 20% confirmed)',
+        afterWorkTitle,
+        afterWorkSub,
+      };
+    }
+    return {
+      totalRate: 'Total Rate:',
+      advanceTitle: 'Advance Paid to Company (20%):',
+      advanceSub: '(company 20% — Admin verification pending)',
+      afterWorkTitle,
+      afterWorkSub,
+    };
+  }
+  if (advanceState === 'submitted') {
     return {
       totalRate: 'Total Rate:',
       advanceTitle: 'Advance Submitted to Company (20%):',
@@ -113,15 +153,6 @@ export function getEscrowBreakdownLabels(
       totalRate: 'Total Rate:',
       advanceTitle: 'Advance Paid to Company (20%) ✓',
       advanceSub: '(confirmed)',
-      afterWorkTitle: 'Pay Cash to Partner (80%):',
-      afterWorkSub: '(cash after work finishes)',
-    };
-  }
-  if (audience === 'partner') {
-    return {
-      totalRate: 'Total Rate:',
-      advanceTitle: 'Advance to Company (20%):',
-      advanceSub: '(Admin verification pending)',
       afterWorkTitle: 'Pay Cash to Partner (80%):',
       afterWorkSub: '(cash after work finishes)',
     };
@@ -380,3 +411,36 @@ export function formatJobDisplayStatusLabel(
   }
   return input.status ? input.status.replace(/_/g, ' ') : isUr ? 'Intezar Mein' : 'Pending';
 }
+
+export function formatCompletedDateDisplay(
+  iso: string | undefined | null,
+  lang: LanguageMode
+): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  const now = new Date();
+  const isSameDay = (a: Date, b: Date) =>
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate();
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const timeText = date.toLocaleTimeString('en-PK', {
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  if (isSameDay(date, now)) {
+    return lang === 'ur' ? `Aaj, ${timeText}` : `Today, ${timeText}`;
+  }
+  if (isSameDay(date, yesterday)) {
+    return lang === 'ur' ? `Kal, ${timeText}` : `Yesterday, ${timeText}`;
+  }
+  const dateText = date.toLocaleDateString('en-PK', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  return `${dateText}, ${timeText}`;
+}
+

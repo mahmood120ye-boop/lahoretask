@@ -9,6 +9,12 @@ import { BrandLogo } from './components/BrandLogo';
 import { CompleteYourProfileScreen } from './components/CompleteYourProfileScreen';
 import { CustomerActionRequiredCard } from './components/CustomerActionRequiredCard';
 import {
+  getPartnerReleasedJobs,
+  PartnerPaymentClearBanner,
+  readPartnerAckReleasedIds,
+  savePartnerAckReleasedIds,
+} from './components/PartnerPaymentClearBanner';
+import {
   clearPendingLoginBookingDraft,
   clearStoredHandymanFormDraft,
   PendingHandymanJobDraft,
@@ -88,6 +94,7 @@ import {
   subscribeAllServiceJobsForAdmin,
   subscribeCustomerServiceJobs,
   subscribeJobChatUnreadSummary,
+  subscribePartnerAcceptedServiceJobs,
 } from './services/jobsService';
 import { uploadWorkerCnicImages } from './services/storageService';
 import {
@@ -331,6 +338,9 @@ export default function App() {
 
   const [workerBookings, setWorkerBookings] = useState<BookingRecord[]>([]);
   const [workerBookingsLoading, setWorkerBookingsLoading] = useState(false);
+  const [partnerAcceptedJobs, setPartnerAcceptedJobs] = useState<ServiceJobRequest[]>([]);
+  const [partnerAcceptedJobsLoading, setPartnerAcceptedJobsLoading] = useState(false);
+  const [partnerAckReleasedIds, setPartnerAckReleasedIds] = useState<string[]>([]);
 
   // Global Admin background alerts, deep-linked order view & alarm state
   const [bgNotificationsEnabled, setBgNotificationsEnabled] = useState<boolean>(() =>
@@ -775,11 +785,14 @@ export default function App() {
         setHandymanJobsError('');
         setAdminBookings([]);
         setWorkerBookings([]);
+        setPartnerAcceptedJobs([]);
+        setPartnerAckReleasedIds([]);
         setWorkersList([]);
         setBookingsLoading(false);
         setHandymanJobsLoading(false);
         setAdminBookingsLoading(false);
         setWorkerBookingsLoading(false);
+        setPartnerAcceptedJobsLoading(false);
         lastAuthUidRef.current = null;
         setActiveTab('home');
         setIsAuthTransitioning(false);
@@ -1633,7 +1646,13 @@ export default function App() {
     }
   }, [authReady, uid, isWorkerRoute, workerLookupSettled, isAdmin, workerApplication]);
   useEffect(() => {
-    if (!authReady || !uid || !isWorkerRoute || (!isAdmin && !isFirestoreWorkerApproved)) {
+    const shouldLoadForPartnerHomeOrProfile = isVerifiedWorkerDoc && !isAdmin;
+    if (
+      !authReady ||
+      !uid ||
+      (!shouldLoadForPartnerHomeOrProfile &&
+        (!isWorkerRoute || (!isAdmin && !isFirestoreWorkerApproved)))
+    ) {
       setWorkerBookingsLoading(false);
       return;
     }
@@ -1675,7 +1694,30 @@ export default function App() {
           );
 
     return unsubscribeWorker;
-  }, [authReady, uid, isWorkerRoute, isAdmin, isFirestoreWorkerApproved, workerProfile?.phone, userPhone]);
+  }, [authReady, uid, isWorkerRoute, isAdmin, isFirestoreWorkerApproved, isVerifiedWorkerDoc, workerProfile?.phone, userPhone]);
+
+  useEffect(() => {
+    if (!authReady || !uid || !isVerifiedWorkerDoc || isAdmin) {
+      setPartnerAcceptedJobsLoading(false);
+      return;
+    }
+    setPartnerAckReleasedIds(readPartnerAckReleasedIds(uid));
+    setPartnerAcceptedJobsLoading(true);
+    const effectiveUid = auth.currentUser?.uid || uid;
+    const unsub = subscribePartnerAcceptedServiceJobs(
+      effectiveUid,
+      (jobs) => {
+        setPartnerAcceptedJobs(jobs);
+        setPartnerAcceptedJobsLoading(false);
+      },
+      (err) => {
+        console.error('[App] partner accepted jobs listener error:', err);
+        setPartnerAcceptedJobsLoading(false);
+      },
+      workerProfile?.phone || userPhone
+    );
+    return unsub;
+  }, [authReady, uid, isVerifiedWorkerDoc, isAdmin, workerProfile?.phone, userPhone]);
 
   const handleRoleAuthenticated = ({
     role,
@@ -2753,24 +2795,54 @@ export default function App() {
                   setActiveTab('bookings');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
-                actionRequiredSlot={
-                  user && topActionItem ? (
-                    <CustomerActionRequiredCard
-                      item={topActionItem}
-                      remainingCount={remainingActionItemsCount}
-                      language={language}
-                      onPrimaryAction={handleOpenActionDeepLink}
-                      onViewAllBookings={() => {
-                        setIsPrivacyOpen(false);
-                        writeStoredActiveCategoryId(null);
-                        setSelectedCategoryId(null);
-                        setActiveTab('bookings');
-                        window.scrollTo({ top: 0, behavior: 'smooth' });
-                      }}
-                      onDismiss={handleDismissActionItem}
-                    />
-                  ) : null
-                }
+                actionRequiredSlot={(() => {
+                  const partnerUnackReleasedJobs =
+                    user && isVerifiedWorkerDoc && !isAdmin
+                      ? getPartnerReleasedJobs(partnerAcceptedJobs).filter(
+                          (j) => !partnerAckReleasedIds.includes(j.jobId)
+                        )
+                      : [];
+                  const partnerBanner =
+                    partnerUnackReleasedJobs.length > 0 && uid ? (
+                      <PartnerPaymentClearBanner
+                        jobs={partnerUnackReleasedJobs}
+                        language={language}
+                        onAcknowledge={(jobId) => {
+                          setPartnerAckReleasedIds((prev) => {
+                            if (prev.includes(jobId)) return prev;
+                            const next = [...prev, jobId];
+                            savePartnerAckReleasedIds(uid, next);
+                            return next;
+                          });
+                        }}
+                        onViewCompleted={enterWorkerRoute}
+                      />
+                    ) : null;
+                  const customerCard =
+                    user && topActionItem ? (
+                      <CustomerActionRequiredCard
+                        item={topActionItem}
+                        remainingCount={remainingActionItemsCount}
+                        language={language}
+                        onPrimaryAction={handleOpenActionDeepLink}
+                        onViewAllBookings={() => {
+                          setIsPrivacyOpen(false);
+                          writeStoredActiveCategoryId(null);
+                          setSelectedCategoryId(null);
+                          setActiveTab('bookings');
+                          window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        onDismiss={handleDismissActionItem}
+                      />
+                    ) : null;
+                  if (!partnerBanner && !customerCard) return null;
+                  return (
+                    <div className="space-y-3">
+                      {partnerBanner}
+                      {customerCard}
+                    </div>
+                  );
+                })()}
               />
             )}
 
@@ -2808,7 +2880,16 @@ export default function App() {
                 user={user}
                 bookings={bookings}
                 handymanJobs={handymanJobs}
-                isCountsLoading={bookingsLoading || handymanJobsLoading}
+                partnerBookings={workerBookings}
+                partnerServiceJobs={partnerAcceptedJobs}
+                isPartner={isVerifiedWorkerDoc && !isAdmin}
+                isCountsLoading={
+                  bookingsLoading ||
+                  handymanJobsLoading ||
+                  (isVerifiedWorkerDoc && !isAdmin
+                    ? workerBookingsLoading || partnerAcceptedJobsLoading
+                    : false)
+                }
                 isAdmin={isAdmin}
                 language={language}
                 workerApplication={workerApplication}

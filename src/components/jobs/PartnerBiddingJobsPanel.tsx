@@ -50,6 +50,7 @@ import {
   evaluateTaskAlertForWorker,
   isTaskDueFor5MinReminder,
   triggerFreeWorkerAppAlert,
+  triggerFreeWorkerPaymentReleasedAlert,
 } from '../../services/taskNotificationService';
 import { LanguageMode, WorkerProfile } from '../../types';
 import {
@@ -81,6 +82,7 @@ import { PhotoLightboxModal } from '../PhotoLightboxModal';
 import { CompleteJobSheet, CompleteJobSheetDraft } from './CompleteJobSheet';
 import { MaskedJobChatModal } from './MaskedJobChatModal';
 import {
+  formatCompletedDateDisplay,
   formatJobDisplayStatusLabel,
   formatPreferredDateDisplay,
   formatPreferredTimeDisplay,
@@ -88,7 +90,7 @@ import {
   getPartnerAwaitingVerificationLabel,
 } from '../../utils/i18n';
 
-export type PartnerTabMode = 'new_tasks' | 'my_bids' | 'my_jobs';
+export type PartnerTabMode = 'new_tasks' | 'my_bids' | 'my_jobs' | 'completed';
 
 export interface PartnerPanelCounts {
   newTasks: number;
@@ -104,6 +106,7 @@ export interface PartnerPanelCounts {
   isLoading?: boolean;
   isAcceptedLoading?: boolean;
   alertBanner?: string | null;
+  releasedJobs?: ServiceJobRequest[];
 }
 
 interface PartnerBiddingJobsPanelProps {
@@ -181,6 +184,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const remindedJobIdsRef = useRef<Set<string>>(new Set());
   const confirmedSeededRef = useRef(false);
   const knownConfirmedIdsRef = useRef<Set<string>>(new Set());
+  const releasedSeededRef = useRef(false);
+  const knownReleasedIdsRef = useRef<Set<string>>(new Set());
   const repairedLtjSignatureRef = useRef<string>('');
   const fetchedEscrowIdsRef = useRef<Set<string>>(new Set());
   const inFlightEscrowIdsRef = useRef<Set<string>>(new Set());
@@ -516,6 +521,38 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       void triggerFreeWorkerAppAlert({ job: latest, isReminder: false, isUr });
     }
   }, [myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, activeTab, isUr]);
+
+  // Notify partner when customer releases payment (status === 'released')
+  useEffect(() => {
+    const releasedNow = myAcceptedJobsList.filter(
+      (j) => j.status === 'released' || j.escrowStatus === 'released'
+    );
+    if (!releasedSeededRef.current) {
+      if (myAcceptedJobsList.length > 0 || allPartnerJobs.length > 0 || acceptedJobs.length > 0) {
+        releasedSeededRef.current = true;
+        releasedNow.forEach((j) => knownReleasedIdsRef.current.add(j.jobId));
+      }
+      return;
+    }
+
+    const newlyReleased = releasedNow.filter((j) => !knownReleasedIdsRef.current.has(j.jobId));
+    if (newlyReleased.length > 0) {
+      newlyReleased.forEach((j) => knownReleasedIdsRef.current.add(j.jobId));
+      const latest = newlyReleased[0];
+      const latestAmt = latest.agreedAmount || latest.partnerRate || latest.baseBidAmount || 0;
+      const latestSplit = computeServiceCommissionSplit(latestAmt);
+      setToastAlert(
+        isUr
+          ? `Payment Clear Ho Gaya — ${latest.referenceCode} | Cash Customer Se Lena Hai: ${formatPKR(latestSplit.partnerPayout)}`
+          : `Payment Cleared — ${latest.referenceCode} | Collect Cash from Customer: ${formatPKR(latestSplit.partnerPayout)}`
+      );
+      void triggerFreeWorkerPaymentReleasedAlert({
+        job: latest,
+        partnerCashRs: latestSplit.partnerPayout,
+        isUr,
+      });
+    }
+  }, [myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, isUr]);
 
   useEffect(() => {
     setErrorMsg('');
@@ -906,6 +943,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const isAcceptedLoading =
     !hasLoadedAcceptedJobs && myAcceptedJobsList.length === 0 && !jobsLoadError;
 
+  const releasedJobsList = useMemo(
+    () =>
+      trulyConfirmedJobsList
+        .filter((j) => j.status === 'released' || j.escrowStatus === 'released')
+        .sort((a, b) =>
+          (b.releasedAt || b.updatedAt || '') > (a.releasedAt || a.updatedAt || '') ? 1 : -1
+        ),
+    [trulyConfirmedJobsList]
+  );
+
   useEffect(() => {
     onCountsChangeRef.current?.({
       newTasks: sortedOpenJobs.length,
@@ -921,6 +968,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       isLoading: isPendingLoading,
       isAcceptedLoading,
       alertBanner: toastAlert,
+      releasedJobs: releasedJobsList,
     });
   }, [
     sortedOpenJobs.length,
@@ -932,16 +980,23 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     isPendingLoading,
     isAcceptedLoading,
     toastAlert,
+    releasedJobsList,
   ]);
 
   const displayedAcceptedJobs = useMemo(() => {
+    if (activeTab === 'completed') {
+      return trulyConfirmedJobsList.filter((j) => isCompletedServiceJob(j.status));
+    }
+    if (activeTab === 'my_jobs' || activeTab === 'new_tasks') {
+      return trulyConfirmedJobsList.filter((j) => !isCompletedServiceJob(j.status));
+    }
     if (!statusFilter) return trulyConfirmedJobsList;
     return trulyConfirmedJobsList.filter((j) =>
       statusFilter === 'Completed'
         ? isCompletedServiceJob(j.status)
         : !isCompletedServiceJob(j.status)
     );
-  }, [trulyConfirmedJobsList, statusFilter]);
+  }, [trulyConfirmedJobsList, statusFilter, activeTab]);
 
   const formatPartnerActionError = (err: unknown, fallbackEn: string, fallbackUr: string): string => {
     const raw = extractFirestoreErrorMessage(err) || (err instanceof Error ? err.message : String(err || ''));
@@ -1697,13 +1752,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                 )}
 
                 {confirmedAmount > 0 && (() => {
+                  const isJobReleased =
+                    job.status === 'released' || job.escrowStatus === 'released';
                   const confAdvState: 'pending' | 'submitted' | 'confirmed' =
                     isEscrowConfirmed
                       ? 'confirmed'
                       : isAwaitingVerification
                       ? 'submitted'
                       : 'pending';
-                  const confLabels = getEscrowBreakdownLabels(language, confAdvState, 'partner');
+                  const confLabels = getEscrowBreakdownLabels(language, confAdvState, 'partner', isJobReleased);
                   return (
                   <div className="rounded-xl bg-[#131620] border border-emerald-500/30 p-2.5 space-y-1 text-xs tabular-nums">
                     <div className="flex items-center justify-between gap-2">
@@ -1837,9 +1894,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     {!isJobCompleted && isEscrowConfirmed && (
                       <p className="text-slate-400 tabular-nums text-[11px] pt-1 border-t border-white/10">
                         {isUr ? 'Kul' : 'Total'}: {formatPKR(split.grossAmount)} ·{' '}
-                        {isUr ? 'Partner Ko Cash (80%)' : 'Pay Cash to Partner (80%)'}:{' '}
+                        {job.status === 'released' || job.escrowStatus === 'released'
+                          ? isUr
+                            ? 'Cash Mil Gaya / Payment Clear (80%)'
+                            : 'Cash Received / Payment Cleared (80%)'
+                          : isUr
+                          ? 'Cash Customer Se Lena Hai (80%)'
+                          : 'Collect Cash from Customer (80%)'}:{' '}
                         {formatPKR(split.partnerPayout)} ·{' '}
-                        {isUr ? 'Company Advance (20%)' : 'Advance Paid to Company (20%)'}:{' '}
+                        {isUr ? 'Company 20% Advance' : 'Advance Paid to Company (20%)'}:{' '}
                         {formatPKR(adv.advance20Online)}
                       </p>
                     )}
@@ -1855,13 +1918,19 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </div>
                       <div className="rounded-lg bg-emerald-950/90 border border-emerald-500/40 p-1.5">
                         <p className="text-[9px] text-emerald-300 font-bold uppercase">
-                          {isUr ? 'Partner Cash (80%)' : 'Pay Cash to Partner (80%)'}
+                          {job.status === 'released' || job.escrowStatus === 'released'
+                            ? isUr
+                              ? 'Cash Mil Gaya (80%)'
+                              : 'Cash Received (80%)'
+                            : isUr
+                            ? 'Cash Lena Hai (80%)'
+                            : 'Collect Cash (80%)'}
                         </p>
                         <p className="text-xs font-extrabold text-emerald-300 tabular-nums">{formatPKR(split.partnerPayout)}</p>
                       </div>
                       <div className="rounded-lg bg-black/40 p-1.5">
                         <p className="text-[9px] text-amber-300 font-bold uppercase">
-                          {isUr ? 'Company Advance (20%)' : 'Advance Paid to Company (20%)'}
+                          {isUr ? 'Company 20% Advance' : 'Advance Paid to Company (20%)'}
                         </p>
                         <p className="text-xs font-extrabold text-[#E5C76B] tabular-nums">{formatPKR(split.platformFee)}</p>
                       </div>
@@ -2691,21 +2760,33 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         </div>
       )}
 
-      {/* TAB 3: CONFIRMED JOBS / MY JOBS */}
-      {activeTab === 'my_jobs' && (
+      {/* TAB 3 & TAB 4: CONFIRMED JOBS (ACTIVE) / COMPLETED JOBS */}
+      {(activeTab === 'my_jobs' || activeTab === 'completed') && (
         <div className="space-y-4">
-          {statusFilter !== 'Completed' && renderPendingVerificationSection()}
+          {activeTab === 'my_jobs' && renderPendingVerificationSection()}
 
           <div className="flex flex-wrap items-end justify-between gap-2">
             <div>
               <h2 className="font-display text-xl sm:text-2xl font-bold text-white flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
-                <span>{isUr ? 'Confirm Shuda Kaam (My Jobs)' : 'My Confirmed Jobs'}</span>
+                <span>
+                  {activeTab === 'completed'
+                    ? isUr
+                      ? 'Mukammal Kaam (Completed)'
+                      : 'Completed Jobs'
+                    : isUr
+                    ? 'Confirm Shuda Kaam (Active)'
+                    : 'Confirmed Jobs (Active)'}
+                </span>
               </h2>
               <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-                {isUr
-                  ? 'Gahak ki taraf se manzoor kiye gaye kaam. Admin tasdeeq ke baad mukammal pata aur number khulega.'
-                  : 'Customer-accepted jobs. Full address and phone number will be shown after Admin verification.'}
+                {activeTab === 'completed'
+                  ? isUr
+                    ? 'Aapke tamam mukammal aur payment clear shuda kaam yahan hain.'
+                    : 'All your completed and payment-cleared jobs are listed here.'
+                  : isUr
+                  ? 'Abhi chalne walay confirm shuda kaam. Mukammal kaam "Mukammal" tab mein dekhein.'
+                  : 'Your active confirmed jobs. Finished jobs are shown in the Completed tab.'}
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -2738,9 +2819,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             renderJobsLoadingState(isUr ? 'Jobs load ho rahe hain...' : 'Loading jobs...')
           ) : displayedAcceptedJobs.length === 0 ? (
             <div className="rounded-2xl bg-[#0B0D13] border border-emerald-500/20 p-8 text-center text-xs sm:text-sm text-slate-400">
-              {isUr
-                ? 'Abhi koi confirm shuda kaam nahi hai. Admin ki payment tasdeeq ke baad confirmed jobs yahan dikhengi.'
-                : 'No confirmed jobs yet. Once Admin verifies the customer payment, confirmed jobs will appear here.'}
+              {activeTab === 'completed'
+                ? isUr
+                  ? 'Abhi koi mukammal kaam nahi hai. Jab customer payment clear karega, kaam yahan nazar aayega.'
+                  : 'No completed jobs yet. Once a customer releases payment, the job appears here.'
+                : isUr
+                ? 'Abhi koi jaari confirm shuda kaam nahi hai. Admin ki payment tasdeeq ke baad yahan dikhega.'
+                : 'No active confirmed jobs yet. Once Admin verifies customer payment, confirmed jobs appear here.'}
             </div>
           ) : (
             <div className="space-y-4">
@@ -2837,6 +2922,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                               <span className="inline-flex items-center gap-1 tabular-nums">
                                 <Clock className="w-3 h-3 text-[#D4AF37] shrink-0" />
                                 <span>
+                                  {isJobCompleted && (isUr ? 'Muqarrar Waqt: ' : 'Scheduled: ')}
                                   {job.preferredDate
                                     ? formatPreferredDateDisplay(job.preferredDate, language)
                                     : ''}
@@ -2849,6 +2935,24 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             </>
                           )}
                         </div>
+                        {isJobCompleted && (() => {
+                          const completedIso =
+                            job.releasedAt ||
+                            job.completeOtpVerifiedAt ||
+                            job.afterWorkUploadedAt ||
+                            job.customerConfirmedAt ||
+                            job.updatedAt;
+                          const completedLabel = formatCompletedDateDisplay(completedIso, language);
+                          if (!completedLabel) return null;
+                          return (
+                            <div className="mt-1 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-950/90 border border-emerald-500/50 text-[11px] font-extrabold text-emerald-200 tabular-nums">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              <span>
+                                {isUr ? 'Mukammal Hua:' : 'Completed:'} {completedLabel}
+                              </span>
+                            </div>
+                          );
+                        })()}
                       </div>
                       <div className="text-right text-xs tabular-nums shrink-0">
                         <p className="font-extrabold text-white text-sm sm:text-base">
@@ -2868,13 +2972,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     )}
 
                     {split.grossAmount > 0 && (() => {
+                      const isJobReleased =
+                        job.status === 'released' || job.escrowStatus === 'released';
                       const myJobAdvState: 'pending' | 'submitted' | 'confirmed' =
                         isEscrowConfirmed
                           ? 'confirmed'
                           : isAwaitingVerification
                           ? 'submitted'
                           : 'pending';
-                      const myJobLabels = getEscrowBreakdownLabels(language, myJobAdvState, 'partner');
+                      const myJobLabels = getEscrowBreakdownLabels(language, myJobAdvState, 'partner', isJobReleased);
                       return (
                       <div className="rounded-xl bg-[#131620] border border-emerald-500/30 p-2.5 space-y-1 text-xs tabular-nums">
                         <div className="flex items-center justify-between gap-2">
@@ -3189,7 +3295,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             <span>{isUr ? 'Kamai Ka Hisaab' : 'Earnings Breakup'}</span>
                           </span>
                           <span className="px-2 py-0.5 rounded-full bg-emerald-900/60 text-emerald-200 text-[10px] font-extrabold">
-                            {isUr ? 'Company Ko Advance (20%)' : 'Advance Paid to Company (20%)'}
+                            {isUr ? 'Company 20% Advance' : 'Advance Paid to Company (20%)'}
                           </span>
                         </div>
                         <div className="grid grid-cols-3 gap-2 text-center">
@@ -3203,7 +3309,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           </div>
                           <div className="rounded-lg bg-emerald-950/90 border border-emerald-500/40 p-2">
                             <p className="text-[10px] text-emerald-300 font-bold uppercase">
-                              {isUr ? 'Partner Cash (80%)' : 'Pay Cash to Partner (80%)'}
+                              {job.status === 'released' || job.escrowStatus === 'released'
+                                ? isUr
+                                  ? 'Cash Mil Gaya / Payment Clear (80%)'
+                                  : 'Cash Received / Payment Cleared (80%)'
+                                : isUr
+                                ? 'Cash Customer Se Lena Hai (80%)'
+                                : 'Collect Cash from Customer (80%)'}
                             </p>
                             <p className="text-sm sm:text-base font-extrabold text-emerald-300 tabular-nums mt-0.5">
                               {formatPKR(split.partnerPayout)}
@@ -3211,7 +3323,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                           </div>
                           <div className="rounded-lg bg-black/40 p-2">
                             <p className="text-[10px] text-amber-300 font-bold uppercase">
-                              {isUr ? 'Company Advance (20%)' : 'Advance Paid to Company (20%)'}
+                              {isUr ? 'Company 20% Advance' : 'Advance Paid to Company (20%)'}
                             </p>
                             <p className="text-sm sm:text-base font-extrabold text-[#E5C76B] tabular-nums mt-0.5">
                               {formatPKR(split.platformFee)}
@@ -3622,8 +3734,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             jobId,
             'info',
             isUr
-              ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Partner Ko Cash (80%): ${formatPKR(cSplit.partnerPayout)} | Company Advance (20%): ${formatPKR(cSplit.platformFee)}`
-              : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | Pay Cash to Partner (80%): ${formatPKR(cSplit.partnerPayout)} | Advance Paid to Company (20%): ${formatPKR(cSplit.platformFee)}`
+              ? `Kaam mukammal! Kul: ${formatPKR(cSplit.totalAmount)} | Cash Customer Se Lena Hai (80%): ${formatPKR(cSplit.partnerPayout)} | Company 20% Advance: ${formatPKR(cSplit.platformFee)}`
+              : `Job Completed! Total: ${formatPKR(cSplit.totalAmount)} | Collect Cash from Customer (80%): ${formatPKR(cSplit.partnerPayout)} | Advance Paid to Company (20%): ${formatPKR(cSplit.platformFee)}`
           );
           setInfoMsg(isUr ? 'Kaam mukammal ho gaya!' : 'Job completed!');
           setCompleteSheetJob(null);

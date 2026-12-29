@@ -19,7 +19,9 @@ import {
 import { auth } from '../firebase';
 import { BookingRecord, LanguageMode, UserProfile, WorkerProfile } from '../types';
 import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
+import { isJobEscrowConfirmed } from '../services/jobsService';
 import { isJobTimeExpired } from '../utils/handymanAutoDetect';
+import { isCompletedServiceJob } from '../utils/workerMatching';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -52,6 +54,9 @@ interface ProfileViewProps {
   user: UserProfile;
   bookings: BookingRecord[];
   handymanJobs?: ServiceJobRequest[];
+  partnerBookings?: BookingRecord[];
+  partnerServiceJobs?: ServiceJobRequest[];
+  isPartner?: boolean;
   isCountsLoading?: boolean;
   isAdmin?: boolean;
   language?: LanguageMode;
@@ -70,6 +75,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   user,
   bookings,
   handymanJobs = [],
+  partnerBookings = [],
+  partnerServiceJobs = [],
+  isPartner = false,
   isCountsLoading = false,
   isAdmin: _isAdmin = false,
   language = getStoredLanguage(),
@@ -165,12 +173,35 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     if (isJobTimeExpired(job)) return 'Expired';
     return 'Upcoming';
   };
-  const upcomingCount =
-    bookings.filter((b) => b.status === 'Upcoming').length +
-    handymanJobs.filter((j) => mapJobStatus(j) === 'Upcoming').length;
-  const completedCount =
-    bookings.filter((b) => b.status === 'Completed').length +
-    handymanJobs.filter((j) => mapJobStatus(j) === 'Completed').length;
+  const dedupedPartnerConfirmedJobs = React.useMemo(() => {
+    const byKey = new Map<string, ServiceJobRequest>();
+    partnerServiceJobs.forEach((j) => {
+      if ((j.status || '').trim().toLowerCase() === 'cancelled') return;
+      if (!isJobEscrowConfirmed(j)) return;
+      const key = j.referenceCode || j.jobId;
+      const prev = byKey.get(key);
+      if (!prev || (j.updatedAt || '') > (prev.updatedAt || '')) {
+        byKey.set(key, j);
+      }
+    });
+    return Array.from(byKey.values());
+  }, [partnerServiceJobs]);
+
+  const partnerActiveCount =
+    partnerBookings.filter((b) => b.status === 'Upcoming').length +
+    dedupedPartnerConfirmedJobs.filter((j) => !isCompletedServiceJob(j.status)).length;
+  const partnerCompletedCount =
+    partnerBookings.filter((b) => b.status === 'Completed').length +
+    dedupedPartnerConfirmedJobs.filter((j) => isCompletedServiceJob(j.status)).length;
+
+  const upcomingCount = isPartner
+    ? partnerActiveCount
+    : bookings.filter((b) => b.status === 'Upcoming').length +
+      handymanJobs.filter((j) => mapJobStatus(j) === 'Upcoming').length;
+  const completedCount = isPartner
+    ? partnerCompletedCount
+    : bookings.filter((b) => b.status === 'Completed').length +
+      handymanJobs.filter((j) => mapJobStatus(j) === 'Completed').length;
   const loggedInEmail = (auth.currentUser ? auth.currentUser.email || '' : user.email || '')
     .trim()
     .toLowerCase();
@@ -294,7 +325,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="pt-6 border-t border-[#D4AF37]/15 grid grid-cols-2 gap-3.5">
             <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/15 p-4">
               <span className="block text-xs font-medium text-slate-400">
-                {isUr ? 'Aanay Wali' : 'Upcoming'}
+                {isPartner
+                  ? isUr
+                    ? 'Jaari Kaam'
+                    : 'Active Jobs'
+                  : isUr
+                  ? 'Aanay Wali'
+                  : 'Upcoming'}
               </span>
               <span className="text-2xl font-bold text-white tabular-nums mt-1 block">
                 {isCountsLoading && upcomingCount === 0 && completedCount === 0 ? (
