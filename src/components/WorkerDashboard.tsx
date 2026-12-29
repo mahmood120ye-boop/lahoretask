@@ -58,6 +58,7 @@ interface WorkerDashboardProps {
   language?: LanguageMode;
   isFirestoreApproved?: boolean;
   onRefreshApproval?: () => Promise<boolean>;
+  onWorkerSpecialtyUpdated?: (nextSpecialty: string) => void;
   homeSignal?: number;
 }
 
@@ -159,6 +160,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
   language = getStoredLanguage(),
   isFirestoreApproved = true,
   onRefreshApproval,
+  onWorkerSpecialtyUpdated,
   homeSignal = 0,
 }) => {
   const isUr = language === 'ur';
@@ -808,6 +810,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           onExitToCustomerApp={onExitToCustomerApp}
           isFirestoreApproved={isFirestoreApproved}
           onRefreshApproval={onRefreshApproval}
+          onWorkerSpecialtyUpdated={onWorkerSpecialtyUpdated}
         />
 
         {(partnerTab === 'my_jobs' || partnerTab === 'completed') && (

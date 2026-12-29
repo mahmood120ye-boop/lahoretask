@@ -27,6 +27,15 @@ import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
 import { PWAInstallButton } from './PWAInstallButton';
 import { ResilientImage } from './ResilientImage';
 import { VerifiedBadge } from './VerifiedBadge';
+import {
+  ACTIVE_CANONICAL_SKILLS,
+  CANONICAL_SKILL_LABELS,
+  CanonicalSkill,
+  formatSkillsDisplay,
+  parseSkills,
+  serializeSkills,
+  SPECIALTY_MAX_LENGTH,
+} from '../utils/skills';
 import { playErrorBeep } from '../utils/sound';
 
 const OWNER_ADMIN_EMAIL = 'lahoretask@gmail.com';
@@ -66,6 +75,7 @@ interface ProfileViewProps {
   onOpenWorkerConsole: () => void;
   onOpenRentalPartnerPortal?: () => void;
   onOpenProviderRegistration: () => void;
+  onUpdatePartnerSkills?: (nextSpecialty: string) => Promise<void>;
   onSaveProfile: (updated: UserProfile) => Promise<void>;
   onSignOut: () => Promise<void>;
   onOpenPrivacyPolicy?: () => void;
@@ -87,11 +97,76 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenWorkerConsole,
   onOpenRentalPartnerPortal,
   onOpenProviderRegistration,
+  onUpdatePartnerSkills,
   onSaveProfile,
   onSignOut,
   onOpenPrivacyPolicy,
 }) => {
   const isUr = language === 'ur';
+  const [skillDraft, setSkillDraft] = useState<CanonicalSkill[]>(() =>
+    parseSkills(workerApplication?.specialty)
+  );
+  const [isSavingSkills, setIsSavingSkills] = useState(false);
+  const [skillsMsg, setSkillsMsg] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  useEffect(() => {
+    setSkillDraft(parseSkills(workerApplication?.specialty));
+  }, [workerApplication?.specialty]);
+
+  const handleToggleProfileSkill = (skill: CanonicalSkill) => {
+    setSkillsMsg(null);
+    setSkillDraft((prev) => {
+      if (prev.includes(skill)) {
+        return prev.filter((s) => s !== skill);
+      }
+      const next = [...prev, skill];
+      if (next.join(', ').length > SPECIALTY_MAX_LENGTH) {
+        setSkillsMsg({
+          type: 'err',
+          text: isUr
+            ? `Skills ${SPECIALTY_MAX_LENGTH} harf se kam honi chahiye.`
+            : `Skills must be ${SPECIALTY_MAX_LENGTH} characters or less.`,
+        });
+        return prev;
+      }
+      return next;
+    });
+  };
+
+  const handleSaveProfileSkills = async () => {
+    if (!onUpdatePartnerSkills) return;
+    const prevSpecialty = workerApplication?.specialty || '';
+    const nextSpecialty = serializeSkills(skillDraft);
+    if (!nextSpecialty) {
+      setSkillsMsg({
+        type: 'err',
+        text: isUr ? 'Kam az kam ek skill select karein.' : 'Please select at least one skill.',
+      });
+      return;
+    }
+    setIsSavingSkills(true);
+    setSkillsMsg(null);
+    try {
+      await onUpdatePartnerSkills(nextSpecialty);
+      setSkillsMsg({
+        type: 'ok',
+        text: isUr ? 'Skills save ho gayin!' : 'Skills updated!',
+      });
+    } catch (err: unknown) {
+      setSkillDraft(parseSkills(prevSpecialty));
+      setSkillsMsg({
+        type: 'err',
+        text:
+          err instanceof Error
+            ? err.message
+            : isUr
+            ? 'Skills update nahi ho sakin.'
+            : 'Could not update skills.',
+      });
+    } finally {
+      setIsSavingSkills(false);
+    }
+  };
   const strictPhoneError = isUr
     ? 'Sahi 11 hindson ka mobile number likhein'
     : 'Please enter a valid 11-digit mobile number';
@@ -455,9 +530,62 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     <VerifiedBadge language={language} />
                   )}
                   <span>
-                    · {workerApplication.specialty || (isUr ? 'Partner' : 'Partner')}
+                    · {formatSkillsDisplay(workerApplication.specialty, isUr) || (isUr ? 'Partner' : 'Partner')}
                   </span>
                 </div>
+                {onUpdatePartnerSkills && (
+                  <div className="rounded-xl bg-[#0B0D13] border border-[#D4AF37]/25 p-3 space-y-2.5">
+                    <p className="text-xs font-bold text-[#F4E4B0]">
+                      {isUr ? 'Meri Skills' : 'My Skills'}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      {ACTIVE_CANONICAL_SKILLS.map((skill) => {
+                        const checked = skillDraft.includes(skill);
+                        const meta = CANONICAL_SKILL_LABELS[skill];
+                        return (
+                          <label
+                            key={skill}
+                            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                              checked
+                                ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                                : 'bg-[#131620] border-white/15 text-slate-200 hover:border-[#D4AF37]/60'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => handleToggleProfileSkill(skill)}
+                              className="w-3.5 h-3.5 accent-[#09090B] cursor-pointer"
+                            />
+                            <span>{isUr ? meta.ur : meta.en}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {skillsMsg && (
+                      <p
+                        className={`text-xs font-semibold ${
+                          skillsMsg.type === 'ok' ? 'text-emerald-300' : 'text-red-300'
+                        }`}
+                      >
+                        {skillsMsg.text}
+                      </p>
+                    )}
+                    <button
+                      type="button"
+                      disabled={isSavingSkills}
+                      onClick={() => void handleSaveProfileSkills()}
+                      className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#1A1F2E] hover:bg-[#232A3E] border border-[#D4AF37]/45 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-55"
+                    >
+                      {isSavingSkills ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                      ) : (
+                        <Check className="w-3.5 h-3.5 text-[#D4AF37]" />
+                      )}
+                      <span>{isUr ? 'Skills Save Karein' : 'Save Skills'}</span>
+                    </button>
+                  </div>
+                )}
                 {isWorkerProfileApproved(workerApplication) && (
                   <button
                     type="button"

@@ -36,6 +36,14 @@ import {
   formatPreferredDateDisplay,
   formatPreferredTimeDisplay,
 } from '../../utils/i18n';
+import {
+  ACTIVE_CANONICAL_SKILLS,
+  CANONICAL_SKILL_LABELS,
+  CanonicalSkill,
+  parseSkills,
+  serializeSkills,
+  SPECIALTY_MAX_LENGTH,
+} from '../../utils/skills';
 
 export type BookingMobileFilter =
   | 'All'
@@ -1928,6 +1936,8 @@ export const AdminWorkersMobileView: React.FC<{
   workerNoteDrafts: Record<string, string>;
   savingWorkerNoteUid: string | null;
   savedWorkerNoteUid: string | null;
+  savingWorkerSkillsUid?: string | null;
+  savedWorkerSkillsUid?: string | null;
   workerError: string;
   workerSuccessNotice: string;
   onBack: () => void;
@@ -1936,6 +1946,7 @@ export const AdminWorkersMobileView: React.FC<{
   onRequestWorkerStatus: (worker: WorkerProfile, status: WorkerVerificationStatus) => void;
   onChangeWorkerNote: (uid: string, text: string) => void;
   onSaveWorkerNote: (worker: WorkerProfile) => Promise<void>;
+  onSaveWorkerSkills?: (worker: WorkerProfile, nextSpecialty: string) => Promise<void>;
   onRemoveWorker: (worker: WorkerProfile) => Promise<void>;
 }> = ({
   workers,
@@ -1945,6 +1956,8 @@ export const AdminWorkersMobileView: React.FC<{
   workerNoteDrafts,
   savingWorkerNoteUid,
   savedWorkerNoteUid,
+  savingWorkerSkillsUid = null,
+  savedWorkerSkillsUid = null,
   workerError,
   workerSuccessNotice,
   onBack,
@@ -1953,12 +1966,14 @@ export const AdminWorkersMobileView: React.FC<{
   onRequestWorkerStatus,
   onChangeWorkerNote,
   onSaveWorkerNote,
+  onSaveWorkerSkills,
   onRemoveWorker,
 }) => {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<WorkerMobileFilter>('All');
   const [openUid, setOpenUid] = useState<string | null>(null);
   const [confirmRemoveUid, setConfirmRemoveUid] = useState<string | null>(null);
+  const [workerSkillDrafts, setWorkerSkillDrafts] = useState<Record<string, CanonicalSkill[]>>({});
 
   const counts = useMemo(() => {
     const res: Record<WorkerMobileFilter, number> = {
@@ -2225,6 +2240,82 @@ export const AdminWorkersMobileView: React.FC<{
                         </button>
                       ))}
                     </div>
+
+                    {/* Multi-skill editor */}
+                    {onSaveWorkerSkills && (
+                      <div className="p-3.5 rounded-2xl bg-[#0B0E16] border border-[#D4AF37]/30 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-xs font-bold text-[#F4E4B0]">
+                            {isUr ? 'Partner Skills' : 'Partner Skills'}
+                          </span>
+                          <span className="text-[11px] font-bold text-slate-400 tabular-nums">
+                            {serializeSkills(workerSkillDrafts[w.uid] ?? parseSkills(w.specialty)).length}/{SPECIALTY_MAX_LENGTH}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {ACTIVE_CANONICAL_SKILLS.map((skill) => {
+                            const draft = workerSkillDrafts[w.uid] ?? parseSkills(w.specialty);
+                            const checked = draft.includes(skill);
+                            const meta = CANONICAL_SKILL_LABELS[skill];
+                            return (
+                              <label
+                                key={skill}
+                                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                                  checked
+                                    ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                                    : 'bg-[#131620] border-slate-700 text-slate-200 hover:border-[#D4AF37]/60'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    const next = checked
+                                      ? draft.filter((s) => s !== skill)
+                                      : [...draft, skill];
+                                    setWorkerSkillDrafts((prev) => ({ ...prev, [w.uid]: next }));
+                                  }}
+                                  className="w-3.5 h-3.5 accent-[#09090B] cursor-pointer"
+                                />
+                                <span>{isUr ? meta.ur : meta.en}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        <button
+                          type="button"
+                          disabled={
+                            savingWorkerSkillsUid === w.uid ||
+                            !serializeSkills(workerSkillDrafts[w.uid] ?? parseSkills(w.specialty))
+                          }
+                          onClick={() => {
+                            const nextSpec = serializeSkills(
+                              workerSkillDrafts[w.uid] ?? parseSkills(w.specialty)
+                            );
+                            if (!nextSpec) return;
+                            void onSaveWorkerSkills(w, nextSpec);
+                          }}
+                          className="w-full min-h-[42px] rounded-2xl bg-[#1C2233] hover:bg-[#262E45] disabled:opacity-55 border border-[#D4AF37]/35 text-[#F4E4B0] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer"
+                        >
+                          {savingWorkerSkillsUid === w.uid ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : savedWorkerSkillsUid === w.uid ? (
+                            <Check className="w-4 h-4 text-emerald-400" />
+                          ) : (
+                            <Save className="w-4 h-4" />
+                          )}
+                          <span>
+                            {savedWorkerSkillsUid === w.uid
+                              ? isUr
+                                ? 'Skills Save Ho Gayin'
+                                : 'Skills Saved'
+                              : isUr
+                              ? 'Skills Save Karein'
+                              : 'Save Skills'}
+                          </span>
+                        </button>
+                      </div>
+                    )}
 
                     {/* Admin notes */}
                     <div className="space-y-2">

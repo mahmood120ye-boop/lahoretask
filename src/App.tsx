@@ -84,6 +84,7 @@ import {
   subscribeUserBookings,
   subscribeWorkerBookings,
   subscribeWorkersAdmin,
+  updatePartnerSpecialtySkills,
   updateWorkerAdminNotes,
   updateWorkerProgress,
 } from './services/firestoreService';
@@ -2392,6 +2393,16 @@ export default function App() {
               setWorkerApplication({ ...workerApplication, adminNotes });
             }
           }}
+          onSaveWorkerSkills={async (workerUid, nextSpecialty) => {
+            await updatePartnerSpecialtySkills(workerUid, nextSpecialty);
+            if (workerApplication && workerApplication.uid === workerUid) {
+              setWorkerApplication({ ...workerApplication, specialty: nextSpecialty });
+            }
+            if (workerProfile && workerProfile.uid === workerUid) {
+              setWorkerProfile({ ...workerProfile, specialty: nextSpecialty });
+            }
+            refreshActiveWorkers();
+          }}
           onRemoveWorker={async (workerUid) => {
             await removeWorkerRecord(workerUid);
             refreshActiveWorkers();
@@ -2546,6 +2557,11 @@ export default function App() {
               return approved;
             }
             return false;
+          }}
+          onWorkerSpecialtyUpdated={(nextSpecialty) => {
+            setWorkerProfile((prev) => (prev ? { ...prev, specialty: nextSpecialty } : prev));
+            setWorkerApplication((prev) => (prev ? { ...prev, specialty: nextSpecialty } : prev));
+            refreshActiveWorkers();
           }}
         />
         <BottomTabBar
@@ -2924,6 +2940,21 @@ export default function App() {
                   setProviderUploadError('');
                   setIsProviderModalOpen(true);
                 }}
+                onUpdatePartnerSkills={
+                  workerApplication && isWorkerProfileApproved(workerApplication)
+                    ? async (nextSpecialty) => {
+                        const targetUid = workerApplication.uid || auth.currentUser?.uid || user.id;
+                        await updatePartnerSpecialtySkills(targetUid, nextSpecialty);
+                        setWorkerApplication((prev) =>
+                          prev ? { ...prev, specialty: nextSpecialty } : prev
+                        );
+                        setWorkerProfile((prev) =>
+                          prev ? { ...prev, specialty: nextSpecialty } : prev
+                        );
+                        refreshActiveWorkers();
+                      }
+                    : undefined
+                }
                 onSaveProfile={handleSaveProfile}
                 onSignOut={handleSignOut}
                 onOpenPrivacyPolicy={openPrivacyPolicy}

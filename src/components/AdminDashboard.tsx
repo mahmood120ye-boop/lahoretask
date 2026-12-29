@@ -57,6 +57,14 @@ import {
 import { extractFirestoreErrorMessage } from '../firebase';
 import { dedupeWorkersByUid } from '../services/firestoreService';
 import {
+  ACTIVE_CANONICAL_SKILLS,
+  CANONICAL_SKILL_LABELS,
+  CanonicalSkill,
+  parseSkills,
+  serializeSkills,
+  SPECIALTY_MAX_LENGTH,
+} from '../utils/skills';
+import {
   BookingRecord,
   BookingStatus,
   LanguageMode,
@@ -149,6 +157,7 @@ interface AdminDashboardProps {
     rejectReason?: string
   ) => Promise<void>;
   onSaveWorkerNotes: (uid: string, adminNotes: string) => Promise<void>;
+  onSaveWorkerSkills?: (uid: string, nextSpecialty: string) => Promise<void>;
   onRemoveWorker: (uid: string) => Promise<void>;
   onOpenWorkerConsole: () => void;
   onExitToCustomerApp: () => void;
@@ -460,6 +469,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSaveWorker,
   onSetWorkerApproval,
   onSaveWorkerNotes,
+  onSaveWorkerSkills,
   onRemoveWorker,
   onOpenWorkerConsole,
   onExitToCustomerApp,
@@ -1197,6 +1207,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
+  const [savingWorkerSkillsUid, setSavingWorkerSkillsUid] = useState<string | null>(null);
+  const [savedWorkerSkillsUid, setSavedWorkerSkillsUid] = useState<string | null>(null);
+
+  const handleSaveWorkerSkills = async (worker: WorkerProfile, nextSpecialty: string) => {
+    if (!onSaveWorkerSkills) return;
+    setWorkerError('');
+    setSavingWorkerSkillsUid(worker.uid);
+    try {
+      await onSaveWorkerSkills(worker.uid, nextSpecialty);
+      setSavedWorkerSkillsUid(worker.uid);
+      window.setTimeout(() => {
+        setSavedWorkerSkillsUid((prev) => (prev === worker.uid ? null : prev));
+      }, 2500);
+    } catch (err: unknown) {
+      setWorkerError(
+        err instanceof Error
+          ? err.message
+          : isUr
+          ? 'Partner ki skills save nahi ho sakin.'
+          : 'Unable to save partner skills.'
+      );
+      throw err;
+    } finally {
+      setSavingWorkerSkillsUid(null);
+    }
+  };
+
   const handleSaveBookingNote = async (booking: BookingRecord) => {
     const noteText =
       bookingNoteDrafts[booking.id] !== undefined
@@ -1756,6 +1793,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             workerNoteDrafts={workerNoteDrafts}
             savingWorkerNoteUid={savingWorkerNoteUid}
             savedWorkerNoteUid={savedWorkerNoteUid}
+            savingWorkerSkillsUid={savingWorkerSkillsUid}
+            savedWorkerSkillsUid={savedWorkerSkillsUid}
             workerError={workerError}
             workerSuccessNotice={workerSuccessNotice}
             onBack={() => setActiveSection('home')}
@@ -1769,6 +1808,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               setWorkerNoteDrafts((prev) => ({ ...prev, [uid]: text }))
             }
             onSaveWorkerNote={handleSaveWorkerNote}
+            onSaveWorkerSkills={onSaveWorkerSkills ? handleSaveWorkerSkills : undefined}
             onRemoveWorker={handleDeleteWorker}
           />
         ) : activeSection === 'earnings' ? (
@@ -1859,36 +1899,56 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div>
-                <label
-                  htmlFor="modal-worker-specialty"
-                  className="block text-xs font-semibold text-slate-200 mb-1.5"
-                >
-                  {isUr ? 'Maharat' : 'Specialty'}
-                </label>
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label
+                    htmlFor="modal-worker-specialty"
+                    className="block text-xs font-semibold text-slate-200"
+                  >
+                    {isUr ? 'Skills / Maharat (1 ya zyada)' : 'Skills / Specialty (1 or more)'}
+                  </label>
+                  <span className="text-[11px] font-bold text-slate-400 tabular-nums">
+                    {newWorkerSpecialty.length}/{SPECIALTY_MAX_LENGTH}
+                  </span>
+                </div>
                 <input
                   id="modal-worker-specialty"
                   type="text"
+                  maxLength={SPECIALTY_MAX_LENGTH}
                   value={newWorkerSpecialty}
                   onChange={(e) => setNewWorkerSpecialty(e.target.value)}
-                  placeholder={isUr ? 'maslan, Solar Safai' : 'e.g., Solar'}
+                  placeholder={isUr ? 'maslan, Handyman, Solar' : 'e.g., Handyman, Solar'}
                   className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#D4AF37]/30 bg-[#131620] text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#D4AF37]"
                   required
                 />
                 <div className="mt-2 flex flex-wrap gap-1.5">
-                  {SPECIALTY_PRESETS.map((preset) => (
-                    <button
-                      key={preset.value}
-                      type="button"
-                      onClick={() => setNewWorkerSpecialty(preset.value)}
-                      className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium cursor-pointer transition-colors ${
-                        newWorkerSpecialty === preset.value
-                          ? 'bg-[#D4AF37] border-[#D4AF37] text-[#06070A]'
-                          : 'bg-[#131620] border-[#D4AF37]/25 text-slate-300 hover:border-[#D4AF37]'
-                      }`}
-                    >
-                      {isUr ? preset.labelUr : preset.labelEn}
-                    </button>
-                  ))}
+                  {ACTIVE_CANONICAL_SKILLS.map((skill: CanonicalSkill) => {
+                    const selected = parseSkills(newWorkerSpecialty);
+                    const checked = selected.includes(skill);
+                    const meta = CANONICAL_SKILL_LABELS[skill];
+                    return (
+                      <label
+                        key={skill}
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-colors ${
+                          checked
+                            ? 'bg-[#D4AF37] border-[#D4AF37] text-[#06070A]'
+                            : 'bg-[#131620] border-[#D4AF37]/25 text-slate-300 hover:border-[#D4AF37]'
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => {
+                            const next = checked
+                              ? selected.filter((s) => s !== skill)
+                              : [...selected, skill];
+                            setNewWorkerSpecialty(serializeSkills(next));
+                          }}
+                          className="w-3.5 h-3.5 accent-[#06070A] cursor-pointer"
+                        />
+                        <span>{isUr ? meta.ur : meta.en}</span>
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 

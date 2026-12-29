@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import {
   AlertCircle,
@@ -33,16 +33,26 @@ import {
   validateCnicImageFile,
   WorkerPhotoKind,
 } from '../services/storageService';
-import { LanguageMode, ProviderSpecialty, UserProfile, WorkerProfile } from '../types';
+import { LanguageMode, UserProfile, WorkerProfile } from '../types';
 import { CUSTOM_BOOKING_AREA_MAX_LENGTH, HANDYMAN_ADDRESS_AREA_OPTIONS } from '../types/jobs';
 import { setStoredActiveRole } from '../utils/authSession';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
+import {
+  ACTIVE_CANONICAL_SKILLS,
+  ALL_CANONICAL_SKILLS,
+  CANONICAL_SKILL_LABELS,
+  CanonicalSkill,
+  OPTIONAL_COMING_SOON_SKILLS,
+  parseSkills,
+  serializeSkills,
+  SPECIALTY_MAX_LENGTH,
+} from '../utils/skills';
 import { playErrorBeep } from '../utils/sound';
 
 export interface ProviderDraft {
   name: string;
   phone: string;
-  specialty: ProviderSpecialty;
+  specialty: string;
   area: string;
   cnicNumber: string;
   payoutWallet: string;
@@ -77,44 +87,13 @@ interface ProviderRegistrationModalProps {
   onCancelUnauthenticatedSubmit?: () => void;
 }
 
-const SPECIALTIES_EN: { id: ProviderSpecialty; label: string; subtitle: string }[] = [
-  { id: 'Handyman', label: 'Handyman & Home Services', subtitle: 'AC, Plumbing, Electrician & more' },
-  { id: 'Solar', label: 'Solar Service', subtitle: 'Solar panel wash & check' },
-  { id: 'Rentals', label: 'Wedding Dress & Jewellery Rental', subtitle: 'Bridal, Groom & 1 Carat Gold Plated Look' },
-  { id: 'Car Wash', label: 'Mobile Car Wash', subtitle: 'Doorstep foam & deep wash' },
-  { id: 'Courier', label: 'City Courier', subtitle: 'Same-day Lahore delivery' },
+const SKILL_OPTIONS: CanonicalSkill[] = [
+  ...ACTIVE_CANONICAL_SKILLS,
+  ...OPTIONAL_COMING_SOON_SKILLS,
 ];
 
-const SPECIALTIES_UR: { id: ProviderSpecialty; label: string; subtitle: string }[] = [
-  { id: 'Handyman', label: 'Handyman aur Ghar Ke Kaam', subtitle: 'AC, Plumbing, Electrician aur mazeed' },
-  { id: 'Solar', label: 'Solar Safai', subtitle: 'Solar plates ki dhulai aur jaanch' },
-  { id: 'Rentals', label: 'Shadi Jora aur Jewellery Kiraya', subtitle: 'Bridal, Groom aur 1 Carat Gold Plated Look' },
-  { id: 'Car Wash', label: 'Ghar Pe Gari Dhulai', subtitle: 'Ghar par jhaag aur gehri dhulai' },
-  { id: 'Courier', label: 'Shehar Courier', subtitle: 'Usi din Lahore mein delivery' },
-];
-
-function inferSpecialty(raw?: string): ProviderSpecialty | '' {
-  const s = (raw || '').trim().toLowerCase();
-  if (!s) return '';
-  if (s.includes('car') || s.includes('wash') || s.includes('gari')) return 'Car Wash';
-  if (s.includes('rental') || s.includes('kiraye') || s.includes('wedding')) return 'Rentals';
-  if (s.includes('courier')) return 'Courier';
-  if (s.includes('solar')) return 'Solar';
-  if (
-    s.includes('handyman') ||
-    s.includes('ac') ||
-    s.includes('plumb') ||
-    s.includes('electr') ||
-    s.includes('carpenter') ||
-    s.includes('paint') ||
-    s.includes('appliance') ||
-    s.includes('clean') ||
-    s.includes('pest') ||
-    s.includes('repair')
-  ) {
-    return 'Handyman';
-  }
-  return '';
+function formatSkillsForDraft(raw?: string): CanonicalSkill[] {
+  return parseSkills(raw).filter((s) => ALL_CANONICAL_SKILLS.includes(s));
 }
 
 function formatCnicInput(raw: string): string {
@@ -214,7 +193,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   onCancelUnauthenticatedSubmit,
 }) => {
   const isUr = language === 'ur';
-  const specialties = SPECIALTIES_EN;
   const requiredError = 'Yeh khana bharna zaroori hai.';
   const cnicLengthError = 'CNIC 13 hindson ka hona chahiye.';
   const mobileFormatError = 'Number 11 hindson ka hona chahiye aur 03 se shuru ho.';
@@ -234,9 +212,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const [payoutWallet, setPayoutWallet] = useState(
     existingApplication?.payoutWallet ? formatPkMobileInput(existingApplication.payoutWallet) : ''
   );
-  const [specialty, setSpecialty] = useState<ProviderSpecialty | ''>(() =>
-    inferSpecialty(existingApplication?.specialty)
+  const [selectedSkills, setSelectedSkills] = useState<CanonicalSkill[]>(() =>
+    formatSkillsForDraft(existingApplication?.specialty)
   );
+  const specialty = useMemo(() => serializeSkills(selectedSkills), [selectedSkills]);
   const initialAreaSplit = splitSavedArea(existingApplication?.area);
   const [area, setArea] = useState<string>(initialAreaSplit.area);
   const [customArea, setCustomArea] = useState<string>(initialAreaSplit.customArea);
@@ -415,7 +394,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       setPayoutWallet(
         preservedDraft.payoutWallet ? formatPkMobileInput(preservedDraft.payoutWallet) : ''
       );
-      setSpecialty(preservedDraft.specialty || '');
+      setSelectedSkills(formatSkillsForDraft(preservedDraft.specialty));
       const draftAreaSplit = splitSavedArea(preservedDraft.area);
       setArea(draftAreaSplit.area);
       setCustomArea(draftAreaSplit.customArea);
@@ -466,7 +445,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
           ? formatPkMobileInput(existingApplication.payoutWallet)
           : ''
       );
-      setSpecialty(inferSpecialty(existingApplication.specialty));
+      setSelectedSkills(formatSkillsForDraft(existingApplication.specialty));
       const existingAreaSplit = splitSavedArea(existingApplication.area);
       setArea(existingAreaSplit.area);
       setCustomArea(existingAreaSplit.customArea);
@@ -481,7 +460,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       setPhone(user?.phone ? formatPkMobileInput(user.phone) : '');
       setCnicNumber('');
       setPayoutWallet('');
-      setSpecialty('');
+      setSelectedSkills([]);
       setArea('');
       setCustomArea('');
       setCnicFrontUrl('');
@@ -908,8 +887,14 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     if (payoutWallet.trim() && !isValidPkMobileDigits(payoutWallet)) {
       nextErrors.payoutWallet = mobileFormatError;
     }
-    if (!specialty) {
-      nextErrors.specialty = 'Pehle apni service select karein.';
+    if (selectedSkills.length === 0 || !specialty) {
+      nextErrors.specialty = isUr
+        ? 'Kam az kam ek skill select karein.'
+        : 'Please select at least one skill.';
+    } else if (selectedSkills.join(', ').length > SPECIALTY_MAX_LENGTH) {
+      nextErrors.specialty = isUr
+        ? `Skills ${SPECIALTY_MAX_LENGTH} harf se kam honi chahiye.`
+        : `Selected skills must be within ${SPECIALTY_MAX_LENGTH} characters.`;
     }
     const isOtherAreaSelected = area === OTHER_AREA_VALUE;
     const resolvedArea = isOtherAreaSelected ? customArea.trim() : area.trim();
@@ -984,7 +969,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const buildDraft = (): ProviderDraft => ({
     name: name.trim(),
     phone: phone.trim(),
-    specialty: specialty as ProviderSpecialty,
+    specialty,
     area: resolvedAreaForSave,
     cnicNumber: cnicNumber.trim(),
     payoutWallet: payoutWallet.trim(),
@@ -1249,7 +1234,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               LahoreTask Partner
             </p>
             <p className="text-xs font-semibold text-slate-300">
-              {specialty === 'Rentals'
+              {selectedSkills.length === 1 && selectedSkills[0] === 'Wedding Rental'
                 ? 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
                 : 'Customer 20% advance deta hai, 80% naqad kaam ke baad.'}
             </p>
@@ -1544,12 +1529,23 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 </div>
               </div>
 
-              {/* Select Specialty */}
+              {/* Select Skills (Multi-Select) */}
               <div id="provider-specialty-group">
-                <span className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0] mb-2">
-                  <Briefcase className="w-4 h-4 text-[#D4AF37]" />
-                  <span>Select Your Service *</span>
-                </span>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                  <span className="flex items-center gap-1.5 text-xs font-bold text-[#F4E4B0]">
+                    <Briefcase className="w-4 h-4 text-[#D4AF37]" />
+                    <span>
+                      {isUr
+                        ? 'Apni Skills Select Karein (1 ya zyada) *'
+                        : 'Select Your Skills (1 or more) *'}
+                    </span>
+                  </span>
+                  {selectedSkills.length > 0 && (
+                    <span className="text-[11px] font-bold text-slate-400 tabular-nums">
+                      {specialty.length}/{SPECIALTY_MAX_LENGTH}
+                    </span>
+                  )}
+                </div>
                 <div
                   className={`grid grid-cols-1 sm:grid-cols-2 gap-2.5 rounded-xl border p-2 transition-colors ${
                     fieldErrors.specialty
@@ -1557,33 +1553,69 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                       : 'border-transparent bg-transparent'
                   }`}
                 >
-                  {specialties.map((item) => {
-                    const active = specialty === item.id;
+                  {SKILL_OPTIONS.map((skill) => {
+                    const meta = CANONICAL_SKILL_LABELS[skill];
+                    const active = selectedSkills.includes(skill);
+                    const toggleSkill = () => {
+                      setSelectedSkills((prev) => {
+                        if (prev.includes(skill)) {
+                          return prev.filter((s) => s !== skill);
+                        }
+                        const next = [...prev, skill];
+                        if (next.join(', ').length > SPECIALTY_MAX_LENGTH) {
+                          setFieldErrors((errs) => ({
+                            ...errs,
+                            specialty: isUr
+                              ? `Skills ${SPECIALTY_MAX_LENGTH} harf se kam honi chahiye.`
+                              : `Skills must be ${SPECIALTY_MAX_LENGTH} characters or less.`,
+                          }));
+                          return prev;
+                        }
+                        return next;
+                      });
+                      if (fieldErrors.specialty) {
+                        setFieldErrors((prev) => ({ ...prev, specialty: undefined }));
+                      }
+                    };
                     return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => {
-                          setSpecialty(item.id);
-                          if (fieldErrors.specialty) {
-                            setFieldErrors((prev) => ({ ...prev, specialty: undefined }));
-                          }
-                        }}
-                        className={`h-[68px] px-4 py-2.5 rounded-xl border text-left flex flex-col justify-center overflow-hidden transition-colors cursor-pointer ${
+                      <label
+                        key={skill}
+                        className={`min-h-[68px] px-4 py-2.5 rounded-xl border text-left flex items-center gap-3 overflow-hidden transition-colors cursor-pointer ${
                           active
                             ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
                             : 'bg-[#131620] border-white/15 text-white hover:border-[#D4AF37]'
                         }`}
                       >
-                        <span className="block text-sm font-bold">{item.label}</span>
-                        <span
-                          className={`block text-xs mt-0.5 ${
-                            active ? 'text-[#09090B]/80 font-medium' : 'text-slate-400'
-                          }`}
-                        >
-                          {item.subtitle}
+                        <input
+                          type="checkbox"
+                          checked={active}
+                          onChange={toggleSkill}
+                          className="w-4 h-4 accent-[#09090B] rounded shrink-0 cursor-pointer"
+                        />
+                        <span className="min-w-0 flex-1">
+                          <span className="flex flex-wrap items-center gap-1.5 text-sm font-bold leading-snug">
+                            <span>{isUr ? meta.ur : meta.en}</span>
+                            {meta.comingSoon && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  active
+                                    ? 'bg-[#09090B]/15 text-[#09090B]'
+                                    : 'bg-amber-950/70 text-amber-300 border border-amber-500/35'
+                                }`}
+                              >
+                                {isUr ? 'Jald Aa Raha Hai' : 'Coming Soon'}
+                              </span>
+                            )}
+                          </span>
+                          <span
+                            className={`block text-xs mt-0.5 ${
+                              active ? 'text-[#09090B]/80 font-medium' : 'text-slate-400'
+                            }`}
+                          >
+                            {isUr ? meta.subtitleUr : meta.subtitleEn}
+                          </span>
                         </span>
-                      </button>
+                      </label>
                     );
                   })}
                 </div>
@@ -1592,15 +1624,15 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     {fieldErrors.specialty}
                   </p>
                 )}
-                {specialty && (
+                {selectedSkills.length > 0 && (
                   <div className="mt-2.5 rounded-xl bg-[#131620] border border-[#D4AF37]/40 px-3.5 py-2.5 flex items-center gap-2 text-xs font-bold text-[#F4E4B0]">
                     <Wallet className="w-4 h-4 text-[#D4AF37] shrink-0" />
-                  <span className="font-normal">
-                    {specialty === 'Rentals'
-                      ? 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
-                      : 'Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain.'}
-                  </span>
-                </div>
+                    <span className="font-normal">
+                      {selectedSkills.length === 1 && selectedSkills[0] === 'Wedding Rental'
+                        ? 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
+                        : 'Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain.'}
+                    </span>
+                  </div>
                 )}
               </div>
 

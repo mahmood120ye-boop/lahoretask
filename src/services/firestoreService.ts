@@ -38,6 +38,11 @@ import {
   isTestPartnerContext,
 } from '../utils/workerMatching';
 import {
+  jobSkillForCategory,
+  partnerHasSkill,
+  SPECIALTY_MAX_LENGTH,
+} from '../utils/skills';
+import {
   ActiveWorkerOption,
   BookedSlotRecord,
   BookingRecord,
@@ -134,34 +139,9 @@ export function matchesCategorySpecialty(
   specialty: string | undefined,
   categoryId: CategoryId
 ): boolean {
-  const s = (specialty || '').trim().toLowerCase();
+  const s = (specialty || '').trim();
   if (!s) return false;
-  switch (categoryId) {
-    case 'solar':
-      return s.includes('solar');
-    case 'carwash':
-      return s.includes('car') || s.includes('wash') || s.includes('gari');
-    case 'rentals':
-      return s.includes('rental') || s.includes('wedding') || s.includes('tool') || s.includes('kiraye');
-    case 'courier':
-      return s.includes('courier') || s.includes('delivery');
-    case 'handyman':
-      return (
-        s.includes('handyman') ||
-        s.includes('ac') ||
-        s.includes('plumb') ||
-        s.includes('electr') ||
-        s.includes('carpenter') ||
-        s.includes('paint') ||
-        s.includes('appliance') ||
-        s.includes('clean') ||
-        s.includes('pest') ||
-        s.includes('repair') ||
-        s.includes('home')
-      );
-    default:
-      return false;
-  }
+  return partnerHasSkill(s, jobSkillForCategory(categoryId));
 }
 
 export function matchesWorkerArea(
@@ -1779,6 +1759,41 @@ export async function updateWorkerAdminNotes(
       adminNotes: clampString(adminNotes, 500),
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function updatePartnerSpecialtySkills(
+  uid: string,
+  nextSpecialty: string
+): Promise<string> {
+  const cleanUid = uid.trim();
+  if (!cleanUid) throw new Error('Invalid partner UID.');
+  const cleanSpecialty = nextSpecialty.trim();
+  if (!cleanSpecialty) {
+    throw new Error('Please select at least one skill.');
+  }
+  if (cleanSpecialty.length > SPECIALTY_MAX_LENGTH) {
+    throw new Error(`Specialty must be ${SPECIALTY_MAX_LENGTH} characters or less.`);
+  }
+  const path = `workers/${cleanUid}`;
+  try {
+    const batch = writeBatch(db);
+    batch.update(doc(db, 'workers', cleanUid), {
+      specialty: cleanSpecialty,
+      updatedAt: serverTimestamp(),
+    });
+    const activeRef = doc(db, 'activeWorkers', cleanUid);
+    const activeSnap = await getDoc(activeRef);
+    if (activeSnap.exists()) {
+      batch.update(activeRef, {
+        specialty: cleanSpecialty,
+        updatedAt: serverTimestamp(),
+      });
+    }
+    await batch.commit();
+    return cleanSpecialty;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

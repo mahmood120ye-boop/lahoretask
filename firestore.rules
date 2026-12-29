@@ -1819,5 +1819,26 @@ service cloud.firestore {
         allow delete: if isAdmin() && isValidId(messageId);
       }
     }
+
+    // Multi-skill self-update: verified partner can update ONLY specialty + updatedAt on their own doc
+    match /workers/{workerId} {
+      allow update: if request.auth != null
+        && request.auth.uid == workerId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['specialty', 'updatedAt'])
+        && request.resource.data.specialty is string
+        && request.resource.data.specialty.size() >= 1
+        && request.resource.data.specialty.size() <= 80
+        && request.resource.data.updatedAt == request.time;
+    }
+
+    match /activeWorkers/{workerId} {
+      allow update: if request.auth != null
+        && request.auth.uid == workerId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['specialty', 'updatedAt'])
+        && request.resource.data.specialty is string
+        && request.resource.data.specialty.size() >= 1
+        && request.resource.data.specialty.size() <= 80
+        && request.resource.data.updatedAt == request.time;
+    }
   }
 }

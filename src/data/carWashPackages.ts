@@ -109,7 +109,7 @@ export function buildCarWashJobPayloadFields(input: {
   carTypeId: CarWashCarTypeId;
   customerNotes?: string;
 }): {
-  subCategoryId: CarWashPackageId;
+  subCategoryId: string;
   subCategoryTitle: string;
   issueTitle: string;
   issueDescription: string;
@@ -118,6 +118,8 @@ export function buildCarWashJobPayloadFields(input: {
   const pkg = getCarWashPackage(input.packageId) || CAR_WASH_PACKAGES[0];
   const carType = getCarWashCarType(input.carTypeId) || CAR_WASH_CAR_TYPES[0];
   const { basePrice, surcharge, totalPrice } = computeCarWashTotal(pkg.id, carType.id);
+  const shortPkgSlug = pkg.id.replace('carwash-', '');
+  const subCategoryId = `carwash_${shortPkgSlug}_${carType.id}`;
   const priceBreakdown =
     surcharge > 0
       ? `${formatPKR(totalPrice)} (${formatPKR(basePrice)} + ${formatPKR(surcharge)} SUV/Van)`
@@ -134,9 +136,9 @@ export function buildCarWashJobPayloadFields(input: {
     lines.push(`Customer Notes: ${cleanNote}`);
   }
   return {
-    subCategoryId: pkg.id,
+    subCategoryId,
     subCategoryTitle: `${pkg.nameEn} (${carType.labelEn})`.slice(0, 80),
-    issueTitle: `${pkg.nameEn} · ${carType.labelEn} · ${formatPKR(totalPrice)}`.slice(0, 120),
+    issueTitle: `Mobile Car Wash – ${pkg.nameEn} (${carType.labelEn})`.slice(0, 120),
     issueDescription: lines.join('\n').slice(0, 1000),
     totalPrice,
   };
@@ -168,19 +170,37 @@ export function parseCarWashJobSummary(job: {
 }): ParsedCarWashJobSummary | null {
   if (job.categoryId !== 'carwash') return null;
 
+  const subIdLower = String(job.subCategoryId || '').toLowerCase();
   const desc = job.issueDescription || '';
-  const pkgFromId = getCarWashPackage(job.subCategoryId);
+  const pkgFromId =
+    getCarWashPackage(job.subCategoryId) ||
+    (subIdLower.includes('premium')
+      ? CAR_WASH_PACKAGES[2]
+      : subIdLower.includes('full')
+      ? CAR_WASH_PACKAGES[1]
+      : subIdLower.includes('foam')
+      ? CAR_WASH_PACKAGES[0]
+      : undefined);
   const pkgLineMatch = desc.match(/^Package:\s*(.+)$/im);
   const pkgFromLine = pkgLineMatch
     ? CAR_WASH_PACKAGES.find(
         (p) => p.nameEn.toLowerCase() === pkgLineMatch[1].trim().toLowerCase()
       )
     : undefined;
-  const pkg = pkgFromId || pkgFromLine;
+  const titleHint = String(job.subCategoryTitle || job.issueTitle || '').toLowerCase();
+  const pkgFromTitle = titleHint.includes('premium wash')
+    ? CAR_WASH_PACKAGES[2]
+    : titleHint.includes('full wash')
+    ? CAR_WASH_PACKAGES[1]
+    : titleHint.includes('foam wash')
+    ? CAR_WASH_PACKAGES[0]
+    : undefined;
+  const pkg = pkgFromId || pkgFromLine || pkgFromTitle;
   if (!pkg) return null;
 
   const carLineMatch = desc.match(/^Car Type:\s*(.+)$/im);
   const combinedHint = [
+    subIdLower,
     carLineMatch ? carLineMatch[1] : '',
     job.subCategoryTitle || '',
     job.issueTitle || '',

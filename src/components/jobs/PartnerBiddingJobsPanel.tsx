@@ -48,6 +48,7 @@ import {
   subscribePartnerServiceJobs,
 } from '../../services/jobsService';
 import { parseCarWashJobSummary } from '../../data/carWashPackages';
+import { updatePartnerSpecialtySkills } from '../../services/firestoreService';
 import { buildOfficialWhatsappSupportUrl } from '../../services/rentalService';
 import {
   evaluateTaskAlertForWorker,
@@ -93,6 +94,12 @@ import {
   getPartnerAwaitingVerificationLabel,
   isScheduledDateBeforeTodayPK,
 } from '../../utils/i18n';
+import {
+  addSkillToSpecialty,
+  CANONICAL_SKILL_LABELS,
+  jobSkillForCategory,
+  partnerHasSkill,
+} from '../../utils/skills';
 
 export type PartnerTabMode = 'new_tasks' | 'my_bids' | 'my_jobs' | 'completed';
 
@@ -124,6 +131,7 @@ interface PartnerBiddingJobsPanelProps {
   onExitToCustomerApp?: () => void;
   isFirestoreApproved?: boolean;
   onRefreshApproval?: () => Promise<boolean>;
+  onWorkerSpecialtyUpdated?: (nextSpecialty: string) => void;
 }
 
 export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = ({
@@ -137,6 +145,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   onExitToCustomerApp,
   isFirestoreApproved = true,
   onRefreshApproval,
+  onWorkerSpecialtyUpdated,
 }) => {
   const isUr = language === 'ur';
   const breakdownLabels = getEscrowBreakdownLabels(language);
@@ -178,9 +187,19 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [newlyConfirmedCount, setNewlyConfirmedCount] = useState(0);
   const [carWashAcceptErrorByJob, setCarWashAcceptErrorByJob] = useState<Record<string, string>>({});
   const [carWashAcceptingId, setCarWashAcceptingId] = useState<string | null>(null);
+  const [newTasksSubTab, setNewTasksSubTab] = useState<'my_jobs' | 'other_jobs'>('my_jobs');
+  const [localSpecialtyOverride, setLocalSpecialtyOverride] = useState<string | null>(null);
+  const [addingSkillJobId, setAddingSkillJobId] = useState<string | null>(null);
+  const [skillAddErrorByJob, setSkillAddErrorByJob] = useState<Record<string, string>>({});
   const [expandedJobIds, setExpandedJobIds] = useState<Record<string, boolean>>({});
   const pushedDetailKeysRef = useRef<Set<string>>(new Set());
   const previewUrlsRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    setLocalSpecialtyOverride(null);
+  }, [workerProfile?.specialty]);
+
+  const effectiveSpecialty = localSpecialtyOverride ?? workerProfile?.specialty ?? '';
 
   const [chatUnreadByJob, setChatUnreadByJob] = useState<Record<string, JobChatUnreadSummary>>({});
 
@@ -284,17 +303,10 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     (myBidsByJob[job.jobId]?.length || 0) > 0 ||
     (Boolean(job.referenceCode) && (myBidsByJob[job.referenceCode]?.length || 0) > 0);
 
-  const openJobs = useMemo(
+  const allEligibleOpenJobs = useMemo(
     () =>
       allPartnerJobs.filter((j) => {
         if (!isVerified) return false;
-        const skillMatch = doesWorkerSkillMatchJob(
-          workerProfile?.specialty,
-          j.subCategoryId,
-          j.categoryId
-        );
-        if (!skillMatch) return false;
-
         if (hasPartnerAlreadyBid(j)) return false;
         if ((j.acceptedPartnerUid && j.acceptedPartnerUid !== partnerUid) || (j.workerId && j.workerId !== partnerUid)) {
           return false;
@@ -319,7 +331,23 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         }
         return isOpenForBidsStatus(j.status) || isRateSentStatus(j.status);
       }),
-    [allPartnerJobs, myBidsByJob, partnerUid, isVerified, workerProfile?.specialty, timeTick]
+    [allPartnerJobs, myBidsByJob, partnerUid, isVerified, timeTick]
+  );
+
+  const openJobs = useMemo(
+    () =>
+      allEligibleOpenJobs.filter((j) =>
+        partnerHasSkill(effectiveSpecialty, jobSkillForCategory(j.categoryId))
+      ),
+    [allEligibleOpenJobs, effectiveSpecialty]
+  );
+
+  const otherSkillOpenJobs = useMemo(
+    () =>
+      allEligibleOpenJobs.filter(
+        (j) => !partnerHasSkill(effectiveSpecialty, jobSkillForCategory(j.categoryId))
+      ),
+    [allEligibleOpenJobs, effectiveSpecialty]
   );
 
   const isSettledOrConfirmedStatus = (job?: ServiceJobRequest): boolean => {
@@ -721,7 +749,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         if (!alreadyAlertedAt) {
           const decision = evaluateTaskAlertForWorker(
             job,
-            workerProfile?.specialty,
+            effectiveSpecialty,
             workerProfile?.area,
             nowMs
           );
@@ -767,7 +795,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       evaluateAlerts();
     }, 30000);
     return () => window.clearInterval(timer);
-  }, [openJobs, isVerified, workerProfile?.specialty, workerProfile?.area, isUr]);
+  }, [openJobs, isVerified, effectiveSpecialty, workerProfile?.area, isUr]);
 
   // Unlock private address & customer phone ONLY for the assigned partner AFTER payment is verified
   useEffect(() => {
@@ -801,6 +829,62 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const sortedOpenJobs = useMemo(() => {
     return [...openJobs].sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
   }, [openJobs]);
+
+  const sortedOtherOpenJobs = useMemo(() => {
+    return [...otherSkillOpenJobs].sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+  }, [otherSkillOpenJobs]);
+
+  const handleAddSkillForJob = async (job: ServiceJobRequest) => {
+    if (addingSkillJobId) return;
+    const jobSkill = jobSkillForCategory(job.categoryId);
+    const prevSpecialty = effectiveSpecialty;
+    const result = addSkillToSpecialty(prevSpecialty, jobSkill);
+    if (result.ok === false) {
+      setSkillAddErrorByJob((prev) => ({
+        ...prev,
+        [job.jobId]: isUr ? result.errorUr : result.errorEn,
+      }));
+      return;
+    }
+    if (result.alreadyPresent) {
+      setLocalSpecialtyOverride(result.nextSpecialty);
+      setNewTasksSubTab('my_jobs');
+      return;
+    }
+
+    setAddingSkillJobId(job.jobId);
+    setSkillAddErrorByJob((prev) => {
+      const next = { ...prev };
+      delete next[job.jobId];
+      return next;
+    });
+    // Optimistically update local specialty so job moves to "Mere Kaam" immediately
+    setLocalSpecialtyOverride(result.nextSpecialty);
+    try {
+      await updatePartnerSpecialtySkills(partnerUid, result.nextSpecialty);
+      onWorkerSpecialtyUpdated?.(result.nextSpecialty);
+      const skillLabel = isUr
+        ? CANONICAL_SKILL_LABELS[jobSkill].ur
+        : CANONICAL_SKILL_LABELS[jobSkill].en;
+      setInfoMsg(
+        isUr
+          ? `Skill add ho gayi: ${skillLabel}. Ab ye kaam "Mere Kaam" mein hai.`
+          : `Skill added: ${skillLabel}. This job is now in "My Jobs".`
+      );
+      setNewTasksSubTab('my_jobs');
+    } catch (err: unknown) {
+      // Revert optimistic update on failure
+      setLocalSpecialtyOverride(prevSpecialty);
+      setSkillAddErrorByJob((prev) => ({
+        ...prev,
+        [job.jobId]:
+          extractFirestoreErrorMessage(err) ||
+          (isUr ? 'Skill add nahi ho saki. Dobara koshish karein.' : 'Could not add skill. Please try again.'),
+      }));
+    } finally {
+      setAddingSkillJobId(null);
+    }
+  };
 
   const handleAcceptFixedCarWashJob = async (
     job: ServiceJobRequest,
@@ -2355,25 +2439,228 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
               </div>
             ) : isPendingLoading ? (
               renderJobsLoadingState(isUr ? 'Jobs load ho rahe hain...' : 'Loading jobs...')
-            ) : sortedOpenJobs.length === 0 ? (
-              jobsLoadError ? null : (
-                <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-8 text-center text-sm text-slate-400">
-                  {isUr
-                    ? 'Abhi koi pending kaam nahi hai. Naya kaam aate hi foran yahan show hoga.'
-                    : 'No pending customer bookings right now. Incoming requests will appear here live.'}
-                </div>
-              )
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {sortedOpenJobs.map((job) => {
-                  const skillMatch = doesWorkerSkillMatchJob(
-                    workerProfile?.specialty,
-                    job.subCategoryId,
-                    job.categoryId
-                  );
-                  const categoryLabel = getJobCategoryDisplayName(
-                    job.subCategoryId,
-                    job.subCategoryTitle,
+              <>
+                <div className="grid grid-cols-2 gap-2" role="tablist" aria-label={isUr ? 'Naye kaam ke hissay' : 'New jobs tabs'}>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={newTasksSubTab === 'my_jobs'}
+                    onClick={() => setNewTasksSubTab('my_jobs')}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                      newTasksSubTab === 'my_jobs'
+                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                        : 'bg-[#131620] border-[#D4AF37]/30 text-[#F4E4B0] hover:border-[#D4AF37]/60'
+                    }`}
+                  >
+                    <span>{isUr ? 'Mere Kaam' : 'My Jobs'}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
+                        newTasksSubTab === 'my_jobs'
+                          ? 'bg-[#09090B]/15 text-[#09090B]'
+                          : 'bg-[#D4AF37]/20 text-[#F4E4B0]'
+                      }`}
+                    >
+                      {sortedOpenJobs.length}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={newTasksSubTab === 'other_jobs'}
+                    onClick={() => setNewTasksSubTab('other_jobs')}
+                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                      newTasksSubTab === 'other_jobs'
+                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                        : 'bg-[#131620] border-[#D4AF37]/30 text-[#F4E4B0] hover:border-[#D4AF37]/60'
+                    }`}
+                  >
+                    <span>{isUr ? 'Doosre Kaam' : 'Other Jobs'}</span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
+                        newTasksSubTab === 'other_jobs'
+                          ? 'bg-[#09090B]/15 text-[#09090B]'
+                          : 'bg-white/10 text-slate-200'
+                      }`}
+                    >
+                      {sortedOtherOpenJobs.length}
+                    </span>
+                  </button>
+                </div>
+
+                {newTasksSubTab === 'other_jobs' ? (
+                  sortedOtherOpenJobs.length === 0 ? (
+                    jobsLoadError ? null : (
+                      <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-8 text-center text-sm text-slate-400">
+                        {isUr
+                          ? 'Doosri categories mein abhi koi naya kaam nahi hai.'
+                          : 'No pending jobs in other skill categories right now.'}
+                      </div>
+                    )
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {sortedOtherOpenJobs.map((job) => {
+                        const reqSkill = jobSkillForCategory(job.categoryId);
+                        const reqSkillLabel = isUr
+                          ? CANONICAL_SKILL_LABELS[reqSkill].ur
+                          : CANONICAL_SKILL_LABELS[reqSkill].en;
+                        const categoryLabel = getJobCategoryDisplayName(
+                          job.subCategoryId,
+                          job.subCategoryTitle,
+                          isUr
+                        );
+                        const postedAgo = formatTimeAgo(job.createdAt, isUr);
+                        const carWashSummary =
+                          job.categoryId === 'carwash' ? parseCarWashJobSummary(job) : null;
+                        const addErr = skillAddErrorByJob[job.jobId];
+                        const isExpanded = Boolean(expandedJobIds[`other-${job.jobId}`]);
+                        const hasDetails = Boolean(
+                          job.issueDescription || job.voiceNoteUrl || job.photos.length > 0
+                        );
+
+                        return (
+                          <article
+                            key={job.jobId}
+                            className="rounded-2xl bg-[#0B0D13] p-3.5 sm:p-4 flex flex-col justify-between gap-2.5 border border-white/15"
+                          >
+                            <div className="space-y-2">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                                    <span className="text-[#E5C76B] tabular-nums">{job.referenceCode}</span>
+                                    <span className="text-slate-600" aria-hidden="true">·</span>
+                                    <span className="text-[#D4AF37]">{categoryLabel}</span>
+                                    <span className="text-slate-600" aria-hidden="true">·</span>
+                                    <span className="px-2 py-0.5 rounded-full bg-slate-800 border border-slate-600 text-slate-200 text-[10px] font-extrabold">
+                                      {reqSkillLabel}
+                                    </span>
+                                  </div>
+                                  <h2 className="text-sm sm:text-base font-bold text-white mt-0.5 leading-snug">
+                                    {carWashSummary?.isFixedPackage
+                                      ? `${isUr ? carWashSummary.packageNameUr : carWashSummary.packageNameEn} · ${isUr ? carWashSummary.carTypeUr : carWashSummary.carTypeEn}`
+                                      : job.issueTitle}
+                                  </h2>
+                                </div>
+                                <span className="px-2 py-0.5 rounded-lg bg-[#131620] border border-[#D4AF37]/30 text-[10px] font-bold text-[#F4E4B0] inline-flex items-center gap-1 shrink-0">
+                                  <MapPin className="w-3 h-3 text-[#D4AF37]" />
+                                  {formatAreaOptionLabel(job.lahoreArea, language)}
+                                </span>
+                              </div>
+
+                              <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
+                                <span className="font-semibold text-[#F4E4B0]">
+                                  {job.customerFirstName || 'Customer'}
+                                </span>
+                                <span className="text-slate-500">·</span>
+                                <span className="inline-flex items-center gap-1 tabular-nums font-medium">
+                                  <Clock className="w-3 h-3 text-[#D4AF37]" />
+                                  {formatPreferredDateDisplay(job.preferredDate, language)} ·{' '}
+                                  {formatPreferredTimeDisplay(job.preferredTime, language)}
+                                </span>
+                                <span className="text-slate-500">· {postedAgo}</span>
+                              </div>
+
+                              {isExpanded && hasDetails && (
+                                <div className="rounded-xl bg-[#131620] border border-white/10 p-3 space-y-2.5">
+                                  {job.issueDescription && (
+                                    <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-line">
+                                      {job.issueDescription}
+                                    </p>
+                                  )}
+                                  {job.photos.length > 0 && (
+                                    <div className="flex gap-2 overflow-x-auto pb-1">
+                                      {job.photos.map((url, idx) => (
+                                        <button
+                                          key={`${job.jobId}-other-p-${idx}`}
+                                          type="button"
+                                          onClick={() =>
+                                            setLightbox({
+                                              url,
+                                              caption: `${formatAreaOptionLabel(job.lahoreArea, language)} · Photo ${idx + 1} / ${job.photos.length}`,
+                                            })
+                                          }
+                                          className="w-16 h-16 rounded-lg overflow-hidden border border-[#D4AF37]/35 shrink-0 cursor-pointer"
+                                        >
+                                          <img
+                                            src={url}
+                                            alt={`Task ${idx + 1}`}
+                                            referrerPolicy="no-referrer"
+                                            className="w-full h-full object-cover"
+                                          />
+                                        </button>
+                                      ))}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+
+                            {addErr && (
+                              <p className="text-xs font-bold text-red-200 bg-red-950/60 border border-red-500/45 rounded-lg px-3 py-1.5">
+                                {addErr}
+                              </p>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
+                              <button
+                                type="button"
+                                disabled={addingSkillJobId === job.jobId}
+                                onClick={() => void handleAddSkillForJob(job)}
+                                className="min-h-[38px] px-4 rounded-xl bg-[#1C2233] hover:bg-[#262E45] disabled:opacity-55 border border-[#D4AF37]/50 text-[#F4E4B0] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                              >
+                                {addingSkillJobId === job.jobId ? (
+                                  <Loader2 className="w-4 h-4 animate-spin text-[#D4AF37]" />
+                                ) : (
+                                  <Check className="w-4 h-4 text-[#D4AF37]" />
+                                )}
+                                <span>
+                                  {isUr ? 'Ye Skill Add Karo' : 'Add This Skill'}
+                                </span>
+                              </button>
+                              {hasDetails && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setExpandedJobIds((prev) => ({
+                                      ...prev,
+                                      [`other-${job.jobId}`]: !prev[`other-${job.jobId}`],
+                                    }))
+                                  }
+                                  className="min-h-[38px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
+                                >
+                                  {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                  <span>
+                                    {isExpanded
+                                      ? isUr
+                                        ? 'Chhupayein'
+                                        : 'Hide Details'
+                                      : isUr
+                                      ? 'Tafseel Dekhein'
+                                      : 'View Details'}
+                                  </span>
+                                </button>
+                              )}
+                            </div>
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : sortedOpenJobs.length === 0 ? (
+                  jobsLoadError ? null : (
+                    <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-8 text-center text-sm text-slate-400">
+                      {isUr
+                        ? 'Aapki skills mein abhi koi pending kaam nahi hai. Doosre Kaam tab bhi dekh sakte hain.'
+                        : 'No pending bookings in your skills right now. You can also check the Other Jobs tab.'}
+                    </div>
+                  )
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {sortedOpenJobs.map((job) => {
+                      const skillMatch = true;
+                      const categoryLabel = getJobCategoryDisplayName(
+                        job.subCategoryId,
+                        job.subCategoryTitle,
                     isUr
                   );
                   const postedAgo = formatTimeAgo(job.createdAt, isUr);
@@ -2595,6 +2882,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   );
                 })}
               </div>
+                )}
+              </>
             )}
           </div>
 
