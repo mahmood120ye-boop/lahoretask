@@ -289,6 +289,29 @@ export default function App() {
   const [handymanJobs, setHandymanJobs] = useState<ServiceJobRequest[]>([]);
   const [handymanJobsLoading, setHandymanJobsLoading] = useState(false);
   const [handymanJobsError, setHandymanJobsError] = useState('');
+  const releasedJobOverridesRef = useRef<Map<string, Partial<ServiceJobRequest>>>(new Map());
+  const applyCustomerReleaseOverrides = (list: ServiceJobRequest[]): ServiceJobRequest[] => {
+    const overrides = releasedJobOverridesRef.current;
+    if (overrides.size === 0) return list;
+    return list.map((item) => {
+      const ov = overrides.get(item.jobId);
+      if (!ov) return item;
+      const merged: ServiceJobRequest = {
+        ...item,
+        status: ov.status ?? item.status,
+        escrowStatus: ov.escrowStatus ?? item.escrowStatus,
+        customerConfirmedAt: item.customerConfirmedAt || ov.customerConfirmedAt,
+        releasedAt: item.releasedAt || ov.releasedAt,
+        customerRating:
+          typeof item.customerRating === 'number' && item.customerRating >= 1
+            ? item.customerRating
+            : ov.customerRating,
+        customerReview: item.customerReview || ov.customerReview,
+        feedbackSubmittedAt: item.feedbackSubmittedAt || ov.feedbackSubmittedAt,
+      };
+      return merged;
+    });
+  };
   const [pendingChatOffersByJob, setPendingChatOffersByJob] = useState<Record<string, number>>({});
   const [dismissedActionIds, setDismissedActionIds] = useState<string[]>(() =>
     readDismissedActionIds()
@@ -747,6 +770,7 @@ export default function App() {
         setProviderUploadError('');
         setFirestoreBannerError('');
         setBookings([]);
+        releasedJobOverridesRef.current.clear();
         setHandymanJobs([]);
         setHandymanJobsError('');
         setAdminBookings([]);
@@ -1158,7 +1182,7 @@ export default function App() {
     const unsubscribeHandymanJobs = subscribeCustomerServiceJobs(
       effectiveUid,
       (jobs) => {
-        setHandymanJobs(jobs);
+        setHandymanJobs(applyCustomerReleaseOverrides(jobs));
         console.info('[LahoreTask][BookingsMerge] Handyman jobs synced from Firestore', {
           customerUid: effectiveUid,
           phone: normalizedPhone || null,
@@ -1248,8 +1272,10 @@ export default function App() {
               byKey.set(dedupKey, j);
             }
           });
-          return Array.from(byKey.values()).sort((a, b) =>
-            b.createdAt > a.createdAt ? 1 : -1
+          return applyCustomerReleaseOverrides(
+            Array.from(byKey.values()).sort((a, b) =>
+              b.createdAt > a.createdAt ? 1 : -1
+            )
           );
         });
       })
@@ -1261,14 +1287,39 @@ export default function App() {
     };
   }, [authReady, uid, userPhone, activeTab]);
 
-  // Only invoked with a job already verified on the Firestore server via REST readback
   const handleHandymanJobCreated = (verifiedJob: ServiceJobRequest) => {
+    if (
+      verifiedJob.status === 'released' ||
+      verifiedJob.escrowStatus === 'released' ||
+      (typeof verifiedJob.customerRating === 'number' && verifiedJob.customerRating >= 1) ||
+      Boolean(verifiedJob.feedbackSubmittedAt)
+    ) {
+      const prevOv = releasedJobOverridesRef.current.get(verifiedJob.jobId) || {};
+      releasedJobOverridesRef.current.set(verifiedJob.jobId, {
+        ...prevOv,
+        ...(verifiedJob.status === 'released' || verifiedJob.escrowStatus === 'released'
+          ? {
+              status: 'released',
+              escrowStatus: 'released',
+              customerConfirmedAt: verifiedJob.customerConfirmedAt || prevOv.customerConfirmedAt,
+              releasedAt: verifiedJob.releasedAt || prevOv.releasedAt,
+            }
+          : {}),
+        ...(typeof verifiedJob.customerRating === 'number' && verifiedJob.customerRating >= 1
+          ? { customerRating: verifiedJob.customerRating }
+          : {}),
+        ...(verifiedJob.customerReview ? { customerReview: verifiedJob.customerReview } : {}),
+        ...(verifiedJob.feedbackSubmittedAt
+          ? { feedbackSubmittedAt: verifiedJob.feedbackSubmittedAt }
+          : {}),
+      });
+    }
     setHandymanJobs((prev) => {
       const dedupKey = verifiedJob.referenceCode || verifiedJob.jobId;
-      return [
+      return applyCustomerReleaseOverrides([
         verifiedJob,
         ...prev.filter((j) => (j.referenceCode || j.jobId) !== dedupKey),
-      ];
+      ]);
     });
     setHandymanJobsError('');
     setHandymanJobsLoading(false);

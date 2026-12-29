@@ -272,6 +272,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   const [jobRatingByJob, setJobRatingByJob] = useState<Record<string, number>>({});
   const [jobReviewByJob, setJobReviewByJob] = useState<Record<string, string>>({});
   const [ratingToast, setRatingToast] = useState<string>('');
+  const [releasedJobsMap, setReleasedJobsMap] = useState<Record<string, ServiceJobRequest>>({});
 
   useEffect(() => {
     if (!ratingToast) return;
@@ -1957,7 +1958,37 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       </div>
                     )}
 
-                    {job.status === 'completed_awaiting_release' && (
+                    {(() => {
+                      const isJobReleased =
+                        job.status === 'released' ||
+                        job.escrowStatus === 'released' ||
+                        Boolean(releasedJobsMap[job.jobId]);
+
+                      if (isJobReleased && job.status !== 'cancelled' && job.status !== 'disputed') {
+                        return (
+                          <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/45 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
+                            <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
+                              <span>
+                                {isUr
+                                  ? 'Payment Release Ho Gayi — Kaam Mukammal'
+                                  : 'Payment Released — Job Completed'}
+                              </span>
+                            </div>
+                            <button
+                              type="button"
+                              disabled
+                              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-200 text-xs font-bold cursor-not-allowed opacity-85"
+                            >
+                              {isUr ? 'Payment Release Ho Gayi' : 'Payment Released'}
+                            </button>
+                          </div>
+                        );
+                      }
+
+                      if (job.status !== 'completed_awaiting_release') return null;
+
+                      return (
                       <div className="rounded-xl bg-[#131620] border-2 border-emerald-500/50 p-4 space-y-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="text-xs font-bold text-emerald-300 inline-flex items-center gap-1.5">
@@ -1989,8 +2020,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                         <div className="flex flex-wrap gap-2">
                           <button
                             type="button"
-                            disabled={actionBusyId === job.jobId}
-                            onClick={() =>
+                            disabled={actionBusyId === job.jobId || isJobReleased}
+                            onClick={() => {
+                              if (actionBusyId === job.jobId || isJobReleased) return;
                               void runHandymanAction(
                                 job.jobId,
                                 async () => {
@@ -2003,6 +2035,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                     customerConfirmedAt: nowIso,
                                     releasedAt: nowIso,
                                   };
+                                  setReleasedJobsMap((prev) => ({
+                                    ...prev,
+                                    [job.jobId]: releasedJob,
+                                  }));
                                   setLocalHandymanJobs((prev) =>
                                     prev.map((item) =>
                                       item.jobId === job.jobId ? releasedJob : item
@@ -2015,28 +2051,36 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                                 },
                                 '',
                                 job.jobId
-                              )
-                            }
-                            className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5"
+                              );
+                            }}
+                            className="min-h-[42px] px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-55 disabled:cursor-not-allowed text-white text-xs font-extrabold cursor-pointer inline-flex items-center gap-1.5"
                           >
                             {actionBusyId === job.jobId && (
                               <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             )}
                             <span>
-                              {isUr ? 'Tasdeeq Karein aur Payment Release Karein' : 'Confirm & Release Payment'}
+                              {actionBusyId === job.jobId
+                                ? isUr
+                                  ? 'Release Ho Raha Hai...'
+                                  : 'Releasing...'
+                                : isUr
+                                ? 'Tasdeeq Karein aur Payment Release Karein'
+                                : 'Confirm & Release Payment'}
                             </span>
                           </button>
                           <button
                             type="button"
+                            disabled={actionBusyId === job.jobId}
                             onClick={() => setShowDisputeJobId(job.jobId)}
-                            className="min-h-[42px] px-4 py-2 rounded-xl bg-red-600/20 border border-red-500/45 text-red-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                            className="min-h-[42px] px-4 py-2 rounded-xl bg-red-600/20 border border-red-500/45 text-red-200 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                           >
                             <AlertTriangle className="w-4 h-4" />
                             <span>{isUr ? 'Shikayat Darj Karein' : 'Raise Dispute (Support)'}</span>
                           </button>
                         </div>
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {showDisputeJobId === job.jobId && job.status !== 'disputed' && (
                       <div className="rounded-xl bg-red-950/40 border border-red-500/45 p-3.5 space-y-2">
@@ -3465,10 +3509,34 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
             : null
         }
         language={language}
-        onClose={() => setReleaseSuccessJob(null)}
+        onClose={() => {
+          const closingJob = releaseSuccessJob
+            ? releasedJobsMap[releaseSuccessJob.jobId] ||
+              handymanJobs.find((j) => j.jobId === releaseSuccessJob.jobId) ||
+              releaseSuccessJob
+            : null;
+          if (closingJob && (closingJob.status === 'released' || closingJob.escrowStatus === 'released' || releasedJobsMap[closingJob.jobId])) {
+            const releasedState: ServiceJobRequest = {
+              ...closingJob,
+              status: 'released',
+              escrowStatus: 'released',
+            };
+            setReleasedJobsMap((prev) => ({
+              ...prev,
+              [releasedState.jobId]: releasedState,
+            }));
+            setLocalHandymanJobs((prev) =>
+              prev.map((item) => (item.jobId === releasedState.jobId ? releasedState : item))
+            );
+            onHandymanJobUpdated?.(releasedState);
+          }
+          setReleaseSuccessJob(null);
+        }}
         onRated={(jobId, rating, review, submittedAt) => {
           const current =
-            handymanJobs.find((j) => j.jobId === jobId) || releaseSuccessJob;
+            releasedJobsMap[jobId] ||
+            handymanJobs.find((j) => j.jobId === jobId) ||
+            releaseSuccessJob;
           if (current) {
             const ratedJob: ServiceJobRequest = {
               ...current,
@@ -3478,6 +3546,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
               customerReview: review,
               feedbackSubmittedAt: submittedAt,
             };
+            setReleasedJobsMap((prev) => ({
+              ...prev,
+              [jobId]: ratedJob,
+            }));
             setLocalHandymanJobs((prev) =>
               prev.map((item) => (item.jobId === jobId ? ratedJob : item))
             );
@@ -3487,8 +3559,6 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
             ? 'Shukriya! Aap ki rating jama ho gayi.'
             : 'Thank you! Your rating has been submitted.';
           setActionInfoMsg(successMsg);
-          setRatingToast(successMsg);
-          setReleaseSuccessJob(null);
         }}
       />
 

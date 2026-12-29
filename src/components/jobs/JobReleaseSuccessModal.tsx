@@ -25,6 +25,8 @@ export const JobReleaseSuccessModal: React.FC<JobReleaseSuccessModalProps> = ({
   const [review, setReview] = useState<string>('');
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string>('');
+  const [showThankYou, setShowThankYou] = useState<boolean>(false);
+  const [submittedStarsCount, setSubmittedStarsCount] = useState<number>(0);
   const openedJobIdRef = useRef<string | null>(null);
 
   const isAlreadyRated = Boolean(
@@ -42,24 +44,26 @@ export const JobReleaseSuccessModal: React.FC<JobReleaseSuccessModalProps> = ({
     setReview('');
     setSubmitting(false);
     setErrorMsg('');
+    setShowThankYou(false);
+    setSubmittedStarsCount(0);
   }, [job?.jobId]);
 
   useEffect(() => {
-    if (job && isAlreadyRated && !submitting) {
+    if (job && isAlreadyRated && !submitting && !showThankYou) {
       onClose();
     }
-  }, [job, isAlreadyRated, submitting, onClose]);
+  }, [job, isAlreadyRated, submitting, showThankYou, onClose]);
 
   useEffect(() => {
-    if (!job || isAlreadyRated) return;
+    if (!job || (isAlreadyRated && !showThankYou)) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [job, isAlreadyRated]);
+  }, [job, isAlreadyRated, showThankYou]);
 
-  if (!job || isAlreadyRated) return null;
+  if (!job || (isAlreadyRated && !showThankYou)) return null;
 
   const partnerName =
     (job.workerName || job.acceptedPartnerName || job.partnerName || '').trim() ||
@@ -81,8 +85,9 @@ export const JobReleaseSuccessModal: React.FC<JobReleaseSuccessModalProps> = ({
       setHoverStar(0);
       setReview('');
       setErrorMsg('');
+      setSubmittedStarsCount(submittedStars);
+      setShowThankYou(true);
       onRated(job.jobId, submittedStars, cleanReview, submittedAt);
-      onClose();
     } catch (err) {
       const errCode =
         typeof err === 'object' && err !== null && 'code' in err
@@ -143,12 +148,20 @@ export const JobReleaseSuccessModal: React.FC<JobReleaseSuccessModalProps> = ({
               id="job-release-success-title"
               className="text-xl sm:text-2xl font-extrabold text-white"
             >
-              {isUr
+              {showThankYou
+                ? isUr
+                  ? 'Shukriya!'
+                  : 'Thank You!'
+                : isUr
                 ? 'Kaam Kamyabi Se Mukammal Ho Gaya'
                 : 'Job Completed Successfully'}
             </h2>
             <p className="text-sm font-semibold text-[#F4E4B0]">
-              {isUr
+              {showThankYou
+                ? isUr
+                  ? 'Payment release ho gayi hai aur aap ki rating jama ho gayi.'
+                  : 'Payment has been released and your rating has been submitted.'
+                : isUr
                 ? 'Shukriya, partner ko rating dein'
                 : 'Thank you, please rate the partner'}
             </p>
@@ -158,6 +171,34 @@ export const JobReleaseSuccessModal: React.FC<JobReleaseSuccessModalProps> = ({
             </p>
           </div>
 
+          {showThankYou ? (
+            <div className="space-y-4">
+              {submittedStarsCount > 0 && (
+                <div className="rounded-2xl bg-[#131620] border border-emerald-500/35 px-4 py-3 inline-flex items-center justify-center gap-1.5">
+                  {[1, 2, 3, 4, 5].map((star) => (
+                    <Star
+                      key={star}
+                      className={`w-6 h-6 ${
+                        submittedStarsCount >= star
+                          ? 'text-[#D4AF37] fill-[#D4AF37]'
+                          : 'text-slate-600'
+                      }`}
+                    />
+                  ))}
+                  <span className="ml-1 text-sm font-extrabold text-emerald-300 tabular-nums">
+                    {submittedStarsCount}/5
+                  </span>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                className="w-full min-h-[48px] px-4 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center cursor-pointer transition-colors"
+              >
+                {isUr ? 'Mukammal' : 'Done'}
+              </button>
+            </div>
+          ) : (
           <form onSubmit={(e) => void handleSubmitRating(e)} className="space-y-4 text-left">
             <div className="rounded-2xl bg-[#131620] border border-[#D4AF37]/30 p-4 space-y-3">
               <div className="flex items-center justify-center gap-1.5">
@@ -234,6 +275,7 @@ export const JobReleaseSuccessModal: React.FC<JobReleaseSuccessModalProps> = ({
               </button>
             </div>
           </form>
+          )}
         </div>
       </div>
     </div>
