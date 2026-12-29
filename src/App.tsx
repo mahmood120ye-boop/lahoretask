@@ -268,6 +268,8 @@ export default function App() {
   const pendingHandymanDraftRef = useRef<PendingHandymanJobDraft | null>(null);
   const lastAuthUidRef = useRef<string | null>(null);
   const authReadyRef = useRef<boolean>(false);
+  const hasReceivedAuthStateRef = useRef<boolean>(false);
+  const userRef = useRef<UserProfile | null>(null);
   const didAutoRoutePartnerForUidRef = useRef<string | null>(null);
   const [workerLookupSettled, setWorkerLookupSettled] = useState(false);
   const [freshHandymanFormSignal, setFreshHandymanFormSignal] = useState(0);
@@ -390,7 +392,10 @@ export default function App() {
     authReadyRef.current = authReady;
   }, [authReady]);
   useEffect(() => {
-    if (authReady && !isAuthTransitioning) {
+    userRef.current = user;
+  }, [user]);
+  useEffect(() => {
+    if (authReady && !isAuthTransitioning && !(auth.currentUser && !user)) {
       setAuthSlowNotice(false);
       return;
     }
@@ -398,22 +403,23 @@ export default function App() {
       setAuthSlowNotice(true);
     }, 4500);
     const hardTimer = window.setTimeout(() => {
-      console.warn('[LahoreTask][Auth] Watchdog released stuck loading screen after 8s');
+      // Never force-release into the Login screen while Firebase session check is still running
+      // or when a valid Firebase session (auth.currentUser) already exists.
+      if (!hasReceivedAuthStateRef.current || Boolean(auth.currentUser)) {
+        setAuthSlowNotice(true);
+        return;
+      }
+      console.warn('[LahoreTask][Auth] Watchdog released stuck loading screen after 12s');
       setIsAuthTransitioning(false);
       authReadyRef.current = true;
       setAuthReady(true);
       setAuthSlowNotice(false);
-      showQueryErrorToast(
-        language === 'ur'
-          ? 'Connection slow hai — agar login complete na ho to dobara koshish karein.'
-          : 'Connection is slow — please try again if sign-in did not finish.'
-      );
-    }, 8000);
+    }, 12000);
     return () => {
       window.clearTimeout(slowTimer);
       window.clearTimeout(hardTimer);
     };
-  }, [authReady, isAuthTransitioning, language]);
+  }, [authReady, isAuthTransitioning, user]);
   const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
   const [isAuthPromptOpen, setIsAuthPromptOpen] = useState(false);
   const [authPromptInitialMode, setAuthPromptInitialMode] = useState<
@@ -760,6 +766,7 @@ export default function App() {
 
   useEffect(() => {
     const unsubscribeAuth = onAuthStateChanged(auth, async (firebaseUser) => {
+      hasReceivedAuthStateRef.current = true;
       if (!firebaseUser) {
         setAdminAudioAuthorized(false);
         setAdminPushAuthorized(false);
@@ -819,6 +826,7 @@ export default function App() {
       // Avoid flashing "Please wait..." or wiping open booking form when tab refocus/token refresh re-emits the same user.
       if (
         authReadyRef.current &&
+        userRef.current &&
         lastAuthUidRef.current === firebaseUser.uid &&
         !pendingLoginOriginRef.current &&
         !pendingProviderDraftRef.current &&
@@ -829,6 +837,7 @@ export default function App() {
       }
       const isSameSignedInUser =
         authReadyRef.current &&
+        Boolean(userRef.current) &&
         lastAuthUidRef.current === firebaseUser.uid &&
         !pendingLoginOriginRef.current &&
         !pendingProviderDraftRef.current;
@@ -2185,38 +2194,44 @@ export default function App() {
       />
     ) : null;
 
-  if (!authReady || isAuthTransitioning) {
-    return (
-      <div className="min-h-screen bg-[#06070A] flex flex-col items-center justify-center p-6 text-white text-center">
-        <BrandLogo size="xl" className="mb-4 shadow-lg" />
-        <p className="font-display text-xl tracking-wide text-white">LahoreTask</p>
-        <div className="mt-3 flex items-center gap-2 text-sm font-medium text-[#E5C76B]">
-          <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Please wait...</span>
-        </div>
-        {authSlowNotice && (
-          <div className="mt-5 max-w-xs space-y-2.5">
-            <p className="text-xs text-slate-300">
-              {language === 'ur'
-                ? 'Connection slow hai. Aap neeche button se jaari rakh sakte hain.'
-                : 'Connection is slow. You can continue below.'}
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setIsAuthTransitioning(false);
-                authReadyRef.current = true;
-                setAuthReady(true);
-                setAuthSlowNotice(false);
-              }}
-              className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer transition-colors"
-            >
-              {language === 'ur' ? 'Jaari Rakhein' : 'Continue'}
-            </button>
-          </div>
-        )}
+  const isSessionCheckPending =
+    !authReady ||
+    isAuthTransitioning ||
+    !hasReceivedAuthStateRef.current ||
+    (Boolean(auth.currentUser) && !auth.currentUser?.isAnonymous && !user) ||
+    (isWorkerRoute && Boolean(user) && !isAdmin && !workerLookupSettled);
+
+  const renderSessionLoadingScreen = () => (
+    <div className="min-h-screen bg-[#06070A] flex flex-col items-center justify-center p-6 text-white text-center">
+      <BrandLogo size="xl" className="mb-4 shadow-lg" />
+      <p className="font-display text-xl tracking-wide text-white">LahoreTask</p>
+      <div className="mt-3 flex items-center gap-2 text-sm font-medium text-[#E5C76B]">
+        <Loader2 className="w-4 h-4 animate-spin" />
+        <span>Please wait...</span>
       </div>
-    );
+      {authSlowNotice && (
+        <div className="mt-5 max-w-xs space-y-2.5">
+          <p className="text-xs text-slate-300">
+            {language === 'ur'
+              ? 'Connection slow hai. Barah-e-karam thora intezar karein ya page reload karein.'
+              : 'Connection is slow. Please wait a moment or reload the page.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              window.location.reload();
+            }}
+            className="min-h-[40px] px-5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs font-extrabold cursor-pointer transition-colors"
+          >
+            {language === 'ur' ? 'Dobara Load Karein' : 'Reload'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  if (isSessionCheckPending) {
+    return renderSessionLoadingScreen();
   }
 
   const queryErrorToastNode = queryErrorToast ? (
@@ -2448,6 +2463,9 @@ export default function App() {
 
   if (isWorkerRoute) {
     if (!user) {
+      if (Boolean(auth.currentUser) && !auth.currentUser?.isAnonymous) {
+        return renderSessionLoadingScreen();
+      }
       if (isPrivacyOpen) {
         return (
           <div className="min-h-screen bg-[#06070A] text-white pb-24 md:pb-0">
