@@ -49,12 +49,12 @@ import {
 import { computeServiceCommissionSplit } from '../utils/commission';
 import {
   formatKarachiTime12h,
-  getFirstValidHandymanSlot,
   getKarachiDateOffset,
   HANDYMAN_TIME_SLOTS,
   isTimeSlotPassedForDate,
   validateFullHouseStreetAddress,
 } from '../utils/handymanAutoDetect';
+import { formatPreferredTimeDisplay } from '../utils/i18n';
 import { PendingHandymanJobDraft } from './HandymanFolderView';
 import { PhotoLightboxModal } from './PhotoLightboxModal';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -85,6 +85,40 @@ interface PhotoPreviewItem {
 const TIME_SLOTS_EN = HANDYMAN_TIME_SLOTS.map((s) => s.labelEn);
 const TIME_SLOTS_UR = HANDYMAN_TIME_SLOTS.map((s) => s.labelUr);
 const CAR_WASH_DRAFT_KEY = 'lahoretask_carwash_package_draft_v1';
+
+function isUrgentTimeSlotLabel(slot: string | undefined | null): boolean {
+  if (!slot) return false;
+  return slot === TIME_SLOTS_EN[0] || slot === TIME_SLOTS_UR[0];
+}
+
+function translateCarWashSlotLabel(slot: string, isUr: boolean): string {
+  const idx = HANDYMAN_TIME_SLOTS.findIndex(
+    (s) => s.labelEn === slot || s.labelUr === slot
+  );
+  if (idx >= 0) {
+    return isUr ? TIME_SLOTS_UR[idx] : TIME_SLOTS_EN[idx];
+  }
+  return slot;
+}
+
+function getFirstValidNormalCarWashSlot(
+  dateIso: string,
+  isUr: boolean,
+  nowMs: number = Date.now()
+): string | null {
+  const valid = HANDYMAN_TIME_SLOTS.find(
+    (s) =>
+      !s.isUrgent &&
+      !isTimeSlotPassedForDate(
+        dateIso,
+        isUr ? s.labelUr : s.labelEn,
+        'booking',
+        nowMs
+      )
+  );
+  if (!valid) return null;
+  return isUr ? valid.labelUr : valid.labelEn;
+}
 
 interface StoredCarWashDraft {
   carTypeId: CarWashCarTypeId;
@@ -178,7 +212,7 @@ export const CarWashPackageView: React.FC<CarWashPackageViewProps> = ({
   const todayIsoPkt = getKarachiDateOffset(0, pktNowMs);
   const tomorrowIsoPkt = getKarachiDateOffset(1, pktNowMs);
   const firstTodaySlot = useMemo(
-    () => getFirstValidHandymanSlot(todayIsoPkt, isUr, pktNowMs),
+    () => getFirstValidNormalCarWashSlot(todayIsoPkt, isUr, pktNowMs),
     [todayIsoPkt, isUr, pktNowMs]
   );
   const allTodaySlotsPassed = !firstTodaySlot;
@@ -211,8 +245,29 @@ export const CarWashPackageView: React.FC<CarWashPackageViewProps> = ({
     () => storedDraft?.customDate || getKarachiDateOffset(2, pktNowMs)
   );
   const [timeSlot, setTimeSlot] = useState<string>(() => {
-    if (storedDraft?.timeSlot) return storedDraft.timeSlot;
-    return firstTodaySlot || getFirstValidHandymanSlot(tomorrowIsoPkt, isUr, pktNowMs) || TIME_SLOTS_EN[1];
+    const initialDateIso =
+      dateChoice === 'today'
+        ? todayIsoPkt
+        : dateChoice === 'tomorrow'
+        ? tomorrowIsoPkt
+        : customDate || getKarachiDateOffset(2, pktNowMs);
+    if (storedDraft?.timeSlot) {
+      const translated = translateCarWashSlotLabel(storedDraft.timeSlot, isUr);
+      const validInList = (isUr ? TIME_SLOTS_UR : TIME_SLOTS_EN).includes(translated);
+      const urgentInvalid =
+        isUrgentTimeSlotLabel(translated) && initialDateIso !== todayIsoPkt;
+      if (
+        validInList &&
+        !urgentInvalid &&
+        !isTimeSlotPassedForDate(initialDateIso, translated, 'booking', pktNowMs)
+      ) {
+        return translated;
+      }
+    }
+    return (
+      getFirstValidNormalCarWashSlot(initialDateIso, isUr, pktNowMs) ||
+      (isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1])
+    );
   });
 
   const [photos, setPhotos] = useState<PhotoPreviewItem[]>([]);
@@ -240,12 +295,41 @@ export const CarWashPackageView: React.FC<CarWashPackageViewProps> = ({
     if (restoredDraft.area) setArea(restoredDraft.area);
     if (restoredDraft.customArea) setCustomArea(restoredDraft.customArea);
     if (restoredDraft.houseStreet) setHouseStreet(restoredDraft.houseStreet);
-    if (restoredDraft.dateChoice) setDateChoice(restoredDraft.dateChoice);
+    const nowMs = Date.now();
+    const todayIso = getKarachiDateOffset(0, nowMs);
+    const tomorrowIso = getKarachiDateOffset(1, nowMs);
+    const nextDateChoice: DateChoice =
+      restoredDraft.dateChoice === 'today' &&
+      !getFirstValidNormalCarWashSlot(todayIso, isUr, nowMs)
+        ? 'tomorrow'
+        : restoredDraft.dateChoice || dateChoice;
+    if (restoredDraft.dateChoice) setDateChoice(nextDateChoice);
     if (restoredDraft.customDate) setCustomDate(restoredDraft.customDate);
-    if (restoredDraft.timeSlot) setTimeSlot(restoredDraft.timeSlot);
+    if (restoredDraft.timeSlot) {
+      const targetDateIso =
+        nextDateChoice === 'today'
+          ? todayIso
+          : nextDateChoice === 'tomorrow'
+          ? tomorrowIso
+          : restoredDraft.customDate || customDate || getKarachiDateOffset(2, nowMs);
+      const translated = translateCarWashSlotLabel(restoredDraft.timeSlot, isUr);
+      const urgentInvalid =
+        isUrgentTimeSlotLabel(translated) && targetDateIso !== todayIso;
+      if (
+        !urgentInvalid &&
+        !isTimeSlotPassedForDate(targetDateIso, translated, 'booking', nowMs)
+      ) {
+        setTimeSlot(translated);
+      } else {
+        setTimeSlot(
+          getFirstValidNormalCarWashSlot(targetDateIso, isUr, nowMs) ||
+            (isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1])
+        );
+      }
+    }
     if (restoredDraft.pendingConfirm) setShowSummary(true);
     onClearRestoredDraft?.();
-  }, [restoredDraft, onClearRestoredDraft]);
+  }, [restoredDraft, onClearRestoredDraft, isUr, dateChoice, customDate]);
 
   const activeDateIso =
     dateChoice === 'today'
@@ -254,23 +338,48 @@ export const CarWashPackageView: React.FC<CarWashPackageViewProps> = ({
       ? tomorrowIsoPkt
       : customDate || getKarachiDateOffset(2, pktNowMs);
 
-  // Keep valid slot selected when date/time changes
+  // Keep valid slot selected when date/time/language changes without ever defaulting to Urgent
   useEffect(() => {
+    const slotList = isUr ? TIME_SLOTS_UR : TIME_SLOTS_EN;
+    const fallbackNormal =
+      getFirstValidNormalCarWashSlot(activeDateIso, isUr, pktNowMs) || slotList[1];
+
     if (dateChoice === 'today' && allTodaySlotsPassed) {
       setDateChoice('tomorrow');
-      const next = getFirstValidHandymanSlot(tomorrowIsoPkt, isUr, pktNowMs);
-      if (next) setTimeSlot(next);
+      const translated = translateCarWashSlotLabel(timeSlot, isUr);
+      if (
+        slotList.includes(translated) &&
+        !isUrgentTimeSlotLabel(translated) &&
+        !isTimeSlotPassedForDate(tomorrowIsoPkt, translated, 'booking', pktNowMs)
+      ) {
+        if (translated !== timeSlot) setTimeSlot(translated);
+      } else {
+        setTimeSlot(
+          getFirstValidNormalCarWashSlot(tomorrowIsoPkt, isUr, pktNowMs) || slotList[1]
+        );
+      }
       return;
     }
-    const slotList = isUr ? TIME_SLOTS_UR : TIME_SLOTS_EN;
-    const isUrgent = timeSlot === TIME_SLOTS_EN[0] || timeSlot === TIME_SLOTS_UR[0];
+
+    if (!slotList.includes(timeSlot)) {
+      const translated = translateCarWashSlotLabel(timeSlot, isUr);
+      if (
+        slotList.includes(translated) &&
+        !(isUrgentTimeSlotLabel(translated) && activeDateIso !== todayIsoPkt) &&
+        !isTimeSlotPassedForDate(activeDateIso, translated, 'booking', pktNowMs)
+      ) {
+        setTimeSlot(translated);
+        return;
+      }
+      setTimeSlot(fallbackNormal);
+      return;
+    }
+
     if (
-      !slotList.includes(timeSlot) ||
-      (isUrgent && activeDateIso !== todayIsoPkt) ||
+      (isUrgentTimeSlotLabel(timeSlot) && activeDateIso !== todayIsoPkt) ||
       isTimeSlotPassedForDate(activeDateIso, timeSlot, 'booking', pktNowMs)
     ) {
-      const nextValid = getFirstValidHandymanSlot(activeDateIso, isUr, pktNowMs);
-      if (nextValid) setTimeSlot(nextValid);
+      setTimeSlot(fallbackNormal);
     }
   }, [activeDateIso, allTodaySlotsPassed, dateChoice, isUr, pktNowMs, timeSlot, todayIsoPkt, tomorrowIsoPkt]);
 
@@ -439,13 +548,26 @@ export const CarWashPackageView: React.FC<CarWashPackageViewProps> = ({
         ? getKarachiDateOffset(1, nowMs)
         : customDate || getKarachiDateOffset(2, nowMs);
 
+    if (isUrgentTimeSlotLabel(timeSlot) && resolvedIsoDate !== getKarachiDateOffset(0, nowMs)) {
+      const fallbackNormal =
+        getFirstValidNormalCarWashSlot(resolvedIsoDate, isUr, nowMs) ||
+        (isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1]);
+      setTimeSlot(fallbackNormal);
+      showError(
+        isUr
+          ? 'Fori (2 ghantay) waqt sirf Aaj ke liye hai. Barah-e-karam waqt chunein.'
+          : 'Urgent (Within 2 Hours) is only available for Today. Please choose a time slot.'
+      );
+      return false;
+    }
+
     if (isTimeSlotPassedForDate(resolvedIsoDate, timeSlot, 'booking', nowMs)) {
-      const nextSameDay = getFirstValidHandymanSlot(resolvedIsoDate, isUr, nowMs);
+      const nextSameDay = getFirstValidNormalCarWashSlot(resolvedIsoDate, isUr, nowMs);
       if (nextSameDay) {
         setTimeSlot(nextSameDay);
       } else {
         setDateChoice('tomorrow');
-        const nextTomorrow = getFirstValidHandymanSlot(
+        const nextTomorrow = getFirstValidNormalCarWashSlot(
           getKarachiDateOffset(1, nowMs),
           isUr,
           nowMs
@@ -686,7 +808,8 @@ export const CarWashPackageView: React.FC<CarWashPackageViewProps> = ({
               <strong className="text-[#F4E4B0]">{isUr ? 'Naam:' : 'Name:'}</strong> {customerName.trim()}
             </p>
             <p>
-              <strong className="text-[#F4E4B0]">{isUr ? 'Waqt:' : 'Schedule:'}</strong> {dateLabel} · {timeSlot}
+              <strong className="text-[#F4E4B0]">{isUr ? 'Waqt:' : 'Schedule:'}</strong> {dateLabel} ·{' '}
+              {formatPreferredTimeDisplay(timeSlot, language)}
             </p>
             <p>
               <strong className="text-[#F4E4B0]">{isUr ? 'Pata:' : 'Address:'}</strong> {combinedAddress}

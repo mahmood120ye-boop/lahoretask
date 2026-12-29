@@ -889,9 +889,16 @@ export function getFirstValidHandymanSlot(
   isUr: boolean,
   nowMs: number = Date.now()
 ): string | null {
-  const valid = HANDYMAN_TIME_SLOTS.find(
-    (s) => !isTimeSlotPassedForDate(dateIso, isUr ? s.labelUr : s.labelEn, 'booking', nowMs)
-  );
+  const todayIso = getKarachiNow(nowMs).dateIso;
+  const valid = HANDYMAN_TIME_SLOTS.find((s) => {
+    if (s.isUrgent && dateIso !== todayIso) return false;
+    return !isTimeSlotPassedForDate(
+      dateIso,
+      isUr ? s.labelUr : s.labelEn,
+      'booking',
+      nowMs
+    );
+  });
   if (!valid) return null;
   return isUr ? valid.labelUr : valid.labelEn;
 }
