@@ -282,17 +282,90 @@ const WEEKDAY_UR_TO_EN: Record<string, string> = {
   itwar: 'Sunday',
 };
 
+const PK_TIME_ZONE = 'Asia/Karachi';
+
+function getKarachiYmd(date: Date): string {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: PK_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === 'year')?.value || '0000';
+  const month = parts.find((p) => p.type === 'month')?.value || '01';
+  const day = parts.find((p) => p.type === 'day')?.value || '01';
+  return `${year}-${month}-${day}`;
+}
+
+function getKarachiRelativeYmds(now: Date = new Date()): {
+  today: string;
+  yesterday: string;
+} {
+  const today = getKarachiYmd(now);
+  const [y, m, d] = today.split('-').map(Number);
+  const yesterdayDate = new Date(Date.UTC(y, m - 1, d, 12, 0, 0) - 24 * 60 * 60 * 1000);
+  const yesterday = yesterdayDate.toISOString().slice(0, 10);
+  return { today, yesterday };
+}
+
+function formatYmdDateText(ymd: string): string {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const safeDate = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+  return safeDate.toLocaleDateString('en-PK', {
+    timeZone: PK_TIME_ZONE,
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function parseRawDateToKarachiYmd(raw: string): string | null {
+  const trimmed = raw.trim();
+  const pureYmd = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (pureYmd) {
+    return `${pureYmd[1]}-${pureYmd[2]}-${pureYmd[3]}`;
+  }
+  const isoMatch = trimmed.match(/^\d{4}-\d{2}-\d{2}T/);
+  if (isoMatch) {
+    const parsed = new Date(trimmed);
+    if (!Number.isNaN(parsed.getTime())) {
+      return getKarachiYmd(parsed);
+    }
+  }
+  const embeddedYmd = trimmed.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+  if (embeddedYmd) {
+    return `${embeddedYmd[1]}-${embeddedYmd[2]}-${embeddedYmd[3]}`;
+  }
+  const parsed = new Date(trimmed);
+  if (!Number.isNaN(parsed.getTime()) && /\d{4}/.test(trimmed)) {
+    return getKarachiYmd(parsed);
+  }
+  return null;
+}
+
 export function formatPreferredDateDisplay(
   rawDate: string | undefined | null,
   lang: LanguageMode
 ): string {
   if (!rawDate) return '';
-  let out = rawDate.trim();
+  const trimmed = rawDate.trim();
+  const targetYmd = parseRawDateToKarachiYmd(trimmed);
+  if (targetYmd) {
+    const { today, yesterday } = getKarachiRelativeYmds();
+    if (targetYmd === today) {
+      return lang === 'ur' ? 'Aaj' : 'Today';
+    }
+    if (targetYmd === yesterday) {
+      return lang === 'ur' ? 'Kal' : 'Yesterday';
+    }
+    return formatYmdDateText(targetYmd);
+  }
+  let out = trimmed;
   if (lang === 'ur') {
     out = out
       .replace(/\bToday\b/gi, 'Aaj')
       .replace(/\bTomorrow\b/gi, 'Kal')
-      .replace(/\bYesterday\b/gi, 'Guzishta Kal')
+      .replace(/\bYesterday\b/gi, 'Kal')
       .replace(
         /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday|Mon|Tue|Wed|Thu|Fri|Sat|Sun)\b/gi,
         (m) => WEEKDAY_EN_TO_UR[m.toLowerCase()] || m
@@ -417,26 +490,32 @@ export function formatCompletedDateDisplay(
   lang: LanguageMode
 ): string {
   if (!iso) return '';
-  const date = new Date(iso);
+  const trimmed = iso.trim();
+  const pureYmd = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (pureYmd) {
+    const targetYmd = `${pureYmd[1]}-${pureYmd[2]}-${pureYmd[3]}`;
+    const { today, yesterday } = getKarachiRelativeYmds();
+    if (targetYmd === today) return lang === 'ur' ? 'Aaj' : 'Today';
+    if (targetYmd === yesterday) return lang === 'ur' ? 'Kal' : 'Yesterday';
+    return formatYmdDateText(targetYmd);
+  }
+  const date = new Date(trimmed);
   if (Number.isNaN(date.getTime())) return '';
-  const now = new Date();
-  const isSameDay = (a: Date, b: Date) =>
-    a.getFullYear() === b.getFullYear() &&
-    a.getMonth() === b.getMonth() &&
-    a.getDate() === b.getDate();
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
+  const { today, yesterday } = getKarachiRelativeYmds();
+  const targetYmd = getKarachiYmd(date);
   const timeText = date.toLocaleTimeString('en-PK', {
+    timeZone: PK_TIME_ZONE,
     hour: 'numeric',
     minute: '2-digit',
   });
-  if (isSameDay(date, now)) {
+  if (targetYmd === today) {
     return lang === 'ur' ? `Aaj, ${timeText}` : `Today, ${timeText}`;
   }
-  if (isSameDay(date, yesterday)) {
+  if (targetYmd === yesterday) {
     return lang === 'ur' ? `Kal, ${timeText}` : `Yesterday, ${timeText}`;
   }
   const dateText = date.toLocaleDateString('en-PK', {
+    timeZone: PK_TIME_ZONE,
     day: 'numeric',
     month: 'short',
     year: 'numeric',

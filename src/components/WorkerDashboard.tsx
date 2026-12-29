@@ -28,7 +28,7 @@ import {
   WorkerProgress,
 } from '../types';
 import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
-import { formatCompletedDateDisplay, getStoredLanguage } from '../utils/i18n';
+import { formatCompletedDateDisplay, formatPreferredDateDisplay, getStoredLanguage } from '../utils/i18n';
 import { doesJobMatchWorker } from '../utils/workerMatching';
 import { BrandLogo } from './BrandLogo';
 import {
@@ -914,7 +914,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                           <Calendar className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
                           <span>
                             {job.status === 'Completed' && (isUr ? 'Muqarrar Waqt: ' : 'Scheduled: ')}
-                            {job.date} · {job.timeSlot}
+                            {formatPreferredDateDisplay(job.date, language)} · {job.timeSlot}
                           </span>
                         </span>
                         <span className="inline-flex items-center gap-1">
