@@ -62,6 +62,7 @@ interface HomeViewProps {
   onHandymanJobPosted?: (job: ServiceJobRequest) => void;
   onOpenBookings?: () => void;
   freshHandymanFormSignal?: number;
+  actionRequiredSlot?: React.ReactNode;
 }
 
 interface WorkerDisplayCard {
@@ -95,6 +96,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   onHandymanJobPosted,
   onOpenBookings,
   freshHandymanFormSignal,
+  actionRequiredSlot,
 }) => {
   const isUr = language === 'ur';
   const activeCategory = SERVICE_CATEGORIES.find((c) => c.id === selectedCategoryId) || null;
@@ -660,7 +662,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // 5. SHORT MOBILE-APP HOME PAGE (No long scroll: 1. Banner, 2. 4 Services ONLY, 3. Normal Join Worker Button, 4. Trust Badges)
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-9 space-y-8 sm:space-y-10">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-9 space-y-6 sm:space-y-8">
+      {actionRequiredSlot}
       {/* 1. TOP: Priority Booking Banner + Book Now */}
       <section className="rounded-2xl p-[1px] bg-gradient-to-r from-[#D4AF37]/70 via-[#F4E4B0]/45 to-[#D4AF37]/20 shadow-[0_16px_44px_rgba(212,175,55,0.14),0_20px_48px_rgba(0,0,0,0.6)]">
         <div className="relative rounded-[15px] bg-gradient-to-r from-[#0F1422] via-[#121728] to-[#0B0D13] overflow-hidden flex flex-col sm:flex-row sm:items-stretch">

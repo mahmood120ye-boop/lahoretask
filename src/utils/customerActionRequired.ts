@@ -1,0 +1,365 @@
+import { BookingRecord, LanguageMode } from '../types';
+import {
+  isRateSentStatus,
+  ServiceJobRequest,
+} from '../types/jobs';
+import {
+  getJobCategoryDisplayName,
+  isJobTimeExpired,
+} from './handymanAutoDetect';
+import {
+  isJobAdvanceAwaitingVerification,
+  isJobEscrowConfirmed,
+  isJobOfferAcceptedAwaitingPayment,
+} from '../services/jobsService';
+
+export type CustomerActionKind =
+  | 'release_payment'
+  | 'start_otp'
+  | 'offers'
+  | 'on_the_way'
+  | 'rate';
+
+export type CustomerActionTargetModal =
+  | 'details'
+  | 'otp'
+  | 'chat_offers'
+  | 'rate';
+
+export interface CustomerActionItem {
+  id: string;
+  kind: CustomerActionKind;
+  priority: 1 | 2 | 3 | 4 | 5;
+  source: 'service_job' | 'booking';
+  targetId: string;
+  referenceCode: string;
+  serviceTitle: string;
+  partnerName?: string;
+  statusLine: string;
+  buttonLabel: string;
+  targetModal: CustomerActionTargetModal;
+  dismissible: boolean;
+  sortTimestamp: number;
+}
+
+const DISMISSED_ACTIONS_SESSION_KEY = 'lahoretask_dismissed_actions_v1';
+
+export function readDismissedActionIds(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.sessionStorage.getItem(DISMISSED_ACTIONS_SESSION_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((id): id is string => typeof id === 'string')
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveDismissedActionIds(ids: string[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(
+      DISMISSED_ACTIONS_SESSION_KEY,
+      JSON.stringify(Array.from(new Set(ids)))
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function toTimestampMs(value?: string): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+function readOptionalProgress(record: unknown): string {
+  if (!record || typeof record !== 'object') return '';
+  const val = (record as Record<string, unknown>).workerProgress;
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+export function getCustomerActionRequiredItems(params: {
+  bookings: BookingRecord[];
+  handymanJobs: ServiceJobRequest[];
+  pendingChatOffersByJob?: Record<string, number>;
+  language: LanguageMode;
+}): CustomerActionItem[] {
+  const {
+    bookings,
+    handymanJobs,
+    pendingChatOffersByJob = {},
+    language,
+  } = params;
+  const isUr = language === 'ur';
+  const items: CustomerActionItem[] = [];
+
+  for (const job of handymanJobs) {
+    const statusRaw = String(job.status || '').trim().toLowerCase();
+    const escrowRaw = String(job.escrowStatus || '').trim().toLowerCase();
+    const isCancelled = statusRaw === 'cancelled';
+    const isDisputed = statusRaw === 'disputed';
+    const isReleased = statusRaw === 'released';
+    const isCompletedAwaitingRelease = statusRaw === 'completed_awaiting_release';
+
+    if (isCancelled || isDisputed) continue;
+
+    const refCode = job.referenceCode || job.jobId;
+    const serviceTitle =
+      (job.issueTitle || '').trim() ||
+      getJobCategoryDisplayName(job.subCategoryId, job.subCategoryTitle, isUr);
+    const partnerName = (
+      job.acceptedPartnerName ||
+      job.workerName ||
+      job.partnerName ||
+      ''
+    ).trim() || undefined;
+    const sortTimestamp = toTimestampMs(
+      job.updatedAt || job.afterWorkUploadedAt || job.releasedAt || job.createdAt
+    );
+
+    // Priority 1: Work completed awaiting payment release (cannot be dismissed)
+    if (isCompletedAwaitingRelease) {
+      items.push({
+        id: `job:${job.jobId}:release_payment`,
+        kind: 'release_payment',
+        priority: 1,
+        source: 'service_job',
+        targetId: job.jobId,
+        referenceCode: refCode,
+        serviceTitle,
+        partnerName,
+        statusLine: isUr
+          ? 'Kaam mukammal ho gaya — tasdeeq karein aur payment release karein.'
+          : 'Work completed — confirm and release payment.',
+        buttonLabel: isUr ? 'Tasdeeq aur Release' : 'Confirm & Release',
+        targetModal: 'details',
+        dismissible: false,
+        sortTimestamp,
+      });
+      continue;
+    }
+
+    // Priority 2: Start OTP needed
+    // Strict rule: ONLY when payment is confirmed (escrow held_in_escrow / escrow_confirmed)
+    // AND (workerProgress = Arrived OR partner tapped Start Job / requested Start OTP).
+    // Never prompt immediately after payment verification or while On the Way / idle.
+    const isPaymentConfirmed =
+      escrowRaw === 'held_in_escrow' ||
+      statusRaw === 'escrow_confirmed' ||
+      isJobEscrowConfirmed(job);
+    const jobProgressLower = readOptionalProgress(job).toLowerCase();
+    const hasArrivedOrStartSignal =
+      jobProgressLower === 'arrived' ||
+      (statusRaw === 'in_progress' && !job.startOtpVerifiedAt) ||
+      (Boolean(job.startOtpAttempt) && !job.startOtpVerifiedAt);
+
+    if (
+      isPaymentConfirmed &&
+      !isReleased &&
+      !job.startOtpVerifiedAt &&
+      jobProgressLower !== 'on the way' &&
+      hasArrivedOrStartSignal
+    ) {
+      items.push({
+        id: `job:${job.jobId}:start_otp`,
+        kind: 'start_otp',
+        priority: 2,
+        source: 'service_job',
+        targetId: job.jobId,
+        referenceCode: refCode,
+        serviceTitle,
+        partnerName,
+        statusLine: isUr
+          ? 'Partner pahunch gaya hai — kaam shuru karne ke liye Start OTP dein.'
+          : 'Partner is ready to start — share your Start OTP.',
+        buttonLabel: isUr ? 'Start OTP Dekhein' : 'View Start OTP',
+        targetModal: 'otp',
+        dismissible: true,
+        sortTimestamp,
+      });
+      continue;
+    }
+
+    // Priority 3: New offer received / rate_sent with no acceptance yet
+    const isOfferAcceptedOrBeyond =
+      isPaymentConfirmed ||
+      isReleased ||
+      isJobOfferAcceptedAwaitingPayment(job) ||
+      isJobAdvanceAwaitingVerification(job) ||
+      statusRaw === 'bid_accepted_awaiting_escrow' ||
+      statusRaw === 'escrow_confirmed' ||
+      statusRaw === 'in_progress' ||
+      statusRaw === 'confirmed';
+
+    const pendingChatOffers = pendingChatOffersByJob[job.jobId] || 0;
+    const hasPartnerRateOffer =
+      typeof job.partnerRate === 'number' && job.partnerRate > 0;
+    const hasBids = (job.bidsCount || 0) > 0;
+    const hasOffers =
+      !isOfferAcceptedOrBeyond &&
+      !isJobTimeExpired(job) &&
+      (isRateSentStatus(job.status) ||
+        hasPartnerRateOffer ||
+        hasBids ||
+        pendingChatOffers > 0);
+
+    if (hasOffers) {
+      const offerCount = Math.max(
+        pendingChatOffers,
+        job.bidsCount || 0,
+        hasPartnerRateOffer ? 1 : 0
+      );
+      items.push({
+        id: `job:${job.jobId}:offers`,
+        kind: 'offers',
+        priority: 3,
+        source: 'service_job',
+        targetId: job.jobId,
+        referenceCode: refCode,
+        serviceTitle,
+        partnerName,
+        statusLine: isUr
+          ? offerCount > 1
+            ? `${offerCount} nayi offers aayi hain — rate check karke chun lein.`
+            : 'Nayi offer aa gayi hai — rate check karke manzoor karein.'
+          : offerCount > 1
+          ? `${offerCount} new offers received — review and choose a partner.`
+          : 'New offer received — review the rate and accept.',
+        buttonLabel: isUr ? 'Offers Dekhein' : 'View Offers',
+        targetModal: 'chat_offers',
+        dismissible: true,
+        sortTimestamp,
+      });
+      continue;
+    }
+
+    // Priority 4 (defensive check if a service job carries workerProgress = On the Way)
+    if (
+      !isReleased &&
+      !isJobTimeExpired(job) &&
+      jobProgressLower === 'on the way'
+    ) {
+      items.push({
+        id: `job:${job.jobId}:on_the_way`,
+        kind: 'on_the_way',
+        priority: 4,
+        source: 'service_job',
+        targetId: job.jobId,
+        referenceCode: refCode,
+        serviceTitle,
+        partnerName,
+        statusLine: isUr
+          ? partnerName
+            ? `${partnerName} raste mein hai.`
+            : 'Partner raste mein hai.'
+          : partnerName
+          ? `${partnerName} is on the way.`
+          : 'Your partner is on the way.',
+        buttonLabel: isUr ? 'Booking Dekhein' : 'View Booking',
+        targetModal: 'details',
+        dismissible: true,
+        sortTimestamp,
+      });
+      continue;
+    }
+
+    // Priority 5: Rating pending (job released and customerRating / feedbackSubmittedAt missing)
+    const hasJobRating =
+      (typeof job.customerRating === 'number' && job.customerRating >= 1) ||
+      Boolean(job.feedbackSubmittedAt);
+    if (isReleased && !hasJobRating) {
+      items.push({
+        id: `job:${job.jobId}:rate`,
+        kind: 'rate',
+        priority: 5,
+        source: 'service_job',
+        targetId: job.jobId,
+        referenceCode: refCode,
+        serviceTitle,
+        partnerName,
+        statusLine: isUr
+          ? 'Kaam mukammal ho gaya — partner ko apni rating dein.'
+          : 'Job completed — share a rating for your partner.',
+        buttonLabel: isUr ? 'Rating Dein' : 'Rate Now',
+        targetModal: 'rate',
+        dismissible: true,
+        sortTimestamp,
+      });
+    }
+  }
+
+  for (const booking of bookings) {
+    const statusLower = String(booking.status || '').trim().toLowerCase();
+    const refCode = booking.referenceCode || booking.id;
+    const serviceTitle = (booking.serviceName || booking.categoryName || '').trim();
+    const partnerName = (
+      booking.assignedWorker ||
+      booking.workerName ||
+      ''
+    ).trim() || undefined;
+    const sortTimestamp = toTimestampMs(
+      booking.workerUpdatedAt || booking.createdAt
+    );
+
+    // Priority 4: Partner on the way (workerProgress = On the Way)
+    if (statusLower === 'upcoming' && booking.workerProgress === 'On the Way') {
+      items.push({
+        id: `booking:${booking.id}:on_the_way`,
+        kind: 'on_the_way',
+        priority: 4,
+        source: 'booking',
+        targetId: booking.id,
+        referenceCode: refCode,
+        serviceTitle,
+        partnerName,
+        statusLine: isUr
+          ? partnerName
+            ? `${partnerName} raste mein hai.`
+            : 'Partner raste mein hai.'
+          : partnerName
+          ? `${partnerName} is on the way.`
+          : 'Your partner is on the way.',
+        buttonLabel: isUr ? 'Booking Dekhein' : 'View Booking',
+        targetModal: 'details',
+        dismissible: true,
+        sortTimestamp,
+      });
+      continue;
+    }
+
+    // Priority 5: Rating pending (booking completed and customerRating / feedbackSubmittedAt missing)
+    const hasBookingRating =
+      (typeof booking.customerRating === 'number' && booking.customerRating >= 1) ||
+      Boolean(booking.feedbackSubmittedAt);
+    if (statusLower === 'completed' && !hasBookingRating) {
+      items.push({
+        id: `booking:${booking.id}:rate`,
+        kind: 'rate',
+        priority: 5,
+        source: 'booking',
+        targetId: booking.id,
+        referenceCode: refCode,
+        serviceTitle,
+        partnerName,
+        statusLine: isUr
+          ? 'Kaam mukammal ho gaya — partner ko apni rating dein.'
+          : 'Job completed — share a rating for your partner.',
+        buttonLabel: isUr ? 'Rating Dein' : 'Rate Now',
+        targetModal: 'rate',
+        dismissible: true,
+        sortTimestamp,
+      });
+    }
+  }
+
+  items.sort((a, b) => {
+    if (a.priority !== b.priority) return a.priority - b.priority;
+    return b.sortTimestamp - a.sortTimestamp;
+  });
+
+  return items;
+}

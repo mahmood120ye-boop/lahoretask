@@ -33,6 +33,7 @@ interface NavigationProps {
   onSignOut?: () => Promise<void>;
   user: UserProfile | null;
   upcomingCount: number;
+  actionRequiredCount?: number;
   isPartner?: boolean;
   onOpenPartnerJobs?: () => void;
 }
@@ -51,6 +52,7 @@ export const TopBar: React.FC<NavigationProps> = ({
   onSignOut,
   user,
   upcomingCount,
+  actionRequiredCount = 0,
   isPartner = false,
   onOpenPartnerJobs,
 }) => {
@@ -205,10 +207,24 @@ export const TopBar: React.FC<NavigationProps> = ({
             className={`${navBtnClass(Boolean(user) && activeTab === 'bookings')} inline-flex items-center gap-1`}
           >
             <span>{isUr ? 'Booking' : 'Bookings'}</span>
-            {user && upcomingCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-full bg-[#D4AF37] text-[#09090B] text-[9px] sm:text-[10px] font-extrabold leading-none tabular-nums">
-                {upcomingCount}
+            {user && actionRequiredCount > 0 ? (
+              <span
+                data-testid="topbar-bookings-action-badge"
+                aria-label={
+                  isUr
+                    ? `${actionRequiredCount} ahem karwai baqi`
+                    : `${actionRequiredCount} pending actions`
+                }
+                className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-red-600 text-white text-[9px] sm:text-[10px] font-extrabold leading-none inline-flex items-center justify-center tabular-nums shadow-sm"
+              >
+                {actionRequiredCount}
               </span>
+            ) : (
+              user && upcomingCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-[#D4AF37] text-[#09090B] text-[9px] sm:text-[10px] font-extrabold leading-none tabular-nums">
+                  {upcomingCount}
+                </span>
+              )
             )}
           </button>
           <button
@@ -267,6 +283,7 @@ interface BottomTabBarProps {
   onClearCategory: () => void;
   onExitLogin?: () => void;
   upcomingCount: number;
+  actionRequiredCount?: number;
 }
 
 export const BottomTabBar: React.FC<BottomTabBarProps> = ({
@@ -284,6 +301,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   onClearCategory,
   onExitLogin,
   upcomingCount,
+  actionRequiredCount = 0,
 }) => {
   const isUr = language === 'ur';
   const showPartnerJobs = Boolean((isPartner || isPartnerJobsActive) && (onOpenPartnerJobs || isPartnerJobsActive));
@@ -377,10 +395,24 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
             <CalendarCheck
               className={`w-5 h-5 ${isBookingsActive ? 'stroke-[2.25]' : ''}`}
             />
-            {user && upcomingCount > 0 && (
-              <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#09090B] text-[10.5px] font-bold flex items-center justify-center tabular-nums">
-                {upcomingCount}
+            {user && actionRequiredCount > 0 ? (
+              <span
+                data-testid="bottomnav-bookings-action-badge"
+                aria-label={
+                  isUr
+                    ? `${actionRequiredCount} ahem karwai baqi`
+                    : `${actionRequiredCount} pending actions`
+                }
+                className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-red-600 text-white text-[10.5px] font-extrabold flex items-center justify-center tabular-nums shadow-sm"
+              >
+                {actionRequiredCount}
               </span>
+            ) : (
+              user && upcomingCount > 0 && (
+                <span className="absolute -top-1.5 -right-2.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#D4AF37] text-[#09090B] text-[10.5px] font-bold flex items-center justify-center tabular-nums">
+                  {upcomingCount}
+                </span>
+              )
             )}
           </div>
           <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">

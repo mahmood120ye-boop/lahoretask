@@ -7,6 +7,7 @@ import { BookingSheet } from './components/BookingSheet';
 import { BookingsView } from './components/BookingsView';
 import { BrandLogo } from './components/BrandLogo';
 import { CompleteYourProfileScreen } from './components/CompleteYourProfileScreen';
+import { CustomerActionRequiredCard } from './components/CustomerActionRequiredCard';
 import {
   clearPendingLoginBookingDraft,
   clearStoredHandymanFormDraft,
@@ -86,6 +87,7 @@ import {
   fetchCustomerServiceJobsFromServer,
   subscribeAllServiceJobsForAdmin,
   subscribeCustomerServiceJobs,
+  subscribeJobChatUnreadSummary,
 } from './services/jobsService';
 import { uploadWorkerCnicImages } from './services/storageService';
 import {
@@ -121,6 +123,12 @@ import {
   setCachedVerifiedPartnerUid,
   setStoredActiveRole,
 } from './utils/authSession';
+import {
+  CustomerActionItem,
+  getCustomerActionRequiredItems,
+  readDismissedActionIds,
+  saveDismissedActionIds,
+} from './utils/customerActionRequired';
 import { isJobTimeExpired } from './utils/handymanAutoDetect';
 import { getStoredLanguage, saveStoredLanguage } from './utils/i18n';
 
@@ -281,6 +289,16 @@ export default function App() {
   const [handymanJobs, setHandymanJobs] = useState<ServiceJobRequest[]>([]);
   const [handymanJobsLoading, setHandymanJobsLoading] = useState(false);
   const [handymanJobsError, setHandymanJobsError] = useState('');
+  const [pendingChatOffersByJob, setPendingChatOffersByJob] = useState<Record<string, number>>({});
+  const [dismissedActionIds, setDismissedActionIds] = useState<string[]>(() =>
+    readDismissedActionIds()
+  );
+  const [bookingDeepLinkAction, setBookingDeepLinkAction] = useState<{
+    nonce: number;
+    source: 'service_job' | 'booking';
+    targetId: string;
+    targetModal: 'details' | 'otp' | 'chat_offers' | 'rate';
+  } | null>(null);
 
   const [adminBookings, setAdminBookings] = useState<BookingRecord[]>([]);
   const [adminBookingsLoading, setAdminBookingsLoading] = useState(false);
@@ -1172,6 +1190,46 @@ export default function App() {
       unsubscribeHandymanJobs();
     };
   }, [authReady, uid, userPhone, isWorkerRoute, isAdmin]);
+
+  const openJobsKey = handymanJobs
+    .filter((j) => {
+      const st = String(j.status || '').trim().toLowerCase();
+      return (
+        st !== 'cancelled' &&
+        st !== 'released' &&
+        st !== 'disputed' &&
+        st !== 'completed_awaiting_release' &&
+        st !== 'in_progress' &&
+        st !== 'escrow_confirmed' &&
+        st !== 'bid_accepted_awaiting_escrow' &&
+        st !== 'confirmed' &&
+        !isJobTimeExpired(j)
+      );
+    })
+    .map((j) => j.jobId)
+    .sort()
+    .join('|');
+
+  useEffect(() => {
+    if (!authReady || !uid || isAdminRoute || isWorkerRoute || !openJobsKey) {
+      setPendingChatOffersByJob({});
+      return;
+    }
+    const jobIds = openJobsKey.split('|').filter(Boolean);
+    const unsubs = jobIds.map((jobId) =>
+      subscribeJobChatUnreadSummary(jobId, uid, (summary) => {
+        setPendingChatOffersByJob((prev) => {
+          if ((prev[jobId] || 0) === summary.pendingOffersCount) {
+            return prev;
+          }
+          return { ...prev, [jobId]: summary.pendingOffersCount };
+        });
+      })
+    );
+    return () => {
+      unsubs.forEach((u) => u());
+    };
+  }, [authReady, uid, isAdminRoute, isWorkerRoute, openJobsKey]);
 
   useEffect(() => {
     if (!authReady || !uid || (activeTab !== 'bookings' && activeTab !== 'profile')) return;
@@ -2521,6 +2579,44 @@ export default function App() {
         j.status !== 'cancelled' &&
         !isJobTimeExpired(j)
     ).length;
+  const actionRequiredItems = user
+    ? getCustomerActionRequiredItems({
+        bookings,
+        handymanJobs,
+        pendingChatOffersByJob,
+        language,
+      })
+    : [];
+  const actionRequiredCount = actionRequiredItems.length;
+  const visibleActionRequiredItems = actionRequiredItems.filter(
+    (item) => !item.dismissible || !dismissedActionIds.includes(item.id)
+  );
+  const topActionItem = visibleActionRequiredItems[0] || null;
+  const remainingActionItemsCount = Math.max(0, visibleActionRequiredItems.length - 1);
+
+  const handleDismissActionItem = (itemId: string) => {
+    setDismissedActionIds((prev) => {
+      if (prev.includes(itemId)) return prev;
+      const next = [...prev, itemId];
+      saveDismissedActionIds(next);
+      return next;
+    });
+  };
+
+  const handleOpenActionDeepLink = (item: CustomerActionItem) => {
+    setIsPrivacyOpen(false);
+    writeStoredActiveCategoryId(null);
+    setSelectedCategoryId(null);
+    setBookingDeepLinkAction({
+      nonce: Date.now(),
+      source: item.source,
+      targetId: item.targetId,
+      targetModal: item.targetModal,
+    });
+    setActiveTab('bookings');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const selectedCategoryObj = selectedCategoryId
     ? SERVICE_CATEGORIES.find((c) => c.id === selectedCategoryId) || null
     : null;
@@ -2553,6 +2649,7 @@ export default function App() {
         onSignOut={handleSignOut}
         user={user}
         upcomingCount={upcomingCount}
+        actionRequiredCount={actionRequiredCount}
         isPartner={isPartnerForNav}
         onOpenPartnerJobs={isPartnerForNav ? enterWorkerRoute : undefined}
       />
@@ -2605,6 +2702,24 @@ export default function App() {
                   setActiveTab('bookings');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                actionRequiredSlot={
+                  user && topActionItem ? (
+                    <CustomerActionRequiredCard
+                      item={topActionItem}
+                      remainingCount={remainingActionItemsCount}
+                      language={language}
+                      onPrimaryAction={handleOpenActionDeepLink}
+                      onViewAllBookings={() => {
+                        setIsPrivacyOpen(false);
+                        writeStoredActiveCategoryId(null);
+                        setSelectedCategoryId(null);
+                        setActiveTab('bookings');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      onDismiss={handleDismissActionItem}
+                    />
+                  ) : null
+                }
               />
             )}
 
@@ -2632,6 +2747,8 @@ export default function App() {
                   setActiveTab('home');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
+                deepLinkAction={bookingDeepLinkAction}
+                onDeepLinkHandled={() => setBookingDeepLinkAction(null)}
               />
             )}
 
@@ -2734,6 +2851,7 @@ export default function App() {
         onOpenSignIn={(tab) => handleOpenSignIn(tab)}
         onClearCategory={() => setSelectedCategoryId(null)}
         upcomingCount={upcomingCount}
+        actionRequiredCount={actionRequiredCount}
       />
 
       {user && bookingModal.isOpen && (

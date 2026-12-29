@@ -114,6 +114,13 @@ interface BookingsViewProps {
   onRebookService: (service: SubService, category: ServiceCategory) => void;
   onBrowseServices: () => void;
   onRequireLogin?: () => void;
+  deepLinkAction?: {
+    nonce: number;
+    source: 'service_job' | 'booking';
+    targetId: string;
+    targetModal: 'details' | 'otp' | 'chat_offers' | 'rate';
+  } | null;
+  onDeepLinkHandled?: () => void;
 }
 
 type FilterTab = 'All' | BookingStatus;
@@ -211,6 +218,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   onRebookService,
   onBrowseServices,
   onRequireLogin: _onRequireLogin = () => {},
+  deepLinkAction = null,
+  onDeepLinkHandled,
 }) => {
   const isUr = language === 'ur';
   const breakdownLabels = getEscrowBreakdownLabels(language);
@@ -439,6 +448,74 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     const timer = window.setInterval(() => setCountdownTick((n) => n + 1), 1000);
     return () => window.clearInterval(timer);
   }, [hasActiveCountdown]);
+
+  const handledDeepLinkNonceRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (!deepLinkAction || handledDeepLinkNonceRef.current === deepLinkAction.nonce) {
+      return;
+    }
+
+    if (deepLinkAction.source === 'service_job') {
+      const targetJob = handymanJobs.find((j) => j.jobId === deepLinkAction.targetId);
+      if (!targetJob) {
+        if (!handymanJobsLoading) {
+          handledDeepLinkNonceRef.current = deepLinkAction.nonce;
+          onDeepLinkHandled?.();
+        }
+        return;
+      }
+
+      handledDeepLinkNonceRef.current = deepLinkAction.nonce;
+      setFilter('All');
+      setSelectedDetailJobId(null);
+      setExpandedCardIds((prev) => ({ ...prev, [targetJob.jobId]: true }));
+
+      if (deepLinkAction.targetModal === 'chat_offers') {
+        setChatJob(targetJob);
+      } else if (
+        deepLinkAction.targetModal === 'rate' &&
+        !targetJob.customerRating &&
+        !targetJob.feedbackSubmittedAt
+      ) {
+        setReleaseSuccessJob(targetJob);
+      } else if (deepLinkAction.targetModal === 'otp' && !otpsByJob[targetJob.jobId]) {
+        fetchedOtpIdsRef.current.add(targetJob.jobId);
+        void fetchJobOtpSecrets(targetJob.jobId).then((secrets) => {
+          if (secrets) {
+            setOtpsByJob((prev) => ({ ...prev, [targetJob.jobId]: secrets }));
+          }
+        });
+      }
+
+      window.setTimeout(() => {
+        const el = document.getElementById(`customer-job-card-${targetJob.jobId}`);
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 120);
+      onDeepLinkHandled?.();
+      return;
+    }
+
+    const targetBooking = bookings.find((b) => b.id === deepLinkAction.targetId);
+    if (!targetBooking) {
+      if (!isLoading) {
+        handledDeepLinkNonceRef.current = deepLinkAction.nonce;
+        onDeepLinkHandled?.();
+      }
+      return;
+    }
+
+    handledDeepLinkNonceRef.current = deepLinkAction.nonce;
+    setFilter('All');
+    setExpandedBookingIds((prev) => ({ ...prev, [targetBooking.id]: true }));
+    window.setTimeout(() => {
+      const el = document.getElementById(`customer-booking-card-${targetBooking.id}`);
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (deepLinkAction.targetModal === 'rate') {
+        reviewRefs.current[targetBooking.id]?.focus();
+      }
+    }, 120);
+    onDeepLinkHandled?.();
+  }, [deepLinkAction, handymanJobs, bookings, handymanJobsLoading, isLoading, otpsByJob, onDeepLinkHandled]);
 
   const runHandymanAction = async (
     id: string,
@@ -2122,6 +2199,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
             return (
               <article
+                id={`customer-booking-card-${booking.id}`}
                 key={booking.id}
                 className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-3.5 sm:p-4 transition-colors hover:border-[#D4AF37]/45"
               >
