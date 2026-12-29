@@ -17,6 +17,7 @@ import {
 import {
   formatAreaOptionLabel,
   formatPKR,
+  isComingSoonCategory,
   LAHORE_AREA_OPTIONS,
   SERVICE_CATEGORIES,
 } from '../data/services';
@@ -222,12 +223,12 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
   }, [initialDefaultDate]);
 
   const fieldServiceCategories = useMemo(
-    () => SERVICE_CATEGORIES.filter((c) => c.id !== 'rentals'),
+    () => SERVICE_CATEGORIES.filter((c) => !isComingSoonCategory(c.id)),
     []
   );
 
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>(
-    initialCategory && initialCategory.id !== 'rentals'
+    initialCategory && !isComingSoonCategory(initialCategory.id)
       ? initialCategory.id
       : fieldServiceCategories[0].id
   );
@@ -235,7 +236,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     fieldServiceCategories.find((c) => c.id === selectedCategoryId) || fieldServiceCategories[0];
 
   const [selectedServiceId, setSelectedServiceId] = useState<string>(
-    initialService && initialService.categoryId !== 'rentals'
+    initialService && !isComingSoonCategory(initialService.categoryId)
       ? initialService.id
       : activeCategory.subServices[0].id
   );
@@ -544,6 +545,7 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
     : undefined;
 
   const handleCategoryChange = (catId: string) => {
+    if (isComingSoonCategory(catId)) return;
     setSelectedCategoryId(catId);
     setSelectedWorkerName('');
     setShowDuplicatePopup(false);

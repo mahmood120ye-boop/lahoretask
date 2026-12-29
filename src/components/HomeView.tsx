@@ -22,6 +22,7 @@ import {
   formatPKR,
   getServiceAreasLahore,
   HOME_HERO_BANNER_IMAGE,
+  isComingSoonCategory,
   SERVICE_CATEGORIES,
 } from '../data/services';
 import { matchesCategorySpecialty } from '../services/firestoreService';
@@ -101,6 +102,15 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const isUr = language === 'ur';
   const activeCategory = SERVICE_CATEGORIES.find((c) => c.id === selectedCategoryId) || null;
   const serviceAreasText = getServiceAreasLahore(language);
+  const [comingSoonNoticeCatId, setComingSoonNoticeCatId] = React.useState<CategoryId | null>(null);
+  const comingSoonBadgeText = isUr ? 'Jald Aa Raha Hai' : 'Coming Soon';
+  const comingSoonMessageText = isUr
+    ? 'Ye service jald launch ho rahi hai.'
+    : 'This service is launching soon.';
+
+  const showComingSoonNotice = React.useCallback((catId: CategoryId) => {
+    setComingSoonNoticeCatId(catId);
+  }, []);
 
   const workerCards: WorkerDisplayCard[] = React.useMemo(() => {
     const cards: WorkerDisplayCard[] = [];
@@ -139,6 +149,46 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
     return cards;
   }, [activeWorkers, isUr]);
+
+  // UI-only Coming Soon guard for City Courier and Wedding Dress & Jewellery Rental
+  if (activeCategory && isComingSoonCategory(activeCategory.id)) {
+    const categoryTitle = isUr ? activeCategory.romanTitle : activeCategory.name;
+    return (
+      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-10 py-8 sm:py-12">
+        <button
+          type="button"
+          onClick={() => onSelectCategory(null)}
+          className="inline-flex items-center gap-2 min-h-[44px] text-sm font-semibold text-slate-300 hover:text-[#D4AF37] mb-5 cursor-pointer transition-colors"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{isUr ? 'Home Par Wapis Jayein' : 'Back to Home'}</span>
+        </button>
+
+        <section className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/35 p-6 sm:p-8 text-center space-y-4">
+          <div className="inline-flex items-center gap-1.5 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/45 px-3.5 py-1 text-xs font-extrabold uppercase tracking-wider text-[#F4E4B0]">
+            <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
+            <span>{comingSoonBadgeText}</span>
+          </div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+            {categoryTitle}
+          </h1>
+          <p className="text-sm sm:text-base text-slate-300 max-w-md mx-auto leading-relaxed">
+            {comingSoonMessageText}
+          </p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => onSelectCategory(null)}
+              className="min-h-[44px] px-6 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>{isUr ? 'Home Par Wapis Jayein' : 'Back to Home'}</span>
+            </button>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   // 1. Unified Chat + Offer + Auto-Confirm flow for Handyman, Solar, Rentals, Car Wash
   // ONLY Courier uses dynamic weight/distance rate + nearest verified rider auto-assign
@@ -330,89 +380,135 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <p className="mt-1 text-sm text-slate-300">{serviceAreasText}</p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {workerCards.map((worker) => (
-            <article
-              key={worker.id}
-              className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/30 p-5 flex flex-col justify-between gap-4 hover:border-[#D4AF37] transition-colors"
+        {comingSoonNoticeCatId && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-xl bg-[#131620] border border-[#D4AF37]/45 px-4 py-3 flex items-center justify-between gap-3 text-sm text-[#F4E4B0]"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Clock className="w-4 h-4 text-[#D4AF37] shrink-0" />
+              <span className="font-semibold">{comingSoonMessageText}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setComingSoonNoticeCatId(null)}
+              className="text-xs font-bold text-slate-300 hover:text-white cursor-pointer shrink-0"
             >
-              <div className="space-y-4">
-                <div className="flex items-center gap-3.5">
-                  <ResilientImage
-                    src={worker.photo}
-                    alt={worker.name}
-                    className="w-14 h-14 rounded-xl object-cover border-2 border-[#D4AF37] shrink-0"
-                  />
-                  <div className="min-w-0">
-                    <h2 className="font-display text-lg font-bold text-white truncate">
-                      {worker.name}
-                    </h2>
-                    <p className="text-xs text-[#D4AF37] font-semibold truncate">
-                      {worker.specialtyLabel}
-                    </p>
-                    {worker.area && (
-                      <p className="text-[11px] text-slate-300 truncate mt-0.5 flex items-center gap-1">
-                        <MapPin className="w-3 h-3 text-[#D4AF37] shrink-0" />
-                        <span>{worker.area}</span>
+              {isUr ? 'Theek Hai' : 'OK'}
+            </button>
+          </div>
+        )}
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
+          {workerCards.map((worker) => {
+            const isWorkerComingSoon = isComingSoonCategory(worker.category.id);
+            return (
+              <article
+                key={worker.id}
+                className={`bg-[#0B0D13] rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-colors ${
+                  isWorkerComingSoon
+                    ? 'border-white/15 opacity-90'
+                    : 'border-[#D4AF37]/30 hover:border-[#D4AF37]'
+                }`}
+              >
+                <div className="space-y-4">
+                  <div className="flex items-center gap-3.5">
+                    <ResilientImage
+                      src={worker.photo}
+                      alt={worker.name}
+                      className="w-14 h-14 rounded-xl object-cover border-2 border-[#D4AF37] shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <h2 className="font-display text-lg font-bold text-white truncate">
+                        {worker.name}
+                      </h2>
+                      <p className="text-xs text-[#D4AF37] font-semibold truncate">
+                        {worker.specialtyLabel}
                       </p>
-                    )}
-                    <div className="mt-1 flex items-center gap-2 flex-wrap">
-                      <span className="inline-flex items-center gap-1 text-xs font-bold text-[#F4E4B0] tabular-nums">
-                        <Star className="w-3.5 h-3.5 fill-[#D4AF37] text-[#D4AF37]" />
-                        <span>{worker.stars}</span>
-                      </span>
-                      {worker.verified && <VerifiedBadge language={language} />}
+                      {worker.area && (
+                        <p className="text-[11px] text-slate-300 truncate mt-0.5 flex items-center gap-1">
+                          <MapPin className="w-3 h-3 text-[#D4AF37] shrink-0" />
+                          <span>{worker.area}</span>
+                        </p>
+                      )}
+                      <div className="mt-1 flex items-center gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[#F4E4B0] tabular-nums">
+                          <Star className="w-3.5 h-3.5 fill-[#D4AF37] text-[#D4AF37]" />
+                          <span>{worker.stars}</span>
+                        </span>
+                        {worker.verified && <VerifiedBadge language={language} />}
+                      </div>
                     </div>
+                  </div>
+
+                  <div className="rounded-xl bg-[#131620] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                    <span className="text-xs text-slate-300">
+                      {isWorkerComingSoon
+                        ? comingSoonBadgeText
+                        : worker.category.id !== 'courier'
+                        ? isUr
+                          ? 'Chat & Offer Rate'
+                          : 'Chat & Offer Rate'
+                        : isUr
+                        ? 'Wazan + Fasla Rate'
+                        : 'Weight & Distance Rate'}
+                    </span>
+                    {!isWorkerComingSoon && (
+                      <span className="text-base font-bold text-[#F4E4B0] tabular-nums">
+                        {isUr
+                          ? `${formatPKR(worker.category.startingPrice)} Se Shuru`
+                          : `From ${formatPKR(worker.category.startingPrice)}`}
+                      </span>
+                    )}
                   </div>
                 </div>
 
-                <div className="rounded-xl bg-[#131620] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-2">
-                  <span className="text-xs text-slate-300">
-                    {worker.category.id !== 'courier'
+                <button
+                  type="button"
+                  aria-disabled={isWorkerComingSoon || undefined}
+                  onClick={() => {
+                    if (isWorkerComingSoon) {
+                      showComingSoonNotice(worker.category.id);
+                      return;
+                    }
+                    if (worker.category.id !== 'courier') {
+                      onChangePublicPage('home');
+                      onSelectCategory(worker.category.id);
+                      return;
+                    }
+                    onBookService(
+                      worker.category.subServices[0],
+                      worker.category,
+                      worker.preselectWorkerName
+                    );
+                  }}
+                  className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
+                    isWorkerComingSoon
+                      ? 'bg-[#1A1F2E] border border-[#D4AF37]/35 text-[#F4E4B0]/90 cursor-pointer'
+                      : 'bg-[#D4AF37] hover:bg-[#E5C76B] active:scale-[0.98] text-[#09090B] cursor-pointer'
+                  }`}
+                >
+                  <span>
+                    {isWorkerComingSoon
+                      ? comingSoonBadgeText
+                      : worker.category.id !== 'courier'
                       ? isUr
-                        ? 'Chat & Offer Rate'
-                        : 'Chat & Offer Rate'
+                        ? 'Chat & Rate Lagwayein'
+                        : 'Get Rate in Chat'
                       : isUr
-                      ? 'Wazan + Fasla Rate'
-                      : 'Weight & Distance Rate'}
+                      ? 'Abhi Courier Book Karo'
+                      : 'Book Courier Now'}
                   </span>
-                  <span className="text-base font-bold text-[#F4E4B0] tabular-nums">
-                    {isUr
-                      ? `${formatPKR(worker.category.startingPrice)} Se Shuru`
-                      : `From ${formatPKR(worker.category.startingPrice)}`}
-                  </span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => {
-                  if (worker.category.id !== 'courier') {
-                    onChangePublicPage('home');
-                    onSelectCategory(worker.category.id);
-                    return;
-                  }
-                  onBookService(
-                    worker.category.subServices[0],
-                    worker.category,
-                    worker.preselectWorkerName
-                  );
-                }}
-                className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] active:scale-[0.98] text-[#09090B] text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-all"
-              >
-                <span>
-                  {worker.category.id !== 'courier'
-                    ? isUr
-                      ? 'Chat & Rate Lagwayein'
-                      : 'Get Rate in Chat'
-                    : isUr
-                    ? 'Abhi Courier Book Karo'
-                    : 'Book Courier Now'}
-                </span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </article>
-          ))}
+                  {isWorkerComingSoon ? (
+                    <Clock className="w-4 h-4 text-[#D4AF37]" />
+                  ) : (
+                    <ArrowRight className="w-4 h-4" />
+                  )}
+                </button>
+              </article>
+            );
+          })}
         </div>
       </div>
     );
@@ -733,20 +829,58 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </span>
         </div>
 
+        {comingSoonNoticeCatId && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="mb-4 rounded-xl bg-[#131620] border border-[#D4AF37]/45 px-4 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm text-[#F4E4B0] shadow-[0_8px_24px_rgba(0,0,0,0.35)]"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Clock className="w-4 h-4 text-[#D4AF37] shrink-0" />
+              <span className="font-semibold">
+                {(() => {
+                  const cat = SERVICE_CATEGORIES.find((c) => c.id === comingSoonNoticeCatId);
+                  const catName = cat ? (isUr ? cat.romanTitle : cat.name) : '';
+                  return catName ? `${catName} — ${comingSoonMessageText}` : comingSoonMessageText;
+                })()}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setComingSoonNoticeCatId(null)}
+              className="text-xs font-bold text-slate-300 hover:text-white cursor-pointer shrink-0"
+            >
+              {isUr ? 'Theek Hai' : 'OK'}
+            </button>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 lg:flex lg:flex-wrap lg:justify-center gap-3.5 sm:gap-5">
           {SERVICE_CATEGORIES.map((category, idx) => {
             const title = isUr ? category.romanTitle : category.name;
             const subtitle = isUr ? category.romanTagline : category.tagline;
             const isFifthCard = idx === SERVICE_CATEGORIES.length - 1;
             const isHandymanCard = category.id === 'handyman';
+            const isComingSoon = isComingSoonCategory(category.id);
+            const showInlineNote = isComingSoon && comingSoonNoticeCatId === category.id;
             return (
               <button
                 key={category.id}
                 type="button"
-                onClick={() => onSelectCategory(category.id)}
-                className={`group text-left bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 overflow-hidden flex flex-col justify-between transition-all shadow-[0_10px_28px_rgba(0,0,0,0.4)] hover:border-[#D4AF37]/75 hover:shadow-[0_14px_32px_rgba(212,175,55,0.14)] active:scale-[0.99] cursor-pointer w-full lg:w-[calc((100%-2.5rem)/3)] ${
-                  isFifthCard ? 'col-span-2 lg:col-span-1' : ''
-                }`}
+                aria-disabled={isComingSoon || undefined}
+                onClick={() => {
+                  if (isComingSoon) {
+                    showComingSoonNotice(category.id);
+                    return;
+                  }
+                  setComingSoonNoticeCatId(null);
+                  onSelectCategory(category.id);
+                }}
+                className={`group text-left bg-[#0B0D13] rounded-2xl border overflow-hidden flex flex-col justify-between transition-all shadow-[0_10px_28px_rgba(0,0,0,0.4)] cursor-pointer w-full lg:w-[calc((100%-2.5rem)/3)] ${
+                  isComingSoon
+                    ? 'border-[#D4AF37]/20 hover:border-[#D4AF37]/40 opacity-90'
+                    : 'border-[#D4AF37]/25 hover:border-[#D4AF37]/75 hover:shadow-[0_14px_32px_rgba(212,175,55,0.14)] active:scale-[0.99]'
+                } ${isFifthCard ? 'col-span-2 lg:col-span-1' : ''}`}
               >
                 <div className="w-full">
                   <div
@@ -758,9 +892,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
                       src={category.image}
                       alt={title}
                       fallbackTitle={title}
-                      className={`w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03] ${
-                        isHandymanCard ? 'object-top' : ''
-                      }`}
+                      className={`w-full h-full object-cover transition-transform duration-300 ${
+                        isComingSoon ? 'grayscale-[35%] opacity-70' : 'group-hover:scale-[1.03]'
+                      } ${isHandymanCard ? 'object-top' : ''}`}
                     />
                     <div
                       className="absolute inset-0 bg-gradient-to-t from-[#0B0D13] via-[#0B0D13]/45 to-transparent"
@@ -772,25 +906,48 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     >
                       {category.index}
                     </span>
+                    {isComingSoon && (
+                      <span className="absolute top-2.5 right-2.5 inline-flex items-center gap-1 rounded-lg bg-[#09090B]/90 border border-[#D4AF37]/70 px-2.5 py-1 text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wide text-[#F4E4B0] backdrop-blur-sm shadow-md">
+                        <Clock className="w-3 h-3 text-[#D4AF37] shrink-0" />
+                        <span>{comingSoonBadgeText}</span>
+                      </span>
+                    )}
                   </div>
 
                   <div className="px-4 pt-4 pb-3.5 sm:px-5 sm:pt-5 sm:pb-4">
-                    <h3 className="font-display text-sm sm:text-lg font-bold text-white group-hover:text-[#F4E4B0] leading-tight transition-colors">
+                    <h3
+                      className={`font-display text-sm sm:text-lg font-bold leading-tight transition-colors ${
+                        isComingSoon
+                          ? 'text-slate-100'
+                          : 'text-white group-hover:text-[#F4E4B0]'
+                      }`}
+                    >
                       {title}
                     </h3>
                     <p className="text-[11px] sm:text-xs text-slate-300 mt-1 truncate">
-                      {subtitle}
+                      {showInlineNote ? comingSoonMessageText : subtitle}
                     </p>
                   </div>
                 </div>
 
                 <div className="w-full px-4 sm:px-5 py-3.5 border-t border-white/10 flex items-center justify-between gap-1 text-xs sm:text-sm">
-                  <span className="text-[#F4E4B0] font-bold tabular-nums">
-                    {isUr
-                      ? `${formatPKR(category.startingPrice)} Se Shuru`
-                      : `From ${formatPKR(category.startingPrice)}`}
-                  </span>
-                  <ArrowRight className="w-3.5 h-3.5 text-[#D4AF37] shrink-0 transition-transform group-hover:translate-x-0.5" />
+                  {isComingSoon ? (
+                    <>
+                      <span className="text-[#F4E4B0]/90 font-bold">
+                        {comingSoonBadgeText}
+                      </span>
+                      <Clock className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-[#F4E4B0] font-bold tabular-nums">
+                        {isUr
+                          ? `${formatPKR(category.startingPrice)} Se Shuru`
+                          : `From ${formatPKR(category.startingPrice)}`}
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 text-[#D4AF37] shrink-0 transition-transform group-hover:translate-x-0.5" />
+                    </>
+                  )}
                 </div>
               </button>
             );

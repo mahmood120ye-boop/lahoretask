@@ -35,7 +35,7 @@ import { NewOrderAlertModal } from './components/NewOrderAlertModal';
 import { OfflineIndicator } from './components/PWAInstallButton';
 import { RentalPartnerPortal } from './components/rental/RentalPartnerPortal';
 import { WorkerDashboard } from './components/WorkerDashboard';
-import { formatPKR, SERVICE_CATEGORIES } from './data/services';
+import { formatPKR, isComingSoonCategory, SERVICE_CATEGORIES } from './data/services';
 import {
   auth,
   extractFirestoreErrorMessage,
@@ -161,7 +161,9 @@ function readStoredActiveCategoryId(): CategoryId | null {
   try {
     const raw = window.sessionStorage.getItem(ACTIVE_BOOKING_CATEGORY_SESSION_KEY);
     if (!raw) return null;
-    return SERVICE_CATEGORIES.some((c) => c.id === raw) ? (raw as CategoryId) : null;
+    return SERVICE_CATEGORIES.some((c) => c.id === raw) && !isComingSoonCategory(raw)
+      ? (raw as CategoryId)
+      : null;
   } catch {
     return null;
   }
@@ -1910,6 +1912,9 @@ export default function App() {
     category: ServiceCategory | null,
     preferredWorkerName?: string
   ) => {
+    if (isComingSoonCategory(category?.id ?? service?.categoryId)) {
+      return;
+    }
     refreshActiveWorkers();
     // Top-level "Book Now" (no specific service/category/worker yet) opens a fresh booking form (keeping only name/phone prefilled).
     if (!service && !category && !preferredWorkerName) {

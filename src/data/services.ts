@@ -1,4 +1,4 @@
-import { LanguageMode, ServiceCategory } from '../types';
+import { CategoryId, LanguageMode, ServiceCategory } from '../types';
 import { HANDYMAN_ALL_SERVICES, HANDYMAN_HERO_IMAGE } from './handyman';
 
 export const HERO_IMAGE = '/src/assets/images/hero_getserve_concierge_1796759617649.jpg';
@@ -59,6 +59,15 @@ export const ADMIN_WALLET_NUMBER = '03259883600';
 export function formatPKR(amount: number, unit?: string): string {
   const formatted = `Rs. ${amount.toLocaleString('en-PK')}`;
   return unit ? `${formatted}${unit}` : formatted;
+}
+
+export const COMING_SOON_CATEGORY_IDS: ReadonlySet<CategoryId> = new Set([
+  'courier',
+  'rentals',
+]);
+
+export function isComingSoonCategory(categoryId: string | null | undefined): boolean {
+  return Boolean(categoryId && COMING_SOON_CATEGORY_IDS.has(categoryId as CategoryId));
 }
 
 export const SERVICE_CATEGORIES: ServiceCategory[] = [
