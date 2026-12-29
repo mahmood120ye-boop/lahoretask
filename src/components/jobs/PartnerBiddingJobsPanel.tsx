@@ -88,6 +88,7 @@ import {
   formatPreferredTimeDisplay,
   getEscrowBreakdownLabels,
   getPartnerAwaitingVerificationLabel,
+  isScheduledDateBeforeTodayPK,
 } from '../../utils/i18n';
 
 export type PartnerTabMode = 'new_tasks' | 'my_bids' | 'my_jobs' | 'completed';
@@ -191,7 +192,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const inFlightEscrowIdsRef = useRef<Set<string>>(new Set());
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
-  const [, setTimeTick] = useState(0);
+  const [timeTick, setTimeTick] = useState(0);
 
   // Clean up local object URL previews on unmount
   useEffect(() => {
@@ -308,9 +309,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         ) {
           return false;
         }
+        if (isScheduledDateBeforeTodayPK(j.preferredDate)) {
+          return false;
+        }
         return isOpenForBidsStatus(j.status) || isRateSentStatus(j.status);
       }),
-    [allPartnerJobs, myBidsByJob, partnerUid, isVerified, workerProfile?.specialty]
+    [allPartnerJobs, myBidsByJob, partnerUid, isVerified, workerProfile?.specialty, timeTick]
   );
 
   const isSettledOrConfirmedStatus = (job?: ServiceJobRequest): boolean => {
@@ -2384,19 +2388,27 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                        <button
-                          type="button"
-                          onClick={() => setChatJob(job)}
-                          className="min-h-[38px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                        >
-                          <MessageCircle className="w-4 h-4 text-black" />
-                          <span>{isUr ? 'Chat / Offer Bhejein' : 'Chat / Send Offer'}</span>
-                          {pendingChatUnread > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
-                              {pendingChatUnread}
-                            </span>
-                          )}
-                        </button>
+                        {!isScheduledDateBeforeTodayPK(job.preferredDate) ? (
+                          <button
+                            type="button"
+                            onClick={() => setChatJob(job)}
+                            className="min-h-[38px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                          >
+                            <MessageCircle className="w-4 h-4 text-black" />
+                            <span>{isUr ? 'Chat / Offer Bhejein' : 'Chat / Send Offer'}</span>
+                            {pendingChatUnread > 0 && (
+                              <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
+                                {pendingChatUnread}
+                              </span>
+                            )}
+                          </button>
+                        ) : (
+                          <span className="text-xs font-semibold text-slate-400">
+                            {isUr
+                              ? 'Is kaam ki date guzar chuki hai'
+                              : 'This job’s date has passed'}
+                          </span>
+                        )}
                         {hasDetails && (
                           <button
                             type="button"

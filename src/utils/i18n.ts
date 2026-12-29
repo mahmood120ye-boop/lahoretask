@@ -343,6 +343,24 @@ function parseRawDateToKarachiYmd(raw: string): string | null {
   return null;
 }
 
+export function isScheduledDateBeforeTodayPK(
+  rawDate: string | undefined | null,
+  now: Date = new Date()
+): boolean {
+  if (!rawDate) return false;
+  const trimmed = rawDate.trim();
+  if (!trimmed) return false;
+  const targetYmd = parseRawDateToKarachiYmd(trimmed);
+  if (targetYmd) {
+    const { today } = getKarachiRelativeYmds(now);
+    return targetYmd < today;
+  }
+  if (/\b(yesterday|guzishta\s+kal)\b/i.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
 export function formatPreferredDateDisplay(
   rawDate: string | undefined | null,
   lang: LanguageMode

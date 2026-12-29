@@ -4,6 +4,7 @@ import {
   getJobCategoryDisplayName,
 } from '../utils/handymanAutoDetect';
 import { playNewWorkerSound } from '../utils/sound';
+import { isScheduledDateBeforeTodayPK } from '../utils/i18n';
 
 /**
  * Zero-cost start phase notification architecture for LahoreTask.
@@ -31,8 +32,15 @@ export function evaluateTaskAlertForWorker(
   job: ServiceJobRequest,
   workerSpecialty: string | undefined,
   _workerArea: string | undefined,
-  _nowMs = Date.now()
+  nowMs = Date.now()
 ): TaskNotificationDecision {
+  if (isScheduledDateBeforeTodayPK(job.preferredDate, new Date(nowMs))) {
+    return {
+      shouldAlertNow: false,
+      reason: 'skill_mismatch',
+      isEscalatedFar: false,
+    };
+  }
   const skillMatches = doesWorkerSkillMatchJob(
     workerSpecialty,
     job.subCategoryId,
@@ -65,6 +73,7 @@ export function isTaskDueFor5MinReminder(
 ): boolean {
   if (!alertedAtMs) return false;
   if (!isOpenForBidsStatus(job.status)) return false;
+  if (isScheduledDateBeforeTodayPK(job.preferredDate, new Date(nowMs))) return false;
   if (seenJobIds.has(job.jobId) || remindedJobIds.has(job.jobId)) return false;
   return nowMs - alertedAtMs >= WORKER_REMINDER_AFTER_MINUTES * 60 * 1000;
 }

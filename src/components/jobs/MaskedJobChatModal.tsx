@@ -59,6 +59,7 @@ import {
   getAdvancePayButtonLabel,
   getEscrowBreakdownLabels,
   getPartnerAwaitingVerificationLabel,
+  isScheduledDateBeforeTodayPK,
 } from '../../utils/i18n';
 
 interface MaskedJobChatModalProps {
@@ -270,10 +271,27 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   }, [currentUserRole, offerSentInSession, messages, currentUserUid]);
 
   const offerAlreadySentText = isUr ? 'Offer pehle hi bhej di gayi hai' : 'Offer already sent';
+  const expiredJobOfferText = isUr
+    ? 'Is kaam ki date guzar chuki hai, offer nahi bheji ja sakti.'
+    : 'This job’s scheduled date has passed, so an offer cannot be sent.';
+  const isJobDateExpired =
+    currentUserRole === 'partner' &&
+    !isOfferAcceptedJob &&
+    !isEscrowConfirmed &&
+    !isAwaitingVerification &&
+    job.status !== SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW &&
+    job.status !== 'cancelled' &&
+    job.status !== 'released' &&
+    job.status !== 'completed_awaiting_release' &&
+    isScheduledDateBeforeTodayPK(job.preferredDate);
 
   const handleOpenSendOffer = () => {
     setErrorMsg('');
     setWarning(null);
+    if (isJobDateExpired) {
+      setErrorMsg(expiredJobOfferText);
+      return;
+    }
     if (hasActiveOfferForPartner) {
       setErrorMsg(offerAlreadySentText);
       return;
@@ -286,6 +304,12 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
 
   const handleSubmitOffer = () => {
     if (submittingOfferRef.current) return;
+    if (isJobDateExpired) {
+      setPendingConfirmOffer(null);
+      setIsOfferModalOpen(false);
+      setErrorMsg(expiredJobOfferText);
+      return;
+    }
     if (hasActiveOfferForPartner) {
       setErrorMsg(offerAlreadySentText);
       return;
@@ -309,6 +333,12 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   const handleConfirmSendOffer = async () => {
     if (!pendingConfirmOffer) return;
     if (submittingOfferRef.current) return;
+    if (isJobDateExpired) {
+      setPendingConfirmOffer(null);
+      setIsOfferModalOpen(false);
+      setErrorMsg(expiredJobOfferText);
+      return;
+    }
     if (hasActiveOfferForPartner) {
       setPendingConfirmOffer(null);
       setErrorMsg(offerAlreadySentText);
@@ -1334,7 +1364,12 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
           job.status !== SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW &&
           job.status !== 'cancelled' &&
           job.status !== 'released' &&
-          job.status !== 'completed_awaiting_release' && (
+          job.status !== 'completed_awaiting_release' &&
+          (isJobDateExpired ? (
+            <div className="px-4 py-2.5 bg-[#121622] border-t border-white/10 text-xs font-bold text-slate-400 text-center shrink-0">
+              {expiredJobOfferText}
+            </div>
+          ) : (
           <div className="px-3 py-2 bg-[#121622] border-t border-[#D4AF37]/25 flex items-center justify-between gap-2 shrink-0">
             <button
               type="button"
@@ -1358,7 +1393,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
               </span>
             </button>
           </div>
-        )}
+          ))}
 
         {isEscrowConfirmed && (
           <div className="px-4 py-2 bg-emerald-950/50 border-t border-emerald-500/30 text-[11px] font-bold text-emerald-200 text-center shrink-0">
@@ -1488,7 +1523,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
 
               <button
                 type="button"
-                disabled={submittingOffer || hasActiveOfferForPartner}
+                disabled={submittingOffer || hasActiveOfferForPartner || isJobDateExpired}
                 onClick={handleSubmitOffer}
                 className="w-full min-h-[52px] px-5 rounded-2xl bg-[#D4AF37] hover:bg-[#E5C76B] disabled:opacity-50 text-[#09090B] font-extrabold text-base inline-flex items-center justify-center gap-2 shadow-lg cursor-pointer active:scale-[0.99] transition-all"
               >
