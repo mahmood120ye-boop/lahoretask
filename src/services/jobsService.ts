@@ -4321,6 +4321,31 @@ export async function partnerUploadBeforeWorkPhoto(jobId: string, file: File): P
 }
 
 /**
+ * Saves an already client-side compressed base64 JPEG before-work photo using the
+ * exact existing Firestore fields and rules (first of two sequential updates in StartJobSheet).
+ */
+export async function partnerSaveCompressedBeforeWorkPhoto(
+  jobId: string,
+  dataUrl: string
+): Promise<string> {
+  if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+    throw new Error('PHOTO_EMPTY');
+  }
+  const nowIso = new Date().toISOString();
+  try {
+    await updateDoc(doc(db, 'service_job_requests', jobId), {
+      beforeWorkPhotoUrl: dataUrl,
+      beforeWorkUploadedAt: nowIso,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    console.error('[partnerSaveCompressedBeforeWorkPhoto] failed:', err);
+    throw err;
+  }
+  return dataUrl;
+}
+
+/**
  * Uploading After-Work Photo triggers the 24-hour Auto-Release countdown!
  */
 export async function partnerUploadAfterWorkPhoto(jobId: string, file: File): Promise<string> {

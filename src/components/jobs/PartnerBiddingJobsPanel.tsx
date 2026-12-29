@@ -12,7 +12,6 @@ import {
   Clock,
   DollarSign,
   Home,
-  KeyRound,
   Loader2,
   Lock,
   MapPin,
@@ -35,11 +34,9 @@ import {
   isJobEscrowConfirmed,
   isJobOfferAcceptedAwaitingPayment,
   JobChatUnreadSummary,
-  partnerDirectStartJob,
   partnerSendRate,
   partnerUploadAfterWorkPhoto,
   partnerUploadBeforeWorkPhoto,
-  partnerVerifyStartOtp,
   sendJobChatOffer,
   submitRevisedQuote,
   subscribeJobChatUnreadSummary,
@@ -85,6 +82,7 @@ import {
 import { PhotoLightboxModal } from '../PhotoLightboxModal';
 import { CompleteJobSheet, CompleteJobSheetDraft } from './CompleteJobSheet';
 import { MaskedJobChatModal } from './MaskedJobChatModal';
+import { StartJobSheet, StartJobSheetDraft } from './StartJobSheet';
 import {
   formatCompletedDateDisplay,
   formatJobDisplayStatusLabel,
@@ -159,6 +157,10 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   >({});
   const [chatJob, setChatJob] = useState<ServiceJobRequest | null>(null);
   const [lightbox, setLightbox] = useState<{ url: string; caption?: string } | null>(null);
+  const [startSheetJob, setStartSheetJob] = useState<ServiceJobRequest | null>(null);
+  const [startDraftByJob, setStartDraftByJob] = useState<
+    Record<string, StartJobSheetDraft>
+  >({});
   const [completeSheetJob, setCompleteSheetJob] = useState<ServiceJobRequest | null>(null);
   const [completeDraftByJob, setCompleteDraftByJob] = useState<
     Record<string, CompleteJobSheetDraft>
@@ -1420,13 +1422,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     }
   };
 
-  const [startOtpByJob, setStartOtpByJob] = useState<Record<string, string>>({});
   const [rqAmountByJob, setRqAmountByJob] = useState<Record<string, string>>({});
   const [rqReasonByJob, setRqReasonByJob] = useState<Record<string, string>>({});
 
   const renderCompletionChecklist = (job: ServiceJobRequest) => {
     const draft = completeDraftByJob[job.jobId];
     const override = localJobOverrides[job.jobId];
+    const beforePhotoReady = Boolean(
+      override?.beforeWorkPhotoUrl ||
+        job.beforeWorkPhotoUrl ||
+        pendingBeforePreviewByJob[job.jobId]
+    );
     const cleanAttemptOtp = String(
       override?.completeOtpAttempt || job.completeOtpAttempt || ''
     ).replace(/\D/g, '');
@@ -1449,6 +1455,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] font-semibold"
         aria-label={isUr ? 'Kaam mukammal karne ki tayyari' : 'Completion checklist'}
       >
+        {beforePhotoReady && (
+          <span className="inline-flex items-center gap-1 text-emerald-400">
+            <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+            <span>{isUr ? 'Before Photo ✓' : 'Before Photo ✓'}</span>
+          </span>
+        )}
         <span
           className={`inline-flex items-center gap-1 ${
             photoReady ? 'text-emerald-400' : 'text-slate-400'
@@ -2181,24 +2193,14 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             type="button"
                             disabled={busyId === `${job.jobId}-start`}
                             onClick={() => {
-                              void runJobAction(
-                                job.jobId,
-                                `${job.jobId}-start`,
-                                () => partnerDirectStartJob(job.jobId),
-                                isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
-                                'Unable to start the job. Please try again.',
-                                'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
-                                { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
-                              );
+                              clearJobFeedback(job.jobId);
+                              clearOtpError(job.jobId);
+                              setStartSheetJob(job);
                             }}
                             className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-blue-600 hover:bg-blue-500 text-white cursor-pointer disabled:opacity-60"
                           >
-                            {busyId === `${job.jobId}-start` ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : (
-                              <Play className="w-4 h-4" />
-                            )}
-                            <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
+                            <Play className="w-4 h-4" />
+                            <span>{isUr ? 'Kaam Shuru Karein' : 'Start Job'}</span>
                           </button>
                         ) : (
                           <button
@@ -3544,24 +3546,14 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                                 type="button"
                                 disabled={busyId === `${job.jobId}-start`}
                                 onClick={() => {
-                                  void runJobAction(
-                                    job.jobId,
-                                    `${job.jobId}-start`,
-                                    () => partnerDirectStartJob(job.jobId),
-                                    isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!',
-                                    'Unable to start the job. Please try again.',
-                                    'Kaam shuru karne mein masla aaya. Dobara koshish karein.',
-                                    { status: 'in_progress', startOtpVerifiedAt: new Date().toISOString() }
-                                  );
+                                  clearJobFeedback(job.jobId);
+                                  clearOtpError(job.jobId);
+                                  setStartSheetJob(job);
                                 }}
                                 className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-blue-600 hover:bg-blue-500 text-white cursor-pointer disabled:opacity-60"
                               >
-                                {busyId === `${job.jobId}-start` ? (
-                                  <Loader2 className="w-4 h-4 animate-spin" />
-                                ) : (
-                                  <Play className="w-4 h-4" />
-                                )}
-                                <span>{isUr ? 'Kaam Shuru' : 'Start Job'}</span>
+                                <Play className="w-4 h-4" />
+                                <span>{isUr ? 'Kaam Shuru Karein' : 'Start Job'}</span>
                               </button>
                             ) : (
                               <button
@@ -3792,83 +3784,41 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </div>
                     )}
 
-                    {/* Start Job OTP */}
+                    {/* Unified Start Job trigger opens Before Work Photo + Start OTP sheet */}
                     {!isJobCompleted && job.status !== 'disputed' && !job.startOtpVerifiedAt && job.status !== 'in_progress' && (
                       <div className="space-y-2 rounded-xl bg-[#131620] p-3">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <KeyRound className="w-4 h-4 text-[#D4AF37]" />
-                          <input
-                            type="text"
-                            maxLength={4}
-                            inputMode="numeric"
-                            placeholder={isUr ? '4-digit Start OTP' : '4-digit Start OTP'}
-                            value={startOtpByJob[job.jobId] || ''}
-                            onChange={(e) => {
-                              clearOtpError(job.jobId);
-                              setStartOtpByJob((prev) => ({
-                                ...prev,
-                                [job.jobId]: e.target.value.replace(/\D/g, ''),
-                              }));
-                            }}
-                            className="w-36 min-h-[38px] px-3 rounded-lg bg-[#0B0D13] border border-white/15 text-xs text-white tracking-widest tabular-nums"
-                          />
-                          <button
-                            type="button"
-                            disabled={busyId === `${job.jobId}-start`}
-                            onClick={() => {
-                              const code = (startOtpByJob[job.jobId] || '').replace(/\D/g, '');
-                              if (code.length !== 4) {
-                                setOtpErrorByJob((prev) => ({
-                                  ...prev,
-                                  [job.jobId]: {
-                                    kind: 'start',
-                                    text: isUr
-                                      ? 'Customer se 4-digit Start OTP le kar darj karein.'
-                                      : 'Enter the 4-digit Start OTP from the customer.',
-                                  },
-                                }));
-                                return;
-                              }
-                              void runJobAction(
-                                job.jobId,
-                                `${job.jobId}-start`,
-                                async () => {
-                                  await partnerVerifyStartOtp(job.jobId, code);
-                                  setStartOtpByJob((prev) => ({ ...prev, [job.jobId]: '' }));
-                                },
-                                isUr
-                                  ? 'Start OTP verify ho gaya! Kaam shuru ho gaya hai.'
-                                  : 'Start Job OTP verified! Job marked In Progress.',
-                                'Incorrect OTP. Please check and try again.',
-                                'OTP ghalat hai, dobara check karein.',
-                                {
-                                  status: 'in_progress',
-                                  startOtpVerifiedAt: new Date().toISOString(),
-                                },
-                                'start'
-                              );
-                            }}
-                            className="min-h-[38px] px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-1 text-[11px] font-semibold">
+                          <span
+                            className={`inline-flex items-center gap-1 ${
+                              job.beforeWorkPhotoUrl || pendingBeforePreviewByJob[job.jobId]
+                                ? 'text-emerald-400'
+                                : 'text-slate-400'
+                            }`}
                           >
-                            {busyId === `${job.jobId}-start` && (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            {job.beforeWorkPhotoUrl || pendingBeforePreviewByJob[job.jobId] ? (
+                              <CheckSquare className="w-3.5 h-3.5 shrink-0" />
+                            ) : (
+                              <Square className="w-3.5 h-3.5 shrink-0" />
                             )}
-                            <span>{isUr ? 'Kaam Shuru OTP Verify' : 'Verify & Start Job'}</span>
-                          </button>
+                            <span>{isUr ? 'Kaam Se Pehle Photo' : 'Before Work Photo'}</span>
+                          </span>
+                          <span className="inline-flex items-center gap-1 text-slate-400">
+                            <Square className="w-3.5 h-3.5 shrink-0" />
+                            <span>{isUr ? 'Customer Start OTP' : 'Customer Start OTP'}</span>
+                          </span>
                         </div>
-                        {otpErrorByJob[job.jobId]?.kind === 'start' && (
-                          <div
-                            role="alert"
-                            className="rounded-lg px-3 py-2 text-xs font-semibold bg-red-950/75 border border-red-500/60 text-red-100"
-                          >
-                            {otpErrorByJob[job.jobId].text}
-                          </div>
-                        )}
-                        <p className="text-[11px] text-slate-400">
-                          {isUr
-                            ? 'Before-work photo lazmi nahi, lekin saboot ke liye upload karna behtar hai.'
-                            : 'Before-work photo is optional, though recommended as proof before starting.'}
-                        </p>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            clearJobFeedback(job.jobId);
+                            clearOtpError(job.jobId);
+                            setStartSheetJob(job);
+                          }}
+                          className="w-full min-h-[42px] px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                        >
+                          <Play className="w-4 h-4" />
+                          <span>{isUr ? 'Kaam Shuru Karein' : 'Start Job'}</span>
+                        </button>
                       </div>
                     )}
 
@@ -4136,6 +4086,70 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           }}
         />
       )}
+
+      <StartJobSheet
+        job={
+          startSheetJob
+            ? {
+                ...startSheetJob,
+                ...(localJobOverrides[startSheetJob.jobId] || {}),
+              }
+            : null
+        }
+        language={language}
+        initialDraft={startSheetJob ? startDraftByJob[startSheetJob.jobId] : undefined}
+        onDraftChange={(jobId, draft) => {
+          setStartDraftByJob((prev) => {
+            if (!draft.photoUrl && !draft.otp) {
+              const next = { ...prev };
+              delete next[jobId];
+              return next;
+            }
+            return { ...prev, [jobId]: draft };
+          });
+        }}
+        onPartialSync={(jobId, patch) => {
+          setLocalJobOverrides((prev) => ({
+            ...prev,
+            [jobId]: { ...(prev[jobId] || {}), ...patch },
+          }));
+          if (patch.beforeWorkPhotoUrl) {
+            setPendingBeforePreviewByJob((prev) => ({
+              ...prev,
+              [jobId]: patch.beforeWorkPhotoUrl!,
+            }));
+          }
+        }}
+        onClose={() => setStartSheetJob(null)}
+        onStarted={(jobId, patch) => {
+          setLocalJobOverrides((prev) => ({
+            ...prev,
+            [jobId]: { ...prev[jobId], ...patch },
+          }));
+          setStartDraftByJob((prev) => {
+            const next = { ...prev };
+            delete next[jobId];
+            return next;
+          });
+          if (patch.beforeWorkPhotoUrl) {
+            setPendingBeforePreviewByJob((prev) => ({
+              ...prev,
+              [jobId]: patch.beforeWorkPhotoUrl!,
+            }));
+          }
+          clearJobFeedback(jobId);
+          clearOtpError(jobId);
+          setJobFeedback(
+            jobId,
+            'info',
+            isUr
+              ? 'Start OTP verify ho gaya! Kaam shuru ho gaya hai.'
+              : 'Start Job OTP verified! Job marked In Progress.'
+          );
+          setInfoMsg(isUr ? 'Kaam shuru ho gaya!' : 'Job marked In Progress!');
+          setStartSheetJob(null);
+        }}
+      />
 
       <CompleteJobSheet
         job={
