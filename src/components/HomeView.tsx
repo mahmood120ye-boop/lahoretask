@@ -35,6 +35,7 @@ import {
   UserProfile,
 } from '../types';
 import { ServiceJobRequest } from '../types/jobs';
+import { CarWashPackageView } from './CarWashPackageView';
 import { HandymanFolderView, PendingHandymanJobDraft } from './HandymanFolderView';
 import { PublicPage } from './Navigation';
 import { ResilientImage } from './ResilientImage';
@@ -187,6 +188,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
         </section>
       </div>
+    );
+  }
+
+  // Dedicated fixed-package booking flow for Mobile Car Wash ONLY
+  if (activeCategory && activeCategory.id === 'carwash') {
+    return (
+      <CarWashPackageView
+        category={activeCategory}
+        language={language}
+        currentUser={user}
+        authReady={authReady}
+        onRequireLogin={(draft) => onRequireSignIn?.(draft)}
+        restoredDraft={restoredHandymanDraft}
+        onClearRestoredDraft={onClearRestoredHandymanDraft}
+        onBackToHome={() => onSelectCategory(null)}
+        onJobPosted={onHandymanJobPosted}
+        onOpenBookings={onOpenBookings}
+      />
     );
   }
 

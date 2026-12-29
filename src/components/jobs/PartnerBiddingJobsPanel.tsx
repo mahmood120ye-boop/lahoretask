@@ -36,15 +36,18 @@ import {
   isJobOfferAcceptedAwaitingPayment,
   JobChatUnreadSummary,
   partnerDirectStartJob,
+  partnerSendRate,
   partnerUploadAfterWorkPhoto,
   partnerUploadBeforeWorkPhoto,
   partnerVerifyStartOtp,
+  sendJobChatOffer,
   submitRevisedQuote,
   subscribeJobChatUnreadSummary,
   subscribePartnerAcceptedServiceJobs,
   subscribePartnerBidsForJob,
   subscribePartnerServiceJobs,
 } from '../../services/jobsService';
+import { parseCarWashJobSummary } from '../../data/carWashPackages';
 import { buildOfficialWhatsappSupportUrl } from '../../services/rentalService';
 import {
   evaluateTaskAlertForWorker,
@@ -173,6 +176,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [checkingApproval, setCheckingApproval] = useState(false);
   const [toastAlert, setToastAlert] = useState<string | null>(null);
   const [newlyConfirmedCount, setNewlyConfirmedCount] = useState(0);
+  const [carWashAcceptErrorByJob, setCarWashAcceptErrorByJob] = useState<Record<string, string>>({});
+  const [carWashAcceptingId, setCarWashAcceptingId] = useState<string | null>(null);
   const [expandedJobIds, setExpandedJobIds] = useState<Record<string, boolean>>({});
   const pushedDetailKeysRef = useRef<Set<string>>(new Set());
   const previewUrlsRef = useRef<string[]>([]);
@@ -796,6 +801,84 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const sortedOpenJobs = useMemo(() => {
     return [...openJobs].sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
   }, [openJobs]);
+
+  const handleAcceptFixedCarWashJob = async (
+    job: ServiceJobRequest,
+    fixedPrice: number,
+    pkgLabel: string,
+    carTypeLabel: string
+  ) => {
+    if (carWashAcceptingId) return;
+    const alreadyTakenMsg = isUr ? 'Ye kaam koi aur le gaya hai' : 'Already taken';
+    const takenByOther =
+      Boolean(job.acceptedPartnerUid && job.acceptedPartnerUid !== partnerUid) ||
+      Boolean(job.workerId && job.workerId !== partnerUid) ||
+      Boolean(job.partnerId && job.partnerId !== partnerUid);
+    if (takenByOther) {
+      setCarWashAcceptErrorByJob((prev) => ({ ...prev, [job.jobId]: alreadyTakenMsg }));
+      return;
+    }
+
+    setCarWashAcceptingId(job.jobId);
+    setCarWashAcceptErrorByJob((prev) => {
+      const next = { ...prev };
+      delete next[job.jobId];
+      return next;
+    });
+    try {
+      const pName = workerProfile?.name || auth.currentUser?.displayName || 'Approved Partner';
+      const updated = await partnerSendRate({
+        job,
+        partnerUid,
+        partnerName: pName,
+        rate: fixedPrice,
+      });
+      setLocalJobOverrides((prev) => ({
+        ...prev,
+        [job.jobId]: {
+          ...prev[job.jobId],
+          partnerRate: fixedPrice,
+          partnerId: partnerUid,
+          partnerName: pName,
+          status: updated.status || SERVICE_JOB_STATUS.RATE_SENT,
+        },
+      }));
+      // Best-effort mirror to chat offer card so Chat & Offers button also shows the fixed rate
+      try {
+        await sendJobChatOffer({
+          jobId: job.jobId,
+          partnerUid,
+          partnerName: pName,
+          partnerPhone: workerProfile?.phone,
+          partnerSpecialty: workerProfile?.specialty || 'Mobile Car Wash',
+          partnerArea: workerProfile?.area || job.lahoreArea,
+          partnerRating: '5.0',
+          amount: fixedPrice,
+          note: `${pkgLabel} · ${carTypeLabel}`,
+        });
+      } catch {
+        // Non-blocking: partnerSendRate already wrote the existing rate fields
+      }
+      setToastAlert(
+        isUr
+          ? `Car Wash kaam accept ho gaya — Rs. ${fixedPrice.toLocaleString('en-PK')}. Customer 20% advance jama karega.`
+          : `Car Wash job accepted at Rs. ${fixedPrice.toLocaleString('en-PK')}. Waiting for customer's 20% advance.`
+      );
+      window.setTimeout(() => setToastAlert(null), 5000);
+    } catch (err) {
+      const raw = extractFirestoreErrorMessage(err) || (err instanceof Error ? err.message : '');
+      const isConflict =
+        /permission|denied|locked|already|taken|precondition/i.test(raw);
+      setCarWashAcceptErrorByJob((prev) => ({
+        ...prev,
+        [job.jobId]: isConflict
+          ? alreadyTakenMsg
+          : raw || (isUr ? 'Kaam accept nahi ho saka.' : 'Unable to accept job.'),
+      }));
+    } finally {
+      setCarWashAcceptingId(null);
+    }
+  };
 
   const myBidsList = useMemo(() => {
     const jobMap = new Map<string, ServiceJobRequest>();
@@ -2296,6 +2379,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   const postedAgo = formatTimeAgo(job.createdAt, isUr);
                   const pendingChatUnread = chatUnreadByJob[job.jobId]?.unreadCount || 0;
 
+                  const carWashSummary =
+                    job.categoryId === 'carwash' ? parseCarWashJobSummary(job) : null;
+                  const carWashTakenByOther = Boolean(
+                    carWashSummary?.isFixedPackage &&
+                      ((job.acceptedPartnerUid && job.acceptedPartnerUid !== partnerUid) ||
+                        (job.workerId && job.workerId !== partnerUid) ||
+                        (job.partnerId && job.partnerId !== partnerUid))
+                  );
+                  const carWashAcceptErr = carWashAcceptErrorByJob[job.jobId];
                   const isExpanded = Boolean(expandedJobIds[`open-${job.jobId}`]);
                   const hasDetails = Boolean(job.issueDescription || job.voiceNoteUrl || job.photos.length > 0);
 
@@ -2321,7 +2413,9 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                               </span>
                             </div>
                             <h2 className="text-sm sm:text-base font-bold text-white mt-0.5 leading-snug">
-                              {job.issueTitle}
+                              {carWashSummary?.isFixedPackage
+                                ? `${isUr ? carWashSummary.packageNameUr : carWashSummary.packageNameEn} · ${isUr ? carWashSummary.carTypeUr : carWashSummary.carTypeEn}`
+                                : job.issueTitle}
                             </h2>
                           </div>
                           <span className="px-2 py-0.5 rounded-lg bg-[#131620] border border-[#D4AF37]/30 text-[10px] font-bold text-[#F4E4B0] inline-flex items-center gap-1 shrink-0">
@@ -2329,6 +2423,27 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             {formatAreaOptionLabel(job.lahoreArea, language)}
                           </span>
                         </div>
+
+                        {carWashSummary?.isFixedPackage && (
+                          <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <div className="space-y-0.5">
+                              <p className="font-bold text-white">
+                                {isUr ? carWashSummary.packageNameUr : carWashSummary.packageNameEn}
+                                <span className="text-slate-400 font-semibold">
+                                  {' · '}
+                                  {isUr ? carWashSummary.carTypeUr : carWashSummary.carTypeEn}
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-slate-300">
+                                {isUr ? 'Area: ' : 'Area: '}
+                                {formatAreaOptionLabel(job.lahoreArea, language)}
+                              </p>
+                            </div>
+                            <span className="text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums">
+                              {formatPKR(carWashSummary.fixedPrice)}
+                            </span>
+                          </div>
+                        )}
 
                         <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-300">
                           <span className="font-semibold text-[#F4E4B0]">
@@ -2346,7 +2461,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         {isExpanded && hasDetails && (
                           <div className="rounded-xl bg-[#131620] border border-white/10 p-3 space-y-2.5">
                             {job.issueDescription && (
-                              <p className="text-xs text-slate-200 leading-relaxed">
+                              <p className="text-xs text-slate-200 leading-relaxed whitespace-pre-line">
                                 {job.issueDescription}
                               </p>
                             )}
@@ -2387,21 +2502,64 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         )}
                       </div>
 
+                      {carWashAcceptErr && (
+                        <p className="text-xs font-bold text-amber-200 bg-amber-950/60 border border-amber-500/45 rounded-lg px-3 py-1.5">
+                          {carWashAcceptErr}
+                        </p>
+                      )}
+
                       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
                         {!isScheduledDateBeforeTodayPK(job.preferredDate) ? (
-                          <button
-                            type="button"
-                            onClick={() => setChatJob(job)}
-                            className="min-h-[38px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                          >
-                            <MessageCircle className="w-4 h-4 text-black" />
-                            <span>{isUr ? 'Chat / Offer Bhejein' : 'Chat / Send Offer'}</span>
-                            {pendingChatUnread > 0 && (
-                              <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
-                                {pendingChatUnread}
-                              </span>
-                            )}
-                          </button>
+                          carWashSummary?.isFixedPackage ? (
+                            carWashTakenByOther ? (
+                              <button
+                                type="button"
+                                disabled
+                                className="min-h-[38px] px-4 rounded-xl bg-[#1A1F2E] border border-white/15 text-slate-400 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-not-allowed"
+                              >
+                                <span>{isUr ? 'Ye kaam koi aur le gaya hai' : 'Already taken'}</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled={carWashAcceptingId === job.jobId}
+                                onClick={() =>
+                                  void handleAcceptFixedCarWashJob(
+                                    job,
+                                    carWashSummary.fixedPrice,
+                                    carWashSummary.packageNameEn,
+                                    carWashSummary.carTypeEn
+                                  )
+                                }
+                                className="min-h-[38px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 disabled:opacity-55 text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                              >
+                                {carWashAcceptingId === job.jobId ? (
+                                  <Loader2 className="w-4 h-4 animate-spin text-black" />
+                                ) : (
+                                  <Check className="w-4 h-4 text-black" />
+                                )}
+                                <span>
+                                  {isUr
+                                    ? `Kaam Lein – Rs. ${carWashSummary.fixedPrice.toLocaleString('en-PK')}`
+                                    : `Accept Job at Rs. ${carWashSummary.fixedPrice.toLocaleString('en-PK')}`}
+                                </span>
+                              </button>
+                            )
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setChatJob(job)}
+                              className="min-h-[38px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] text-xs font-extrabold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-all"
+                            >
+                              <MessageCircle className="w-4 h-4 text-black" />
+                              <span>{isUr ? 'Chat / Offer Bhejein' : 'Chat / Send Offer'}</span>
+                              {pendingChatUnread > 0 && (
+                                <span className="px-1.5 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-extrabold tabular-nums">
+                                  {pendingChatUnread}
+                                </span>
+                              )}
+                            </button>
+                          )
                         ) : (
                           <span className="text-xs font-semibold text-slate-400">
                             {isUr
