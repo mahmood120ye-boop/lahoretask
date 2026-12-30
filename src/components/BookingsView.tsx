@@ -858,8 +858,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   };
 
   const getTabLabel = (tab: FilterTab) => {
+    if (tab === 'Action Needed') return isUr ? 'Karwai' : 'Action';
     if (!isUr) return tab;
-    if (tab === 'Action Needed') return 'Karwai Baqi';
     if (tab === 'Upcoming') return 'Aanay Wali';
     if (tab === 'Completed') return 'Mukammal';
     return 'Sab';
