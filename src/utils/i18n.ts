@@ -408,6 +408,11 @@ const TIME_SLOT_MAPPINGS: Array<{ en: string; ur: string; match: RegExp }> = [
     match: /(within\s*2\s*hours|2\s*ghant[ae]y?\s*(mein|ke\s*andar)|urgent|jaldi|fori)/i,
   },
   {
+    en: '08:00 AM - 10:00 AM',
+    ur: 'Subah 08:00 - 10:00',
+    match: /(0?8:00\s*am\s*[-–]\s*10:00\s*am|subah\s*0?8:00\s*[-–]\s*10:00)/i,
+  },
+  {
     en: '10:00 AM - 12:00 PM',
     ur: 'Subah 10:00 - 12:00',
     match: /(10:00\s*am\s*[-–]\s*12:00\s*pm|subah\s*10:00\s*[-–]\s*12:00)/i,

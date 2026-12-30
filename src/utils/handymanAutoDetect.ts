@@ -674,6 +674,44 @@ export const HANDYMAN_TIME_SLOTS: HandymanTimeSlotOption[] = [
   },
 ];
 
+export const SOLAR_TIME_SLOTS: HandymanTimeSlotOption[] = [
+  {
+    id: '08_10',
+    labelEn: '08:00 AM - 10:00 AM',
+    labelUr: 'Subah 08:00 - 10:00',
+    startMinutes: 8 * 60,
+    endMinutes: 10 * 60,
+  },
+  {
+    id: '10_12',
+    labelEn: '10:00 AM - 12:00 PM',
+    labelUr: 'Subah 10:00 - 12:00',
+    startMinutes: 10 * 60,
+    endMinutes: 12 * 60,
+  },
+  {
+    id: '12_14',
+    labelEn: '12:00 PM - 02:00 PM',
+    labelUr: 'Dopehar 12:00 - 02:00',
+    startMinutes: 12 * 60,
+    endMinutes: 14 * 60,
+  },
+  {
+    id: '14_16',
+    labelEn: '02:00 PM - 04:00 PM',
+    labelUr: 'Dopehar 02:00 - 04:00',
+    startMinutes: 14 * 60,
+    endMinutes: 16 * 60,
+  },
+  {
+    id: '16_18',
+    labelEn: '04:00 PM - 06:00 PM',
+    labelUr: 'Shaam 04:00 - 06:00',
+    startMinutes: 16 * 60,
+    endMinutes: 18 * 60,
+  },
+];
+
 export const MODAL_TIME_SLOTS: string[] = [
   '09:00 AM – 12:00 PM',
   '12:00 PM – 03:00 PM',
@@ -761,9 +799,9 @@ function toMinutes24(hourRaw: number, minuteRaw: number, meridiem?: string): num
 export function parseSlotStartMinutes(timeSlot: string | undefined | null): number | null {
   if (!timeSlot) return null;
   const trimmed = timeSlot.trim();
-  const matched = HANDYMAN_TIME_SLOTS.find(
-    (s) => s.labelEn === trimmed || s.labelUr === trimmed
-  );
+  const matched =
+    HANDYMAN_TIME_SLOTS.find((s) => s.labelEn === trimmed || s.labelUr === trimmed) ||
+    SOLAR_TIME_SLOTS.find((s) => s.labelEn === trimmed || s.labelUr === trimmed);
   if (matched) {
     return matched.isUrgent ? 20 * 60 : matched.startMinutes;
   }
@@ -806,9 +844,9 @@ export function parseSlotStartMinutes(timeSlot: string | undefined | null): numb
 export function parseSlotEndMinutes(timeSlot: string | undefined | null): number | null {
   if (!timeSlot) return null;
   const trimmed = timeSlot.trim();
-  const matched = HANDYMAN_TIME_SLOTS.find(
-    (s) => s.labelEn === trimmed || s.labelUr === trimmed
-  );
+  const matched =
+    HANDYMAN_TIME_SLOTS.find((s) => s.labelEn === trimmed || s.labelUr === trimmed) ||
+    SOLAR_TIME_SLOTS.find((s) => s.labelEn === trimmed || s.labelUr === trimmed);
   if (matched) return matched.endMinutes;
 
   const lower = trimmed.toLowerCase();
@@ -899,6 +937,28 @@ export function getFirstValidHandymanSlot(
       nowMs
     );
   });
+  if (!valid) return null;
+  return isUr ? valid.labelUr : valid.labelEn;
+}
+
+/**
+ * Returns the first valid (non-passed in PKT) daytime Solar slot label for the given YYYY-MM-DD date.
+ * Returns null if all daytime slots for that date have already passed.
+ */
+export function getFirstValidSolarSlot(
+  dateIso: string,
+  isUr: boolean,
+  nowMs: number = Date.now()
+): string | null {
+  const valid = SOLAR_TIME_SLOTS.find(
+    (s) =>
+      !isTimeSlotPassedForDate(
+        dateIso,
+        isUr ? s.labelUr : s.labelEn,
+        'booking',
+        nowMs
+      )
+  );
   if (!valid) return null;
   return isUr ? valid.labelUr : valid.labelEn;
 }

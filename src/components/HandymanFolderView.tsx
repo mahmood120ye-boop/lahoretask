@@ -63,9 +63,11 @@ import {
   detectServiceSubCategoryForCategory,
   formatKarachiTime12h,
   getFirstValidHandymanSlot,
+  getFirstValidSolarSlot,
   getKarachiDateOffset,
   HANDYMAN_TIME_SLOTS,
   isTimeSlotPassedForDate,
+  SOLAR_TIME_SLOTS,
   validateFullHouseStreetAddress,
 } from '../utils/handymanAutoDetect';
 import {
@@ -87,6 +89,7 @@ export interface PendingHandymanJobDraft {
   dateChoice: 'today' | 'tomorrow' | 'custom';
   customDate: string;
   timeSlot: string;
+  selectedSolarSubId?: string;
   pendingConfirm?: boolean;
   photos?: Array<{
     id: string;
@@ -238,6 +241,7 @@ interface StoredHandymanFormDraft {
   dateChoice: DateChoice;
   customDate: string;
   timeSlot: string;
+  selectedSolarSubId?: string;
   photos: StoredHandymanFormPhoto[];
 }
 
@@ -392,6 +396,8 @@ function readStoredHandymanFormDraft(
           : 'tomorrow',
       customDate: typeof parsed.customDate === 'string' ? parsed.customDate : '',
       timeSlot: typeof parsed.timeSlot === 'string' ? parsed.timeSlot : '',
+      selectedSolarSubId:
+        typeof parsed.selectedSolarSubId === 'string' ? parsed.selectedSolarSubId : undefined,
       photos: validPhotos,
     };
   } catch (err) {
@@ -401,16 +407,22 @@ function readStoredHandymanFormDraft(
 }
 
 function writeStoredHandymanFormDraft(
-  draft: Omit<StoredHandymanFormDraft, 'photos'> & { photos?: StoredHandymanFormPhoto[] },
+  draft: Omit<StoredHandymanFormDraft, 'photos'> & {
+    photos?: StoredHandymanFormPhoto[];
+    allowEmptyPhotos?: boolean;
+  },
   categoryId: CategoryId = 'handyman'
 ): void {
   if (typeof window === 'undefined') return;
   const { formKey, photosKey } = getServiceDraftKeys(categoryId);
   const incomingPhotos = Array.isArray(draft.photos) ? toStoredDraftPhotos(draft.photos) : [];
-  // Never overwrite saved photos with an empty array during text-only saves or auth transitions.
-  // Explicit photo removals call writeStoredHandymanDraftPhotos directly.
-  const photosToStore =
-    incomingPhotos.length > 0 ? incomingPhotos : readStoredHandymanDraftPhotos(categoryId);
+  // Never overwrite saved photos with an empty array during text-only saves or auth transitions,
+  // unless allowEmptyPhotos is explicitly set by handleRemovePhoto.
+  const photosToStore = draft.allowEmptyPhotos
+    ? incomingPhotos
+    : incomingPhotos.length > 0
+    ? incomingPhotos
+    : readStoredHandymanDraftPhotos(categoryId);
   const sanitizedDraft: StoredHandymanFormDraft = {
     customerName: draft.customerName,
     problemText: draft.problemText,
@@ -420,12 +432,17 @@ function writeStoredHandymanFormDraft(
     dateChoice: draft.dateChoice,
     customDate: draft.customDate,
     timeSlot: draft.timeSlot,
+    ...(draft.selectedSolarSubId ? { selectedSolarSubId: draft.selectedSolarSubId } : {}),
     photos: photosToStore,
   };
   try {
     window.localStorage.setItem(formKey, JSON.stringify(sanitizedDraft));
-    if (incomingPhotos.length > 0) {
-      window.localStorage.setItem(photosKey, JSON.stringify(incomingPhotos));
+    if (draft.allowEmptyPhotos || incomingPhotos.length > 0) {
+      if (photosToStore.length === 0) {
+        window.localStorage.removeItem(photosKey);
+      } else {
+        window.localStorage.setItem(photosKey, JSON.stringify(photosToStore));
+      }
     }
     try {
       window.sessionStorage.removeItem(formKey);
@@ -450,6 +467,7 @@ export function writePendingLoginBookingDraft(draft: PendingHandymanJobDraft): v
     dateChoice: draft.dateChoice,
     customDate: draft.customDate,
     timeSlot: draft.timeSlot,
+    ...(draft.selectedSolarSubId ? { selectedSolarSubId: draft.selectedSolarSubId } : {}),
     pendingConfirm: Boolean(draft.pendingConfirm),
     photos: sanitizedPhotos,
   };
@@ -489,6 +507,8 @@ export function readPendingLoginBookingDraft(): PendingHandymanJobDraft | null {
           : 'tomorrow',
       customDate: typeof parsed.customDate === 'string' ? parsed.customDate : '',
       timeSlot: typeof parsed.timeSlot === 'string' ? parsed.timeSlot : '',
+      selectedSolarSubId:
+        typeof parsed.selectedSolarSubId === 'string' ? parsed.selectedSolarSubId : undefined,
       pendingConfirm: Boolean(parsed.pendingConfirm),
       photos: storedPhotos,
     };
@@ -533,6 +553,8 @@ export function clearStoredHandymanFormDraft(categoryId: CategoryId = 'handyman'
 
 const TIME_SLOTS_EN = HANDYMAN_TIME_SLOTS.map((s) => s.labelEn);
 const TIME_SLOTS_UR = HANDYMAN_TIME_SLOTS.map((s) => s.labelUr);
+const SOLAR_TIME_SLOTS_EN = SOLAR_TIME_SLOTS.map((s) => s.labelEn);
+const SOLAR_TIME_SLOTS_UR = SOLAR_TIME_SLOTS.map((s) => s.labelUr);
 
 function getIsoDateOffset(days: number): string {
   return getKarachiDateOffset(days);
@@ -575,6 +597,16 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   freshFormSignal = 0,
 }) => {
   const isUr = language === 'ur';
+  const isSolar = category.id === 'solar';
+  const activeTimeSlotOptions = isSolar ? SOLAR_TIME_SLOTS : HANDYMAN_TIME_SLOTS;
+  const activeSlotsEn = isSolar ? SOLAR_TIME_SLOTS_EN : TIME_SLOTS_EN;
+  const activeSlotsUr = isSolar ? SOLAR_TIME_SLOTS_UR : TIME_SLOTS_UR;
+  const defaultNonUrgentIdx = isSolar ? 0 : 1;
+  const getFirstValidSlot = (dateIso: string, ur: boolean, nowMs: number = Date.now()) =>
+    isSolar
+      ? getFirstValidSolarSlot(dateIso, ur, nowMs)
+      : getFirstValidHandymanSlot(dateIso, ur, nowMs);
+
   const [selectedSubCatId, setSelectedSubCatId] = useState<HandymanSubCategoryId | null>(null);
   const [activeQuickQuestion, setActiveQuickQuestion] = useState<QuickQuestionKey>('scope');
   const [isPostJobOpen, setIsPostJobOpen] = useState(false);
@@ -582,14 +614,20 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
   const [bidNotice, setBidNotice] = useState('');
 
   const initialTodayIso = getIsoDateOffset(0);
-  const initialTodayValidSlot = getFirstValidHandymanSlot(initialTodayIso, isUr);
+  const initialTodayValidSlot = getFirstValidSlot(initialTodayIso, isUr);
   const initialDateChoice: DateChoice = initialTodayValidSlot ? 'today' : 'tomorrow';
   const initialTimeSlot =
-    initialTodayValidSlot || (isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1]);
+    initialTodayValidSlot ||
+    (isUr ? activeSlotsUr[defaultNonUrgentIdx] : activeSlotsEn[defaultNonUrgentIdx]);
 
   const initialStoredDraft = useMemo(
     () => readStoredHandymanFormDraft(category.id),
     [category.id]
+  );
+  const [selectedSolarSubId, setSelectedSolarSubId] = useState<string | null>(() =>
+    isSolar && initialStoredDraft?.selectedSolarSubId
+      ? initialStoredDraft.selectedSolarSubId
+      : null
   );
   const initialDraftDateIso =
     initialStoredDraft?.dateChoice === 'today'
@@ -597,8 +635,16 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       : initialStoredDraft?.dateChoice === 'tomorrow'
       ? getIsoDateOffset(1)
       : initialStoredDraft?.customDate || getIsoDateOffset(2);
+  const initialDraftSlotInCategory =
+    initialStoredDraft?.timeSlot &&
+    activeTimeSlotOptions.some(
+      (s) =>
+        s.labelEn === initialStoredDraft.timeSlot ||
+        s.labelUr === initialStoredDraft.timeSlot
+    );
   const initialDraftSlotValid =
     initialStoredDraft?.timeSlot &&
+    initialDraftSlotInCategory &&
     !isTimeSlotPassedForDate(initialDraftDateIso, initialStoredDraft.timeSlot, 'booking');
 
   // Quick "Seedha Masla Likho" state (backed up in localStorage so sign-in/reloads NEVER wipe photos)
@@ -625,15 +671,19 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     initialStoredDraft?.customDate || getIsoDateOffset(2)
   );
   const [timeSlot, setTimeSlot] = useState<string>(() => {
-    const fallbackNonUrgent = isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1];
+    const fallbackNonUrgent = isUr
+      ? activeSlotsUr[defaultNonUrgentIdx]
+      : activeSlotsEn[defaultNonUrgentIdx];
     const candidate =
       initialDraftSlotValid && initialStoredDraft?.timeSlot
         ? initialStoredDraft.timeSlot
         : initialTimeSlot;
-    const isUrgentCandidate =
-      candidate === TIME_SLOTS_EN[0] || candidate === TIME_SLOTS_UR[0];
-    if (initialDateVal !== 'today' && isUrgentCandidate) {
-      return fallbackNonUrgent;
+    if (!isSolar) {
+      const isUrgentCandidate =
+        candidate === TIME_SLOTS_EN[0] || candidate === TIME_SLOTS_UR[0];
+      if (initialDateVal !== 'today' && isUrgentCandidate) {
+        return fallbackNonUrgent;
+      }
     }
     return candidate;
   });
@@ -714,6 +764,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     setArea('');
     setCustomArea('');
     setAreaSearchQuery('');
+    setSelectedSolarSubId(null);
     setShowPendingConfirmSummary(false);
     setIsEditingFromSummary(false);
     setSubmitError('');
@@ -724,15 +775,15 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     const nowMs = Date.now();
     const todayIso = getKarachiDateOffset(0, nowMs);
     const tomorrowIso = getKarachiDateOffset(1, nowMs);
-    const firstTodaySlot = getFirstValidHandymanSlot(todayIso, isUr, nowMs);
+    const firstTodaySlot = getFirstValidSlot(todayIso, isUr, nowMs);
     if (firstTodaySlot) {
       setDateChoice('today');
       setTimeSlot(firstTodaySlot);
     } else {
       setDateChoice('tomorrow');
       setTimeSlot(
-        getFirstValidHandymanSlot(tomorrowIso, isUr, nowMs) ||
-          (isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1])
+        getFirstValidSlot(tomorrowIso, isUr, nowMs) ||
+          (isUr ? activeSlotsUr[defaultNonUrgentIdx] : activeSlotsEn[defaultNonUrgentIdx])
       );
     }
     setCustomDate(getKarachiDateOffset(2, nowMs));
@@ -767,6 +818,43 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     setHouseStreet(nextDraft?.houseStreet || '');
     setArea(nextAreaSplit.area);
     setCustomArea(nextAreaSplit.customArea);
+    setSelectedSolarSubId(
+      category.id === 'solar' && nextDraft?.selectedSolarSubId
+        ? nextDraft.selectedSolarSubId
+        : null
+    );
+    const nextIsSolar = category.id === 'solar';
+    const nextOptions = nextIsSolar ? SOLAR_TIME_SLOTS : HANDYMAN_TIME_SLOTS;
+    const nextFallback = nextIsSolar
+      ? isUr
+        ? SOLAR_TIME_SLOTS_UR[0]
+        : SOLAR_TIME_SLOTS_EN[0]
+      : isUr
+      ? TIME_SLOTS_UR[1]
+      : TIME_SLOTS_EN[1];
+    const nowMs = Date.now();
+    const todayIso = getKarachiDateOffset(0, nowMs);
+    const tomorrowIso = getKarachiDateOffset(1, nowMs);
+    const firstToday = nextIsSolar
+      ? getFirstValidSolarSlot(todayIso, isUr, nowMs)
+      : getFirstValidHandymanSlot(todayIso, isUr, nowMs);
+    if (
+      nextDraft?.timeSlot &&
+      nextOptions.some(
+        (s) => s.labelEn === nextDraft.timeSlot || s.labelUr === nextDraft.timeSlot
+      )
+    ) {
+      setTimeSlot(nextDraft.timeSlot);
+    } else if (firstToday) {
+      setDateChoice('today');
+      setTimeSlot(firstToday);
+    } else {
+      setDateChoice('tomorrow');
+      const nextTomorrow = nextIsSolar
+        ? getFirstValidSolarSlot(tomorrowIso, isUr, nowMs)
+        : getFirstValidHandymanSlot(tomorrowIso, isUr, nowMs);
+      setTimeSlot(nextTomorrow || nextFallback);
+    }
     const nextPhotos = (nextDraft?.photos || []).map((p) => ({
       id: p.id,
       url: p.compressedDataUrl,
@@ -775,7 +863,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     }));
     photosRef.current = nextPhotos;
     setPhotos(nextPhotos);
-  }, [category.id]);
+  }, [category.id, isUr]);
 
   // Keep form draft backed up in localStorage without ever overwriting saved photos with []
   useEffect(() => {
@@ -786,6 +874,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       houseStreet.trim().length > 0 ||
       area.trim().length > 0 ||
       customArea.trim().length > 0 ||
+      (isSolar && selectedSolarSubId) ||
       compressedItems.length > 0
     ) {
       writeStoredHandymanFormDraft(
@@ -798,12 +887,13 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
           dateChoice,
           customDate,
           timeSlot,
+          selectedSolarSubId: isSolar ? selectedSolarSubId || undefined : undefined,
           photos: compressedItems.length > 0 ? compressedItems : undefined,
         },
         category.id
       );
     }
-  }, [category.id, customerName, problemText, area, customArea, houseStreet, dateChoice, customDate, timeSlot, photos]);
+  }, [category.id, isSolar, selectedSolarSubId, customerName, problemText, area, customArea, houseStreet, dateChoice, customDate, timeSlot, photos]);
 
   // Recover saved draft photos after auth settles if component state is empty (never clears photos)
   useEffect(() => {
@@ -846,6 +936,9 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     );
     setArea(restoredAreaSplit.area);
     setCustomArea(restoredAreaSplit.customArea);
+    if (isSolar && restoredDraft.selectedSolarSubId) {
+      setSelectedSolarSubId(restoredDraft.selectedSolarSubId);
+    }
     const nowMs = Date.now();
     const todayIso = getKarachiDateOffset(0, nowMs);
     const tomorrowIso = getKarachiDateOffset(1, nowMs);
@@ -856,8 +949,14 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         ? tomorrowIso
         : restoredDraft.customDate || getKarachiDateOffset(2, nowMs);
 
-    if (isTimeSlotPassedForDate(draftDateIso, restoredDraft.timeSlot, 'booking', nowMs)) {
-      const nextSameDay = getFirstValidHandymanSlot(draftDateIso, isUr, nowMs);
+    const restoredSlotValidInCategory = activeTimeSlotOptions.some(
+      (s) => s.labelEn === restoredDraft.timeSlot || s.labelUr === restoredDraft.timeSlot
+    );
+    if (
+      !restoredSlotValidInCategory ||
+      isTimeSlotPassedForDate(draftDateIso, restoredDraft.timeSlot, 'booking', nowMs)
+    ) {
+      const nextSameDay = getFirstValidSlot(draftDateIso, isUr, nowMs);
       if (nextSameDay) {
         setDateChoice(restoredDraft.dateChoice);
         setCustomDate(restoredDraft.customDate);
@@ -866,8 +965,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         setDateChoice('tomorrow');
         setCustomDate(restoredDraft.customDate);
         setTimeSlot(
-          getFirstValidHandymanSlot(tomorrowIso, isUr, nowMs) ||
-            (isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1])
+          getFirstValidSlot(tomorrowIso, isUr, nowMs) ||
+            (isUr ? activeSlotsUr[defaultNonUrgentIdx] : activeSlotsEn[defaultNonUrgentIdx])
         );
       }
     } else {
@@ -901,7 +1000,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     const hasCompletePendingBooking =
       Boolean(restoredDraft.pendingConfirm) &&
       Boolean(currentUser) &&
-      (restoredDraft.problemText || '').trim().length >= 3 &&
+      ((restoredDraft.problemText || '').trim().length >= 3 ||
+        (isSolar && Boolean(restoredDraft.selectedSolarSubId))) &&
       ((restoredDraft.customerName || '').trim().length >= 2 ||
         getInitialCustomerName(currentUser?.fullName).length >= 2) &&
       validateFullHouseStreetAddress(
@@ -915,11 +1015,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       setShowPendingConfirmSummary(true);
     }
     onClearRestoredDraft?.();
-  }, [restoredDraft, authReady, currentUser, onClearRestoredDraft, isUr, category.id]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [restoredDraft, authReady, currentUser, onClearRestoredDraft, isUr, category.id, isSolar]);
 
   const todayIsoPkt = getKarachiDateOffset(0, pktNowMs);
   const tomorrowIsoPkt = getKarachiDateOffset(1, pktNowMs);
-  const allTodaySlotsPassed = !getFirstValidHandymanSlot(todayIsoPkt, isUr, pktNowMs);
+  const allTodaySlotsPassed = !getFirstValidSlot(todayIsoPkt, isUr, pktNowMs);
   const pktClockLabel = formatKarachiTime12h(pktNowMs);
 
   const activeDateIso =
@@ -930,43 +1031,50 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       : customDate || getKarachiDateOffset(2, pktNowMs);
 
   useEffect(() => {
-    const slots = isUr ? TIME_SLOTS_UR : TIME_SLOTS_EN;
+    const slots = isUr ? activeSlotsUr : activeSlotsEn;
     if (!slots.includes(timeSlot)) {
-      const idx = HANDYMAN_TIME_SLOTS.findIndex(
+      const idx = activeTimeSlotOptions.findIndex(
         (s) => s.labelEn === timeSlot || s.labelUr === timeSlot
       );
       if (idx >= 0) {
         setTimeSlot(slots[idx]);
         return;
       }
-      const nextValid = getFirstValidHandymanSlot(activeDateIso, isUr, pktNowMs);
-      setTimeSlot(nextValid || slots[1]);
+      const nextValid = getFirstValidSlot(activeDateIso, isUr, pktNowMs);
+      setTimeSlot(nextValid || slots[defaultNonUrgentIdx]);
     }
-  }, [isUr, timeSlot, activeDateIso, pktNowMs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isUr, isSolar, timeSlot, activeDateIso, pktNowMs]);
 
-  // Auto-switch off "Within 2 Hours (Urgent)" when date is Tomorrow or a future date,
+  // Auto-switch off "Within 2 Hours (Urgent)" when date is Tomorrow or a future date (non-Solar),
   // and auto-switch to the next valid time slot (or Tomorrow) if selected slot has passed in PKT.
   useEffect(() => {
-    const isUrgentSelected =
-      timeSlot === TIME_SLOTS_EN[0] || timeSlot === TIME_SLOTS_UR[0];
-    if (activeDateIso !== todayIsoPkt && isUrgentSelected) {
-      setTimeSlot(isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1]);
-      return;
+    if (!isSolar) {
+      const isUrgentSelected =
+        timeSlot === TIME_SLOTS_EN[0] || timeSlot === TIME_SLOTS_UR[0];
+      if (activeDateIso !== todayIsoPkt && isUrgentSelected) {
+        setTimeSlot(isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1]);
+        return;
+      }
     }
     if (isTimeSlotPassedForDate(activeDateIso, timeSlot, 'booking', pktNowMs)) {
-      const nextValid = getFirstValidHandymanSlot(activeDateIso, isUr, pktNowMs);
+      const nextValid = getFirstValidSlot(activeDateIso, isUr, pktNowMs);
       if (nextValid) {
         setTimeSlot(nextValid);
       } else if (dateChoice === 'today') {
         setDateChoice('tomorrow');
-        const nextTomorrow = getFirstValidHandymanSlot(tomorrowIsoPkt, isUr, pktNowMs);
-        const nonUrgentFallback = isUr ? TIME_SLOTS_UR[1] : TIME_SLOTS_EN[1];
+        const nextTomorrow = getFirstValidSlot(tomorrowIsoPkt, isUr, pktNowMs);
+        const nonUrgentFallback = isUr
+          ? activeSlotsUr[defaultNonUrgentIdx]
+          : activeSlotsEn[defaultNonUrgentIdx];
         const isUrgentNext =
-          nextTomorrow === TIME_SLOTS_EN[0] || nextTomorrow === TIME_SLOTS_UR[0];
+          !isSolar &&
+          (nextTomorrow === TIME_SLOTS_EN[0] || nextTomorrow === TIME_SLOTS_UR[0]);
         setTimeSlot(nextTomorrow && !isUrgentNext ? nextTomorrow : nonUrgentFallback);
       }
     }
-  }, [activeDateIso, todayIsoPkt, isUr, timeSlot, dateChoice, pktNowMs, tomorrowIsoPkt]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDateIso, todayIsoPkt, isUr, isSolar, timeSlot, dateChoice, pktNowMs, tomorrowIsoPkt]);
 
   useEffect(() => {
     return () => {
@@ -983,10 +1091,22 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const detectedCategory = useMemo(
-    () => detectServiceSubCategoryForCategory(problemText, category),
-    [problemText, category]
-  );
+  const selectedSolarSub: SubService | null = useMemo(() => {
+    if (!isSolar || !selectedSolarSubId) return null;
+    return category.subServices.find((s) => s.id === selectedSolarSubId) || null;
+  }, [isSolar, selectedSolarSubId, category.subServices]);
+
+  const detectedCategory = useMemo(() => {
+    if (selectedSolarSub) {
+      return {
+        id: selectedSolarSub.id,
+        titleEn: selectedSolarSub.name,
+        titleUr: selectedSolarSub.romanName,
+        wasAutoDetected: true,
+      };
+    }
+    return detectServiceSubCategoryForCategory(problemText, category);
+  }, [selectedSolarSub, problemText, category]);
 
   const selectedSubCategory: HandymanSubCategory | null = useMemo(
     () => HANDYMAN_SUB_CATEGORIES.find((s) => s.id === selectedSubCatId) || null,
@@ -1120,10 +1240,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
             customerName,
             problemText,
             area,
+            customArea,
             houseStreet,
             dateChoice,
             customDate,
             timeSlot,
+            selectedSolarSubId: isSolar ? selectedSolarSubId || undefined : undefined,
             photos: toStoredDraftPhotos(nextPhotos),
           },
           category.id
@@ -1150,20 +1272,25 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     }
     const nextPhotos = photosRef.current.filter((p) => p.id !== id);
     photosRef.current = nextPhotos;
-    writeStoredHandymanDraftPhotos(nextPhotos, category.id);
+    setPhotos(nextPhotos);
+    const storedNext = toStoredDraftPhotos(nextPhotos);
+    writeStoredHandymanDraftPhotos(storedNext, category.id);
     writeStoredHandymanFormDraft(
       {
         customerName,
         problemText,
         area,
+        customArea,
         houseStreet,
         dateChoice,
         customDate,
         timeSlot,
+        selectedSolarSubId: isSolar ? selectedSolarSubId || undefined : undefined,
+        photos: storedNext,
+        allowEmptyPhotos: true,
       },
       category.id
     );
-    setPhotos(nextPhotos);
   };
 
   const stopRecordingStream = () => {
@@ -1283,10 +1410,14 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     });
 
     const trimmed = problemText.trim();
-    if (trimmed.length < 3 && !voiceBlob) {
+    if (trimmed.length < 3 && !voiceBlob && !(isSolar && selectedSolarSub)) {
       showSubmitError(
         isUr
-          ? 'Meharbani kar ke apna masla likhein ya voice note record karein.'
+          ? isSolar
+            ? 'Meharbani kar ke upar se koi Solar service chunein ya tafseel likhein.'
+            : 'Meharbani kar ke apna masla likhein ya voice note record karein.'
+          : isSolar
+          ? 'Please select a Solar service above or describe what you need.'
           : 'Please write your problem or record a voice note.'
       );
       return;
@@ -1360,6 +1491,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       dateChoice,
       customDate,
       timeSlot,
+      selectedSolarSubId: isSolar ? selectedSolarSubId || undefined : undefined,
       pendingConfirm,
       photos: storedPhotosForDraft,
     });
@@ -1380,6 +1512,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
           dateChoice,
           customDate,
           timeSlot,
+          selectedSolarSubId: isSolar ? selectedSolarSubId || undefined : undefined,
           photos: storedPhotosForDraft.length > 0 ? storedPhotosForDraft : undefined,
         },
         category.id
@@ -1395,12 +1528,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         : customDate || getKarachiDateOffset(2, nowMs);
 
     if (isTimeSlotPassedForDate(resolvedIsoDatePre, timeSlot, 'booking', nowMs)) {
-      const nextSameDay = getFirstValidHandymanSlot(resolvedIsoDatePre, isUr, nowMs);
+      const nextSameDay = getFirstValidSlot(resolvedIsoDatePre, isUr, nowMs);
       if (nextSameDay) {
         setTimeSlot(nextSameDay);
       } else {
         setDateChoice('tomorrow');
-        const nextTomorrow = getFirstValidHandymanSlot(
+        const nextTomorrow = getFirstValidSlot(
           getKarachiDateOffset(1, nowMs),
           isUr,
           nowMs
@@ -1480,12 +1613,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         : customDate || getKarachiDateOffset(2, nowMs);
 
     if (isTimeSlotPassedForDate(resolvedIsoDate, timeSlot, 'booking', nowMs)) {
-      const nextSameDay = getFirstValidHandymanSlot(resolvedIsoDate, isUr, nowMs);
+      const nextSameDay = getFirstValidSlot(resolvedIsoDate, isUr, nowMs);
       if (nextSameDay) {
         setTimeSlot(nextSameDay);
       } else {
         setDateChoice('tomorrow');
-        const nextTomorrow = getFirstValidHandymanSlot(
+        const nextTomorrow = getFirstValidSlot(
           getKarachiDateOffset(1, nowMs),
           isUr,
           nowMs
@@ -1516,9 +1649,20 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
           : `Tomorrow (${resolvedIsoDate})`
         : resolvedIsoDate;
 
-    const detected = detectServiceSubCategoryForCategory(trimmed, category);
+    const detected = selectedSolarSub
+      ? {
+          id: selectedSolarSub.id,
+          titleEn: selectedSolarSub.name,
+          titleUr: selectedSolarSub.romanName,
+          wasAutoDetected: true,
+        }
+      : detectServiceSubCategoryForCategory(trimmed, category);
     const issueTitle =
-      trimmed.length >= 3
+      selectedSolarSub && trimmed.length >= 3
+        ? `${selectedSolarSub.name} — ${trimmed}`.slice(0, 72)
+        : selectedSolarSub
+        ? selectedSolarSub.name
+        : trimmed.length >= 3
         ? trimmed.slice(0, 72)
         : isUr
         ? 'Awaz mein kaam ki darkhwast'
@@ -1526,6 +1670,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
     const issueDescription =
       trimmed.length >= 3
         ? trimmed
+        : selectedSolarSub
+        ? `${selectedSolarSub.name} (${formatPKR(selectedSolarSub.price)})`
         : isUr
         ? 'Customer ne awaz (voice note) mein masla bataya hai. Sun kar rate dein.'
         : 'Customer explained the issue via voice note. Listen and submit your bid.';
@@ -1575,6 +1721,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       setArea('');
       setCustomArea('');
       setAreaSearchQuery('');
+      setSelectedSolarSubId(null);
       setIsEditingFromSummary(false);
       setShowPendingConfirmSummary(false);
       setCustomerName(getInitialCustomerName(currentUser?.fullName));
@@ -2046,15 +2193,112 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         </a>
       </div>
 
+      {/* Solar only: Sub-services BEFORE the booking form (tap to select, highlighted when selected) */}
+      {isSolar && (
+        <section aria-label={isUr ? 'Solar service chunein' : 'Choose a Solar service'}>
+          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3.5">
+            <h2 className="font-display text-lg sm:text-2xl font-bold text-white">
+              {isUr ? 'Solar Service Chunein' : 'Choose Your Solar Service'}
+            </h2>
+            <span className="text-xs text-[#D4AF37] font-semibold">
+              {isUr ? 'Tap kar ke select karein' : 'Tap to select'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {category.subServices.map((sub) => {
+              const title = isUr ? sub.romanName : sub.name;
+              const subtitle = isUr ? sub.romanDescription : sub.description;
+              const isSelected = selectedSolarSubId === sub.id;
+
+              return (
+                <button
+                  key={sub.id}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => {
+                    setSubmitError('');
+                    setSelectedSolarSubId(sub.id);
+                  }}
+                  className={`group text-left rounded-2xl p-4 flex flex-col justify-between gap-3 transition-all active:scale-[0.99] cursor-pointer border-2 ${
+                    isSelected
+                      ? 'bg-[#1A160B] border-[#D4AF37] shadow-[0_0_24px_rgba(212,175,55,0.22)]'
+                      : 'bg-[#0B0D13] border-[#D4AF37]/25 hover:border-[#D4AF37]/75'
+                  }`}
+                >
+                  <div className="flex items-start gap-3">
+                    <div
+                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors border ${
+                        isSelected
+                          ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                          : 'bg-[#D4AF37]/15 border-[#D4AF37]/40 text-[#D4AF37] group-hover:bg-[#D4AF37]/25'
+                      }`}
+                    >
+                      {isSelected ? (
+                        <CheckCircle2 className="w-5 h-5" />
+                      ) : (
+                        <Sparkles className="w-5 h-5" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3
+                        className={`font-display text-sm sm:text-base font-bold leading-snug transition-colors ${
+                          isSelected
+                            ? 'text-[#F4E4B0]'
+                            : 'text-white group-hover:text-[#F4E4B0]'
+                        }`}
+                      >
+                        {title}
+                      </h3>
+                      <p className="text-xs text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
+                        {subtitle}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 block">
+                        {isSelected
+                          ? isUr
+                            ? 'CHUNI GAYI SERVICE'
+                            : 'Selected'
+                          : isUr
+                          ? 'Andazan Rate'
+                          : 'Estimated Price'}
+                      </span>
+                      <span className="text-sm font-extrabold text-[#F4E4B0] tabular-nums block">
+                        {formatPKR(sub.price)}
+                      </span>
+                    </div>
+                    {isSelected ? (
+                      <span className="px-2 py-0.5 rounded-lg bg-[#D4AF37] text-[#09090B] text-[10px] font-extrabold shrink-0">
+                        {isUr ? 'Chuni Gayi' : 'Selected'}
+                      </span>
+                    ) : (
+                      <ArrowRight className="w-4 h-4 text-[#D4AF37] shrink-0 group-hover:translate-x-0.5 transition-transform" />
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* PART 1: ONE BIG SIMPLE PROBLEM BOX (NO FORCED CATEGORY PICKER) */}
       <section className="rounded-3xl bg-gradient-to-br from-[#171308] via-[#0B0D13] to-[#0B0D13] border-2 border-[#D4AF37]/55 p-5 sm:p-8 shadow-[0_18px_48px_rgba(0,0,0,0.55),0_0_32px_rgba(212,175,55,0.12)]">
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
           <div>
             {(() => {
-              const liveDetected = detectServiceSubCategoryForCategory(
-                problemText.trim(),
-                category
-              );
+              const liveDetected = selectedSolarSub
+                ? {
+                    id: selectedSolarSub.id,
+                    titleEn: selectedSolarSub.name,
+                    titleUr: selectedSolarSub.romanName,
+                    wasAutoDetected: true,
+                  }
+                : detectServiceSubCategoryForCategory(problemText.trim(), category);
               const headerServiceLabel = liveDetected.wasAutoDetected
                 ? isUr
                   ? liveDetected.titleUr
@@ -2064,7 +2308,9 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 : category.name;
               return (
                 <p className="text-xs font-bold tracking-wider uppercase text-[#D4AF37] mb-1">
-                  {liveDetected.wasAutoDetected ? headerServiceLabel : `${category.index}. ${headerServiceLabel}`}
+                  {liveDetected.wasAutoDetected
+                    ? headerServiceLabel
+                    : `${category.index}. ${headerServiceLabel}`}
                 </p>
               );
             })()}
@@ -2188,11 +2434,15 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => handleRemovePhoto(photo.id)}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleRemovePhoto(photo.id);
+                      }}
                       aria-label={isUr ? 'Photo hatayein' : 'Remove photo'}
-                      className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/80 text-white hover:bg-red-600 flex items-center justify-center cursor-pointer"
+                      className="absolute top-1 right-1 z-10 w-7 h-7 rounded-full bg-black/85 text-white hover:bg-red-600 flex items-center justify-center cursor-pointer shadow-md"
                     >
-                      <X className="w-3.5 h-3.5" />
+                      <X className="w-3.5 h-3.5 pointer-events-none" />
                     </button>
                   </div>
                 ))}
@@ -2266,9 +2516,13 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 </label>
               </div>
 
-              {problemText.trim().length >= 3 && (
+              {(problemText.trim().length >= 3 || selectedSolarSub) && (
                 <span className="text-[11px] font-semibold text-emerald-300">
-                  {isUr
+                  {selectedSolarSub
+                    ? isUr
+                      ? `Chuni gayi service: ${selectedSolarSub.romanName} (${formatPKR(selectedSolarSub.price)})`
+                      : `Selected: ${selectedSolarSub.name} (${formatPKR(selectedSolarSub.price)})`
+                    : isUr
                     ? `Category: ${detectedCategory.titleUr}`
                     : `Auto-detected: ${detectedCategory.titleEn}`}
                 </span>
@@ -2337,12 +2591,14 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                 }}
                 className="w-full min-h-[46px] px-3 rounded-xl bg-[#131620] border border-[#D4AF37]/30 text-xs sm:text-sm font-semibold text-white focus:outline-none focus:border-[#D4AF37]"
               >
-                {(isUr ? TIME_SLOTS_UR : TIME_SLOTS_EN)
+                {(isUr ? activeSlotsUr : activeSlotsEn)
                   .filter((slot) => {
-                    const isUrgentOption =
-                      slot === TIME_SLOTS_EN[0] || slot === TIME_SLOTS_UR[0];
-                    if (isUrgentOption && activeDateIso !== todayIsoPkt) {
-                      return false;
+                    if (!isSolar) {
+                      const isUrgentOption =
+                        slot === TIME_SLOTS_EN[0] || slot === TIME_SLOTS_UR[0];
+                      if (isUrgentOption && activeDateIso !== todayIsoPkt) {
+                        return false;
+                      }
                     }
                     return true;
                   })
@@ -2362,6 +2618,13 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   ? `Pakistan Waqt: ${pktClockLabel}`
                   : `Pakistan Time: ${pktClockLabel}`}
               </p>
+              {isSolar && (
+                <p className="mt-1 text-[11px] text-slate-400">
+                  {isUr
+                    ? 'Agar koi aur waqt chahiye to upar tafseel mein likh dein.'
+                    : 'Need a different time? Write it in the description above.'}
+                </p>
+              )}
               {isTimeSlotPassedForDate(activeDateIso, timeSlot, 'booking', pktNowMs) && (
                 <p className="mt-1 text-[11px] font-semibold text-amber-300">
                   {isUr
@@ -2642,7 +2905,11 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
           </button>
 
           <p className="text-xs sm:text-sm text-slate-300 text-center leading-relaxed">
-            {isUr
+            {isSolar
+              ? isUr
+                ? 'Aap ka number share nahi hoga. Booking confirm karne ke liye 20% advance jama karein. Baqi 80% kaam ke baad naqad.'
+                : 'Pay 20% advance to confirm. Remaining 80% in cash after work.'
+              : isUr
               ? 'Aap ka number share nahi hoga. Booking confirm karne ke liye 20% advance Escrow mein jama karein, baqi 80% kaam mukammal hone ke baad.'
               : 'Pay 20% advance in Escrow to confirm booking, remaining 80% after work completion.'}
           </p>
@@ -2657,7 +2924,8 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         </form>
       </section>
 
-      {/* Below box: 8 Services as small optional cards */}
+      {/* Below box: 8 Services as small optional cards (hidden on Solar because Solar cards are above the form) */}
+      {!isSolar && (
       <section aria-label={isUr ? 'Ya service chun lein' : 'Or choose a service'}>
         <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3.5">
           <h2 className="font-display text-lg sm:text-2xl font-bold text-white">
@@ -2771,6 +3039,7 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
               })}
         </div>
       </section>
+      )}
 
       {/* Bottom Trust Badges */}
       <section
@@ -2814,7 +3083,11 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
               {isUr ? 'Paisa Mehfooz' : 'Money Safe'}
             </h3>
             <p className="hidden sm:block text-xs text-slate-400 mt-0.5">
-              {isUr
+              {isSolar
+                ? isUr
+                  ? '20% advance confirm ke liye. Baqi 80% kaam ke baad naqad.'
+                  : 'Pay 20% advance to confirm. Remaining 80% in cash after work.'
+                : isUr
                 ? '20% advance Escrow, baqi 80% kaam ke baad'
                 : '20% advance in Escrow, 80% after work'}
             </p>
@@ -2854,24 +3127,74 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
             </div>
 
             <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 text-left space-y-2 text-xs sm:text-sm">
-              <div className="flex items-start justify-between gap-3">
-                <span className="text-slate-400 shrink-0">Service</span>
-                <span className="font-bold text-white text-right">
-                  {(() => {
-                    const detectedSummary = detectServiceSubCategoryForCategory(
-                      problemText.trim(),
-                      category
-                    );
-                    return detectedSummary.wasAutoDetected
-                      ? isUr
-                        ? detectedSummary.titleUr
-                        : detectedSummary.titleEn
-                      : isUr
-                      ? category.romanTitle
-                      : category.name;
-                  })()}
-                </span>
-              </div>
+              {(() => {
+                const detectedSummary = selectedSolarSub
+                  ? {
+                      id: selectedSolarSub.id,
+                      titleEn: selectedSolarSub.name,
+                      titleUr: selectedSolarSub.romanName,
+                      wasAutoDetected: true,
+                    }
+                  : detectServiceSubCategoryForCategory(problemText.trim(), category);
+                const solarConfirmSub = isSolar
+                  ? selectedSolarSub ||
+                    (detectedSummary.wasAutoDetected
+                      ? category.subServices.find((s) => s.id === detectedSummary.id) || null
+                      : null)
+                  : null;
+                const estTotal = solarConfirmSub ? solarConfirmSub.price : 0;
+                const estAdvance20 = Math.round(estTotal * 0.2);
+                const estRemaining80 = Math.max(0, estTotal - estAdvance20);
+                const serviceLabel = detectedSummary.wasAutoDetected
+                  ? isUr
+                    ? detectedSummary.titleUr
+                    : detectedSummary.titleEn
+                  : isUr
+                  ? category.romanTitle
+                  : category.name;
+
+                return (
+                  <>
+                    <div className="flex items-start justify-between gap-3">
+                      <span className="text-slate-400 shrink-0">Service</span>
+                      <span className="font-bold text-white text-right">
+                        {solarConfirmSub
+                          ? `${serviceLabel} - ${formatPKR(estTotal)}`
+                          : serviceLabel}
+                      </span>
+                    </div>
+                    {solarConfirmSub && (
+                      <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/35 p-2.5 space-y-1.5 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-300">
+                            {isUr
+                              ? '20% advance abhi ada karein (Andazan)'
+                              : '20% advance to pay now (Estimated)'}
+                          </span>
+                          <span className="font-extrabold text-[#F4E4B0] tabular-nums shrink-0">
+                            {formatPKR(estAdvance20)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-slate-300">
+                            {isUr
+                              ? '80% kaam ke baad naqad (Andazan)'
+                              : '80% cash after work (Estimated)'}
+                          </span>
+                          <span className="font-bold text-white tabular-nums shrink-0">
+                            {formatPKR(estRemaining80)}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-400 pt-0.5 leading-snug">
+                          {isUr
+                            ? 'Estimated: Final rate partner ki bid ke mutabiq tay ho sakta hai.'
+                            : 'Estimated: Final price depends on partner bid.'}
+                        </p>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
               <div className="flex items-start justify-between gap-3">
                 <span className="text-slate-400 shrink-0">{isUr ? 'Naam' : 'Name'}</span>
                 <span className="font-semibold text-white text-right">{customerName.trim()}</span>
@@ -2906,12 +3229,14 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   · {formatPreferredTimeDisplay(timeSlot, language)}
                 </span>
               </div>
-              <div className="pt-1.5 border-t border-white/10">
-                <span className="text-slate-400 block mb-0.5">{isUr ? 'Masla' : 'Issue'}</span>
-                <p className="font-medium text-white break-words line-clamp-3">
-                  {problemText.trim()}
-                </p>
-              </div>
+              {(problemText.trim() || !selectedSolarSub) && (
+                <div className="pt-1.5 border-t border-white/10">
+                  <span className="text-slate-400 block mb-0.5">{isUr ? 'Masla' : 'Issue'}</span>
+                  <p className="font-medium text-white break-words line-clamp-3">
+                    {problemText.trim() || selectedSolarSub?.name || ''}
+                  </p>
+                </div>
+              )}
               {photos.length > 0 && (
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-slate-400">{isUr ? 'Tasveerein' : 'Photos'}</span>

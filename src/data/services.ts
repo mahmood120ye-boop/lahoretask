@@ -122,7 +122,7 @@ export const SERVICE_CATEGORIES: ServiceCategory[] = [
       {
         id: 'solar-deep-wash',
         categoryId: 'solar',
-        name: 'Deep Wash',
+        name: 'Deep Wash + Checking',
         romanName: 'Gehri Safai aur Inverter Jaanch',
         description:
           'Full multi-pass panel wash, bird mark cleaning, inverter check, and wire check.',
