@@ -2193,10 +2193,10 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
         </a>
       </div>
 
-      {/* Solar only: Sub-services BEFORE the booking form (tap to select, highlighted when selected) */}
+      {/* Solar only: Compact 2x2 selectable sub-service buttons BEFORE the booking form */}
       {isSolar && (
         <section aria-label={isUr ? 'Solar service chunein' : 'Choose a Solar service'}>
-          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3.5">
+          <div className="flex flex-wrap items-baseline justify-between gap-2 mb-2.5">
             <h2 className="font-display text-lg sm:text-2xl font-bold text-white">
               {isUr ? 'Solar Service Chunein' : 'Choose Your Solar Service'}
             </h2>
@@ -2205,10 +2205,9 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="grid grid-cols-2 gap-2.5">
             {category.subServices.map((sub) => {
               const title = isUr ? sub.romanName : sub.name;
-              const subtitle = isUr ? sub.romanDescription : sub.description;
               const isSelected = selectedSolarSubId === sub.id;
 
               return (
@@ -2219,66 +2218,28 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
                   onClick={() => {
                     setSubmitError('');
                     setSelectedSolarSubId(sub.id);
+                    window.requestAnimationFrame(() => {
+                      document
+                        .getElementById('solar-booking-form-section')
+                        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                    });
                   }}
-                  className={`group text-left rounded-2xl p-4 flex flex-col justify-between gap-3 transition-all active:scale-[0.99] cursor-pointer border-2 ${
+                  className={`min-h-[54px] rounded-xl px-3 py-2.5 text-left flex flex-col justify-center gap-0.5 transition-all active:scale-[0.98] cursor-pointer border ${
                     isSelected
-                      ? 'bg-[#1A160B] border-[#D4AF37] shadow-[0_0_24px_rgba(212,175,55,0.22)]'
-                      : 'bg-[#0B0D13] border-[#D4AF37]/25 hover:border-[#D4AF37]/75'
+                      ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B] shadow-[0_0_18px_rgba(212,175,55,0.28)]'
+                      : 'bg-[#0B0D13] border-[#D4AF37]/30 hover:border-[#D4AF37]/75 text-white'
                   }`}
                 >
-                  <div className="flex items-start gap-3">
-                    <div
-                      className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors border ${
-                        isSelected
-                          ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
-                          : 'bg-[#D4AF37]/15 border-[#D4AF37]/40 text-[#D4AF37] group-hover:bg-[#D4AF37]/25'
-                      }`}
-                    >
-                      {isSelected ? (
-                        <CheckCircle2 className="w-5 h-5" />
-                      ) : (
-                        <Sparkles className="w-5 h-5" />
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <h3
-                        className={`font-display text-sm sm:text-base font-bold leading-snug transition-colors ${
-                          isSelected
-                            ? 'text-[#F4E4B0]'
-                            : 'text-white group-hover:text-[#F4E4B0]'
-                        }`}
-                      >
-                        {title}
-                      </h3>
-                      <p className="text-xs text-slate-400 mt-0.5 line-clamp-2 leading-relaxed">
-                        {subtitle}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="pt-2.5 border-t border-white/10 flex items-center justify-between gap-2">
-                    <div className="min-w-0">
-                      <span className="text-[9px] font-semibold uppercase tracking-wide text-slate-400 block">
-                        {isSelected
-                          ? isUr
-                            ? 'CHUNI GAYI SERVICE'
-                            : 'Selected'
-                          : isUr
-                          ? 'Andazan Rate'
-                          : 'Estimated Price'}
-                      </span>
-                      <span className="text-sm font-extrabold text-[#F4E4B0] tabular-nums block">
-                        {formatPKR(sub.price)}
-                      </span>
-                    </div>
-                    {isSelected ? (
-                      <span className="px-2 py-0.5 rounded-lg bg-[#D4AF37] text-[#09090B] text-[10px] font-extrabold shrink-0">
-                        {isUr ? 'Chuni Gayi' : 'Selected'}
-                      </span>
-                    ) : (
-                      <ArrowRight className="w-4 h-4 text-[#D4AF37] shrink-0 group-hover:translate-x-0.5 transition-transform" />
-                    )}
-                  </div>
+                  <span className="text-xs sm:text-sm font-bold leading-tight truncate">
+                    {title}
+                  </span>
+                  <span
+                    className={`text-xs sm:text-sm font-extrabold tabular-nums leading-tight ${
+                      isSelected ? 'text-[#09090B]' : 'text-[#F4E4B0]'
+                    }`}
+                  >
+                    {formatPKR(sub.price)}
+                  </span>
                 </button>
               );
             })}
@@ -2287,7 +2248,12 @@ export const HandymanFolderView: React.FC<HandymanFolderViewProps> = ({
       )}
 
       {/* PART 1: ONE BIG SIMPLE PROBLEM BOX (NO FORCED CATEGORY PICKER) */}
-      <section className="rounded-3xl bg-gradient-to-br from-[#171308] via-[#0B0D13] to-[#0B0D13] border-2 border-[#D4AF37]/55 p-5 sm:p-8 shadow-[0_18px_48px_rgba(0,0,0,0.55),0_0_32px_rgba(212,175,55,0.12)]">
+      <section
+        id={isSolar ? 'solar-booking-form-section' : undefined}
+        className={`rounded-3xl bg-gradient-to-br from-[#171308] via-[#0B0D13] to-[#0B0D13] border-2 border-[#D4AF37]/55 p-5 sm:p-8 shadow-[0_18px_48px_rgba(0,0,0,0.55),0_0_32px_rgba(212,175,55,0.12)] ${
+          isSolar ? 'scroll-mt-4' : ''
+        }`}
+      >
         <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
           <div>
             {(() => {
