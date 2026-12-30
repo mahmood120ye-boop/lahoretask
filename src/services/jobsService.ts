@@ -4336,6 +4336,8 @@ export interface JobChatUnreadSummary {
   pendingOffersCount: number;
   totalMessagesCount: number;
   latestPendingOfferAmount?: number;
+  latestOfferAtMs?: number;
+  latestActivityAtMs?: number;
 }
 
 export function subscribeJobChatUnreadSummary(
@@ -4375,14 +4377,28 @@ export function subscribeJobChatUnreadSummary(
     let pendingOffersCount = 0;
     let latestPendingOfferAmount = 0;
     let latestPendingOfferAt = -1;
+    let latestOfferAtMs = 0;
+    let latestActivityAtMs = 0;
     filtered.forEach((m) => {
+      if (m.createdAtMs > latestActivityAtMs) {
+        latestActivityAtMs = m.createdAtMs;
+      }
       if (m.senderUid !== userUid && m.createdAtMs > lastRead) {
         unreadCount += 1;
       }
+      if (m.type === 'offer') {
+        if (m.createdAtMs > latestOfferAtMs) {
+          latestOfferAtMs = m.createdAtMs;
+        }
+      }
       if (m.type === 'offer' && m.offerStatus === 'pending') {
         pendingOffersCount += 1;
-        if (m.offerAmount && m.offerAmount > 0 && m.createdAtMs >= latestPendingOfferAt) {
+        if (m.createdAtMs > latestPendingOfferAt) {
           latestPendingOfferAt = m.createdAtMs;
+          if (m.offerAmount && m.offerAmount > 0) {
+            latestPendingOfferAmount = m.offerAmount;
+          }
+        } else if (!latestPendingOfferAmount && m.offerAmount && m.offerAmount > 0) {
           latestPendingOfferAmount = m.offerAmount;
         }
       }
@@ -4393,6 +4409,8 @@ export function subscribeJobChatUnreadSummary(
       pendingOffersCount,
       totalMessagesCount: filtered.length,
       ...(latestPendingOfferAmount > 0 ? { latestPendingOfferAmount } : {}),
+      ...(latestOfferAtMs > 0 ? { latestOfferAtMs } : {}),
+      ...(latestActivityAtMs > 0 ? { latestActivityAtMs } : {}),
     });
   };
 

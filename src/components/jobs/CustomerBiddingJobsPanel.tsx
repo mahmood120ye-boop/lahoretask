@@ -80,6 +80,10 @@ import {
   getAdvancePayButtonLabel,
   getEscrowBreakdownLabels,
 } from '../../utils/i18n';
+import {
+  classifyServiceJobForCustomer,
+  compareClassifiedCustomerBookings,
+} from '../../utils/bookingSorting';
 
 interface CustomerBiddingJobsPanelProps {
   currentUser: UserProfile | null;
@@ -355,7 +359,9 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                 existing &&
                 existing.unreadCount === summary.unreadCount &&
                 existing.pendingOffersCount === summary.pendingOffersCount &&
-                existing.totalMessagesCount === summary.totalMessagesCount
+                existing.totalMessagesCount === summary.totalMessagesCount &&
+                existing.latestOfferAtMs === summary.latestOfferAtMs &&
+                existing.latestActivityAtMs === summary.latestActivityAtMs
               ) {
                 return prev;
               }
@@ -442,7 +448,19 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
         </div>
       ) : (
         <div className="space-y-4">
-          {displayedJobs.map((job) => {
+          {[...displayedJobs]
+            .map((job) => ({
+              job,
+              classified: classifyServiceJobForCustomer({
+                job,
+                bids: bidsByJob[job.jobId] || [],
+                quotes: quotesByJob[job.jobId] || [],
+                chatSummary: chatUnreadByJob[job.jobId],
+                hasLocalSubmittedTxn: Boolean(submittedTxnByJob[job.jobId]),
+              }),
+            }))
+            .sort((a, b) => compareClassifiedCustomerBookings(a.classified, b.classified))
+            .map(({ job, classified }) => {
             const bids = bidsByJob[job.jobId] || [];
             const quotes = quotesByJob[job.jobId] || [];
             const otps = otpsByJob[job.jobId];
@@ -556,7 +574,20 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                         : ''}
                     </p>
                   </div>
-                  <div className="text-right shrink-0 space-y-1">
+                  <div className="text-right shrink-0 space-y-1 flex flex-col items-end">
+                    {classified.tier === 1 && classified.newOffersCount > 0 && (
+                      <span
+                        data-testid={`panel-job-new-offer-badge-${job.jobId}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[10px] font-extrabold leading-none tabular-nums shadow-sm"
+                      >
+                        {classified.newOffersCount}{' '}
+                        {isUr
+                          ? 'Nayi Offer'
+                          : classified.newOffersCount === 1
+                          ? 'New Offer'
+                          : 'New Offers'}
+                      </span>
+                    )}
                     <span
                       className={`inline-block px-2 py-0.5 rounded-lg border text-[10px] font-bold uppercase ${
                         isExpired

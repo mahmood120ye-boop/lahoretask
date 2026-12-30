@@ -34,6 +34,7 @@ interface NavigationProps {
   user: UserProfile | null;
   upcomingCount: number;
   actionRequiredCount?: number;
+  newOffersCount?: number;
   isPartner?: boolean;
   onOpenPartnerJobs?: () => void;
 }
@@ -53,6 +54,7 @@ export const TopBar: React.FC<NavigationProps> = ({
   user,
   upcomingCount,
   actionRequiredCount = 0,
+  newOffersCount = 0,
   isPartner = false,
   onOpenPartnerJobs,
 }) => {
@@ -207,7 +209,22 @@ export const TopBar: React.FC<NavigationProps> = ({
             className={`${navBtnClass(Boolean(user) && activeTab === 'bookings')} inline-flex items-center gap-1`}
           >
             <span>{isUr ? 'Booking' : 'Bookings'}</span>
-            {user && actionRequiredCount > 0 ? (
+            {user && newOffersCount > 0 ? (
+              <span
+                data-testid="topbar-bookings-new-offers-badge"
+                aria-label={
+                  isUr
+                    ? `${newOffersCount} nayi offer`
+                    : `${newOffersCount} new ${newOffersCount === 1 ? 'offer' : 'offers'}`
+                }
+                className="h-[18px] px-1.5 rounded-full bg-emerald-600 text-white text-[9px] sm:text-[10px] font-extrabold leading-none inline-flex items-center justify-center gap-0.5 tabular-nums shadow-sm whitespace-nowrap"
+              >
+                <span>{newOffersCount}</span>
+                <span className="hidden sm:inline">
+                  {isUr ? 'Nayi Offer' : newOffersCount === 1 ? 'New Offer' : 'New Offers'}
+                </span>
+              </span>
+            ) : user && actionRequiredCount > 0 ? (
               <span
                 data-testid="topbar-bookings-action-badge"
                 aria-label={
@@ -284,6 +301,7 @@ interface BottomTabBarProps {
   onExitLogin?: () => void;
   upcomingCount: number;
   actionRequiredCount?: number;
+  newOffersCount?: number;
 }
 
 export const BottomTabBar: React.FC<BottomTabBarProps> = ({
@@ -302,6 +320,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   onExitLogin,
   upcomingCount,
   actionRequiredCount = 0,
+  newOffersCount = 0,
 }) => {
   const isUr = language === 'ur';
   const showPartnerJobs = Boolean((isPartner || isPartnerJobsActive) && (onOpenPartnerJobs || isPartnerJobsActive));
@@ -395,7 +414,19 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
             <CalendarCheck
               className={`w-5 h-5 ${isBookingsActive ? 'stroke-[2.25]' : ''}`}
             />
-            {user && actionRequiredCount > 0 ? (
+            {user && newOffersCount > 0 ? (
+              <span
+                data-testid="bottomnav-bookings-new-offers-badge"
+                aria-label={
+                  isUr
+                    ? `${newOffersCount} nayi offer`
+                    : `${newOffersCount} new ${newOffersCount === 1 ? 'offer' : 'offers'}`
+                }
+                className="absolute -top-2 left-3 px-1.5 h-[16px] rounded-full bg-emerald-600 text-white text-[8.5px] font-extrabold flex items-center justify-center tabular-nums shadow-sm whitespace-nowrap"
+              >
+                {newOffersCount} {isUr ? 'Nayi Offer' : 'New Offer'}
+              </span>
+            ) : user && actionRequiredCount > 0 ? (
               <span
                 data-testid="bottomnav-bookings-action-badge"
                 aria-label={

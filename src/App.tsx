@@ -2786,6 +2786,9 @@ export default function App() {
       })
     : [];
   const actionRequiredCount = actionRequiredItems.length;
+  const newOffersCount = actionRequiredItems
+    .filter((item) => item.kind === 'offers')
+    .reduce((sum, item) => sum + (item.offerCount || 1), 0);
   const visibleActionRequiredItems = actionRequiredItems.filter(
     (item) => !item.dismissible || !dismissedActionIds.includes(item.id)
   );
@@ -2848,6 +2851,7 @@ export default function App() {
         user={user}
         upcomingCount={upcomingCount}
         actionRequiredCount={actionRequiredCount}
+        newOffersCount={newOffersCount}
         isPartner={isPartnerForNav}
         onOpenPartnerJobs={isPartnerForNav ? enterWorkerRoute : undefined}
       />
@@ -3124,6 +3128,7 @@ export default function App() {
         onClearCategory={() => setSelectedCategoryId(null)}
         upcomingCount={upcomingCount}
         actionRequiredCount={actionRequiredCount}
+        newOffersCount={newOffersCount}
       />
 
       {user && bookingModal.isOpen && (

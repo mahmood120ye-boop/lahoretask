@@ -31,6 +31,10 @@ import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
 import { formatCompletedDateDisplay, formatPreferredDateDisplay, getStoredLanguage } from '../utils/i18n';
 import { doesJobMatchWorker } from '../utils/workerMatching';
 import { isPendingFixedBookingExpired } from '../utils/handymanAutoDetect';
+import {
+  getFixedBookingLastActivityMs,
+  getScheduledStartMs,
+} from '../utils/bookingSorting';
 import { BrandLogo } from './BrandLogo';
 import {
   PartnerBiddingJobsPanel,
@@ -315,14 +319,25 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
 
   const activeJobs = useMemo(
     () =>
-      scopedBookings.filter(
-        (b) => b.status === 'Upcoming' && !isPendingFixedBookingExpired(b)
-      ),
+      scopedBookings
+        .filter((b) => b.status === 'Upcoming' && !isPendingFixedBookingExpired(b))
+        .sort((a, b) => {
+          const schedDiff =
+            getScheduledStartMs(a.date, a.timeSlot, a.createdAt) -
+            getScheduledStartMs(b.date, b.timeSlot, b.createdAt);
+          if (schedDiff !== 0) return schedDiff;
+          return getFixedBookingLastActivityMs(b) - getFixedBookingLastActivityMs(a);
+        }),
     [scopedBookings]
   );
 
   const completedJobs = useMemo(
-    () => scopedBookings.filter((b) => b.status === 'Completed'),
+    () =>
+      scopedBookings
+        .filter((b) => b.status === 'Completed')
+        .sort(
+          (a, b) => getFixedBookingLastActivityMs(b) - getFixedBookingLastActivityMs(a)
+        ),
     [scopedBookings]
   );
 

@@ -100,6 +100,10 @@ import {
   jobSkillForCategory,
   partnerHasSkill,
 } from '../../utils/skills';
+import {
+  compareWorkerConfirmedUpcomingJobs,
+  parseTimeMs,
+} from '../../utils/bookingSorting';
 
 export type PartnerTabMode = 'new_tasks' | 'my_bids' | 'my_jobs' | 'completed';
 
@@ -877,13 +881,21 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     });
   }, [myAcceptedJobsList, workerMatchCtx]);
 
-  // Sort ALL open/pending tasks newest first so newly posted customer bookings appear at the top
+  // Sort ALL open/pending tasks needing offers by latest activity first
   const sortedOpenJobs = useMemo(() => {
-    return [...openJobs].sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+    return [...openJobs].sort(
+      (a, b) =>
+        Math.max(parseTimeMs(b.updatedAt), parseTimeMs(b.createdAt)) -
+        Math.max(parseTimeMs(a.updatedAt), parseTimeMs(a.createdAt))
+    );
   }, [openJobs]);
 
   const sortedOtherOpenJobs = useMemo(() => {
-    return [...otherSkillOpenJobs].sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+    return [...otherSkillOpenJobs].sort(
+      (a, b) =>
+        Math.max(parseTimeMs(b.updatedAt), parseTimeMs(b.createdAt)) -
+        Math.max(parseTimeMs(a.updatedAt), parseTimeMs(a.createdAt))
+    );
   }, [otherSkillOpenJobs]);
 
   const handleAddSkillForJob = async (job: ServiceJobRequest) => {
@@ -1207,18 +1219,43 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   ]);
 
   const displayedAcceptedJobs = useMemo(() => {
+    const compareCompleted = (a: ServiceJobRequest, b: ServiceJobRequest) =>
+      Math.max(
+        parseTimeMs(b.releasedAt),
+        parseTimeMs(b.completeOtpVerifiedAt),
+        parseTimeMs(b.updatedAt),
+        parseTimeMs(b.createdAt)
+      ) -
+      Math.max(
+        parseTimeMs(a.releasedAt),
+        parseTimeMs(a.completeOtpVerifiedAt),
+        parseTimeMs(a.updatedAt),
+        parseTimeMs(a.createdAt)
+      );
+
     if (activeTab === 'completed') {
-      return trulyConfirmedJobsList.filter((j) => isCompletedServiceJob(j.status));
+      return trulyConfirmedJobsList
+        .filter((j) => isCompletedServiceJob(j.status))
+        .sort(compareCompleted);
     }
     if (activeTab === 'my_jobs' || activeTab === 'new_tasks') {
-      return trulyConfirmedJobsList.filter((j) => !isCompletedServiceJob(j.status));
+      return trulyConfirmedJobsList
+        .filter((j) => !isCompletedServiceJob(j.status))
+        .sort(compareWorkerConfirmedUpcomingJobs);
     }
-    if (!statusFilter) return trulyConfirmedJobsList;
-    return trulyConfirmedJobsList.filter((j) =>
-      statusFilter === 'Completed'
-        ? isCompletedServiceJob(j.status)
-        : !isCompletedServiceJob(j.status)
-    );
+    const base = !statusFilter
+      ? [...trulyConfirmedJobsList]
+      : trulyConfirmedJobsList.filter((j) =>
+          statusFilter === 'Completed'
+            ? isCompletedServiceJob(j.status)
+            : !isCompletedServiceJob(j.status)
+        );
+    return base.sort((a, b) => {
+      const aComp = isCompletedServiceJob(a.status);
+      const bComp = isCompletedServiceJob(b.status);
+      if (aComp !== bComp) return aComp ? 1 : -1;
+      return aComp ? compareCompleted(a, b) : compareWorkerConfirmedUpcomingJobs(a, b);
+    });
   }, [trulyConfirmedJobsList, statusFilter, activeTab]);
 
   const formatPartnerActionError = (err: unknown, fallbackEn: string, fallbackUr: string): string => {

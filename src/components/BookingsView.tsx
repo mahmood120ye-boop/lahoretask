@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -102,6 +102,14 @@ import {
   getEscrowBreakdownLabels,
   getStoredLanguage,
 } from '../utils/i18n';
+import {
+  classifyFixedBookingForCustomer,
+  classifyServiceJobForCustomer,
+  compareClassifiedCustomerBookings,
+  CustomerBookingsFilterTab,
+  CustomerClassifiedBooking,
+  matchesCustomerBookingsFilterTab,
+} from '../utils/bookingSorting';
 import { JobEscrowPaymentModal } from './jobs/JobEscrowPaymentModal';
 import { MaskedJobChatModal } from './jobs/MaskedJobChatModal';
 import { JobReleaseSuccessModal } from './jobs/JobReleaseSuccessModal';
@@ -135,7 +143,7 @@ interface BookingsViewProps {
   onDeepLinkHandled?: () => void;
 }
 
-type FilterTab = 'All' | BookingStatus;
+type FilterTab = CustomerBookingsFilterTab;
 
 const RATING_LABELS_EN: Record<number, string> = {
   1: 'Poor',
@@ -238,7 +246,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   const ratingLabels = isUr ? RATING_LABELS_UR : RATING_LABELS_EN;
   const usesLiftedJobs = liftedHandymanJobs !== undefined;
 
-  const [filter, setFilter] = useState<FilterTab>('All');
+  const hasUserSelectedFilterRef = useRef(false);
+  const [filter, setFilter] = useState<FilterTab>('Upcoming');
   const [localHandymanJobs, setLocalHandymanJobs] = useState<ServiceJobRequest[]>([]);
   const [localHandymanJobsLoading, setLocalHandymanJobsLoading] = useState(false);
   const [localHandymanJobsError, setLocalHandymanJobsError] = useState('');
@@ -438,7 +447,9 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                 existing &&
                 existing.unreadCount === summary.unreadCount &&
                 existing.pendingOffersCount === summary.pendingOffersCount &&
-                existing.totalMessagesCount === summary.totalMessagesCount
+                existing.totalMessagesCount === summary.totalMessagesCount &&
+                existing.latestOfferAtMs === summary.latestOfferAtMs &&
+                existing.latestActivityAtMs === summary.latestActivityAtMs
               ) {
                 return prev;
               }
@@ -550,6 +561,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
       }
 
       handledDeepLinkNonceRef.current = deepLinkAction.nonce;
+      hasUserSelectedFilterRef.current = true;
       setFilter('All');
       setSelectedDetailJobId(null);
       setExpandedCardIds((prev) => ({ ...prev, [targetJob.jobId]: true }));
@@ -589,6 +601,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     }
 
     handledDeepLinkNonceRef.current = deepLinkAction.nonce;
+    hasUserSelectedFilterRef.current = true;
     setFilter('All');
     setExpandedBookingIds((prev) => ({ ...prev, [targetBooking.id]: true }));
     window.setTimeout(() => {
@@ -646,42 +659,60 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     return b.status;
   };
 
-  const counts = {
-    All: bookings.length + handymanJobs.length,
-    Upcoming:
-      bookings.filter((b) => mapFixedBookingBucket(b) === 'Upcoming').length +
-      handymanJobs.filter((j) => mapJobStatusToBookingStatus(j) === 'Upcoming').length,
-    Completed:
-      bookings.filter((b) => mapFixedBookingBucket(b) === 'Completed').length +
-      handymanJobs.filter((j) => mapJobStatusToBookingStatus(j) === 'Completed').length,
-    Cancelled:
-      bookings.filter((b) => {
-        const s = mapFixedBookingBucket(b);
-        return s === 'Cancelled' || s === 'Expired';
-      }).length +
-      handymanJobs.filter((j) => {
-        const s = mapJobStatusToBookingStatus(j);
-        return s === 'Cancelled' || s === 'Expired';
-      }).length,
+  const classifiedEntries = useMemo(() => {
+    const nowMs = Date.now();
+    const serviceEntries = handymanJobs.map((job) => ({
+      kind: 'service_job' as const,
+      id: `job:${job.jobId}`,
+      job,
+      classified: classifyServiceJobForCustomer(
+        {
+          job,
+          bids: bidsByJob[job.jobId] || [],
+          quotes: quotesByJob[job.jobId] || [],
+          chatSummary: chatUnreadByJob[job.jobId],
+          hasLocalSubmittedTxn: Boolean(submittedTxnByJob[job.jobId]),
+        },
+        nowMs
+      ),
+    }));
+    const fixedEntries = bookings.map((booking) => ({
+      kind: 'booking' as const,
+      id: `booking:${booking.id}`,
+      booking,
+      classified: classifyFixedBookingForCustomer(booking, nowMs),
+    }));
+    return [...serviceEntries, ...fixedEntries].sort((a, b) =>
+      compareClassifiedCustomerBookings(a.classified, b.classified)
+    );
+  }, [handymanJobs, bookings, bidsByJob, quotesByJob, chatUnreadByJob, submittedTxnByJob, expiryTick]);
+
+  const counts: Record<FilterTab, number> = {
+    'Action Needed': classifiedEntries.filter((e) =>
+      matchesCustomerBookingsFilterTab(e.classified, 'Action Needed')
+    ).length,
+    Upcoming: classifiedEntries.filter((e) =>
+      matchesCustomerBookingsFilterTab(e.classified, 'Upcoming')
+    ).length,
+    Completed: classifiedEntries.filter((e) =>
+      matchesCustomerBookingsFilterTab(e.classified, 'Completed')
+    ).length,
+    All: classifiedEntries.length,
   };
 
-  const filtered =
-    filter === 'All'
-      ? bookings
-      : bookings.filter((b) => {
-          const s = mapFixedBookingBucket(b);
-          if (filter === 'Cancelled') return s === 'Cancelled' || s === 'Expired';
-          return s === filter;
-        });
-  const filteredHandymanJobs =
-    filter === 'All'
-      ? handymanJobs
-      : handymanJobs.filter((j) => {
-          const s = mapJobStatusToBookingStatus(j);
-          if (filter === 'Cancelled') return s === 'Cancelled' || s === 'Expired';
-          return s === filter;
-        });
-  const totalVisibleCount = filtered.length + filteredHandymanJobs.length;
+  useEffect(() => {
+    if (hasUserSelectedFilterRef.current) return;
+    setFilter(counts['Action Needed'] > 0 ? 'Action Needed' : 'Upcoming');
+  }, [counts['Action Needed']]);
+
+  const visibleBookingEntries = useMemo(
+    () =>
+      classifiedEntries.filter((e) =>
+        matchesCustomerBookingsFilterTab(e.classified, filter)
+      ),
+    [classifiedEntries, filter]
+  );
+  const totalVisibleCount = visibleBookingEntries.length;
   const combinedLoading = (isLoading || handymanJobsLoading) && totalVisibleCount === 0 && !handymanJobsError;
 
   const handleConfirmHandymanJobAction = async (jobId: string, action: 'cancel' | 'delete') => {
@@ -813,382 +844,292 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
   const getTabLabel = (tab: FilterTab) => {
     if (!isUr) return tab;
-    if (tab === 'All') return 'Sab';
-    return formatStatusLabel(tab, language);
+    if (tab === 'Action Needed') return 'Karwai Baqi';
+    if (tab === 'Upcoming') return 'Aanay Wali';
+    if (tab === 'Completed') return 'Mukammal';
+    return 'Sab';
   };
 
   const getEmptyHeading = () => {
     if (!isUr) {
+      if (filter === 'Action Needed') return 'No bookings need your action right now';
       return `No ${filter === 'All' ? '' : filter.toLowerCase() + ' '}bookings yet`;
     }
+    if (filter === 'Action Needed') return 'Abhi kisi booking par karwai baqi nahi';
     if (filter === 'Upcoming') return 'Abhi koi aanay wali booking nahi';
     if (filter === 'Completed') return 'Abhi koi mukammal booking nahi';
-    if (filter === 'Cancelled') return 'Abhi koi mansookh booking nahi';
     return 'Abhi koi booking nahi';
   };
 
-  return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
-      <button
-        type="button"
-        onClick={onBrowseServices}
-        className="inline-flex items-center gap-2 min-h-[44px] text-sm font-semibold text-[#D4AF37] hover:text-[#F4E4B0] mb-3 cursor-pointer transition-colors"
+  const renderServiceJobCard = (
+    job: ServiceJobRequest,
+    classified: CustomerClassifiedBooking
+  ) => {
+    const jobStatus = mapJobStatusToBookingStatus(job);
+    const isExpired = jobStatus === 'Expired';
+    const bids = bidsByJob[job.jobId] || [];
+    const quotes = quotesByJob[job.jobId] || [];
+    const otps = otpsByJob[job.jobId];
+    const isEscrowActive = isJobEscrowConfirmed(job);
+    const isOfferAcceptedAwaitingPayment = isJobOfferAcceptedAwaitingPayment(job);
+    const isJobAwaitingVerification =
+      isJobAdvanceAwaitingVerification(job) || Boolean(submittedTxnByJob[job.jobId]);
+    const bidLockCountdown = formatCountdown(job.bidLockExpiresAt);
+    const autoReleaseCountdown = formatCountdown(job.autoReleaseAt);
+    const isCancelledJob = job.status === 'cancelled';
+    const canCancelJob =
+      isOpenForBidsStatus(job.status) &&
+      !isExpired &&
+      bids.length === 0 &&
+      (job.bidsCount ?? 0) === 0;
+    const canDeleteJob =
+      isCancelledJob ||
+      ((isOpenForBidsStatus(job.status) || isExpired) &&
+        bids.length === 0 &&
+        (job.bidsCount ?? 0) === 0);
+    const canCancelOrDelete = canCancelJob || canDeleteJob;
+    const categoryLabel = getJobCategoryDisplayName(
+      job.subCategoryId,
+      job.subCategoryTitle,
+      isUr
+    );
+    const postedAgo = formatTimeAgo(job.createdAt, isUr);
+    const escrowSplit = getJobEscrowBreakdownAmounts(job);
+    const hasPartnerRateOffer =
+      typeof job.partnerRate === 'number' &&
+      job.partnerRate > 0 &&
+      !isOfferAcceptedAwaitingPayment &&
+      !isEscrowActive &&
+      job.status !== 'bid_accepted_awaiting_escrow' &&
+      job.status !== 'escrow_confirmed' &&
+      job.status !== 'in_progress' &&
+      job.status !== 'completed_awaiting_release' &&
+      job.status !== 'disputed' &&
+      job.status !== 'Confirmed' &&
+      job.status !== 'cancelled' &&
+      job.status !== 'released';
+    const statusText = formatJobDisplayStatusLabel(
+      {
+        status: job.status,
+        isExpired,
+        isEscrowActive,
+        isOfferAcceptedAwaitingPayment,
+        isAwaitingVerification: isJobAwaitingVerification,
+        hasPartnerRateOffer,
+      },
+      language
+    );
+
+    const pendingActionForJob =
+      pendingJobActionId?.jobId === job.jobId ? pendingJobActionId.action : null;
+    const chatSummary = chatUnreadByJob[job.jobId] || {
+      unreadCount: 0,
+      pendingOffersCount: 0,
+      totalMessagesCount: 0,
+    };
+    const effectiveBidsCount = Math.max(
+      bids.length,
+      job.bidsCount || 0,
+      chatSummary.pendingOffersCount || 0,
+      hasPartnerRateOffer ? 1 : 0
+    );
+    const isFixedOfferJob = job.categoryId === 'carwash';
+    const partnerNameDisplay = (
+      job.workerName ||
+      job.acceptedPartnerName ||
+      job.partnerName ||
+      ''
+    ).trim();
+    const partnerPhoneClean = (job.workerPhone || job.acceptedPartnerPhone || '').trim();
+    const partnerWaDigits = partnerPhoneClean.replace(/\D/g, '').replace(/^0/, '92');
+    const fullSplit = computeServiceCommissionSplit(
+      job.agreedAmount || job.partnerRate || job.baseBidAmount || 0
+    );
+    const isCompletedStage =
+      job.status === 'completed_awaiting_release' || job.status === 'released';
+
+    return (
+      <article
+        id={`customer-job-card-${job.jobId}`}
+        key={job.jobId}
+        role="button"
+        tabIndex={0}
+        onClick={(e) => {
+          if (
+            (e.target as HTMLElement).closest(
+              'button, a, input, textarea, select, audio, label'
+            )
+          ) {
+            return;
+          }
+          setSelectedDetailJobId(job.jobId);
+        }}
+        onKeyDown={(e) => {
+          if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+            e.preventDefault();
+            setSelectedDetailJobId(job.jobId);
+          }
+        }}
+        aria-label={
+          isUr
+            ? `${job.issueTitle} ki tafseel dekhein`
+            : `View details for ${job.issueTitle}`
+        }
+        className={`bg-[#0B0D13] rounded-2xl border p-3.5 sm:p-4 space-y-2.5 transition-colors cursor-pointer ${
+          isExpired
+            ? 'border-red-500/45 hover:border-red-400/70'
+            : classified.tier === 1
+            ? 'border-emerald-500/60 hover:border-emerald-400/80'
+            : 'border-[#D4AF37]/35 hover:border-[#D4AF37]/60'
+        }`}
       >
-        <ArrowLeft className="w-4 h-4" />
-        <span>{isUr ? 'Home Par Jayein' : 'Back to Home'}</span>
-      </button>
+        {(() => {
+          const isExpanded = Boolean(expandedCardIds[job.jobId]);
+          const resolvedFullAddress =
+            escrowDetailsByJob[job.jobId]?.fullAddress ||
+            escrowDetailsByJob[job.jobId]?.address ||
+            job.fullAddress ||
+            job.address ||
+            '';
+          const hasExtraDetails = Boolean(
+            (job.issueDescription && job.issueDescription !== job.issueTitle) ||
+              resolvedFullAddress ||
+              job.voiceNoteUrl ||
+              (Array.isArray(job.photos) && job.photos.length > 0) ||
+              partnerNameDisplay
+          );
+          return (
+            <>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
+                    <span className="font-semibold text-[#E5C76B] tabular-nums">
+                      {job.referenceCode}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{categoryLabel}</span>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={`inline-flex items-center gap-1 font-semibold ${
+                        isExpired
+                          ? 'text-red-300'
+                          : jobStatus === 'Completed' || isEscrowActive
+                          ? 'text-emerald-400'
+                          : jobStatus === 'Cancelled'
+                          ? 'text-slate-400'
+                          : 'text-[#E5C76B]'
+                      }`}
+                    >
+                      {isExpired ? (
+                        <Clock className="w-3.5 h-3.5 text-red-400" />
+                      ) : jobStatus === 'Completed' || isEscrowActive ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                      ) : jobStatus === 'Cancelled' ? (
+                        <XCircle className="w-3.5 h-3.5 text-slate-400" />
+                      ) : (
+                        <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
+                      )}
+                      <span>{statusText}</span>
+                    </span>
+                    {classified.tier === 1 && classified.newOffersCount > 0 && (
+                      <span
+                        data-testid={`job-card-new-offer-badge-${job.jobId}`}
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold leading-none tabular-nums shadow-sm"
+                      >
+                        {classified.newOffersCount}{' '}
+                        {isUr
+                          ? 'Nayi Offer'
+                          : classified.newOffersCount === 1
+                          ? 'New Offer'
+                          : 'New Offers'}
+                      </span>
+                    )}
+                  </div>
 
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
-        <div>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            {isUr ? 'Aap Ki Bookings' : 'Booking History'}
-          </h1>
-          <p className="mt-1 text-sm sm:text-base text-slate-400">
-            {isUr
-              ? 'Apni bookings dekhein, star rating dein, ya asani se dobara book karein.'
-              : 'Track visits, give star ratings, or book again easily.'}
-          </p>
-        </div>
+                  <h2 className="mt-1 text-base sm:text-lg font-semibold text-white truncate">
+                    {job.issueTitle}
+                  </h2>
 
-        {/* Filter Tabs */}
-        <div
-          className="inline-flex items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/20 rounded-xl overflow-x-auto"
-          role="tablist"
-          aria-label={isUr ? 'Status ke mutabiq bookings chunein' : 'Filter bookings by status'}
-        >
-          {(['All', 'Upcoming', 'Completed', 'Cancelled'] as FilterTab[]).map((tab) => {
-            const active = filter === tab;
-            return (
-              <button
-                key={tab}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setFilter(tab)}
-                className={`min-h-[42px] px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors tabular-nums ${
-                  active
-                    ? 'bg-[#D4AF37] text-[#06070A] shadow-sm'
-                    : 'text-slate-300 hover:text-[#E5C76B]'
-                }`}
-              >
-                {getTabLabel(tab)} ({counts[tab]})
-              </button>
-            );
-          })}
-        </div>
-      </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
+                    <span
+                      className={`inline-flex items-center gap-1 tabular-nums font-medium ${
+                        isExpired ? 'text-red-200' : 'text-slate-200'
+                      }`}
+                    >
+                      <Calendar
+                        className={`w-3.5 h-3.5 ${
+                          isExpired ? 'text-red-400' : 'text-[#D4AF37]'
+                        }`}
+                      />
+                      <span>
+                        {formatPreferredDateDisplay(job.preferredDate, language)} ·{' '}
+                        {formatPreferredTimeDisplay(job.preferredTime, language)}
+                      </span>
+                    </span>
+                    <span className="inline-flex items-center gap-1">
+                      <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                      <span>{formatAreaOptionLabel(job.lahoreArea, language)}</span>
+                    </span>
+                    {postedAgo && (
+                      <span className="text-slate-400">{postedAgo}</span>
+                    )}
+                  </div>
+                </div>
 
-      {handymanJobsError && (
-        <div
-          role="alert"
-          className="mb-4 p-3.5 rounded-xl bg-red-950/75 border border-red-500/65 text-sm font-semibold text-red-100"
-        >
-          {handymanJobsError}
-        </div>
-      )}
-
-      {cancelError && (
-        <div
-          role="alert"
-          className="mb-4 p-3.5 rounded-xl bg-red-950/75 border border-red-500/65 text-sm text-red-100"
-        >
-          {cancelError}
-        </div>
-      )}
-
-      {actionInfoMsg && (
-        <div className="mb-4 p-3.5 rounded-xl bg-emerald-950/55 border border-emerald-500/45 text-sm text-emerald-200 font-medium">
-          {actionInfoMsg}
-        </div>
-      )}
-
-      {combinedLoading ? (
-        <div
-          className="space-y-4"
-          aria-busy="true"
-          aria-label={isUr ? 'Bookings khul rahi hain' : 'Loading bookings'}
-        >
-          {[1, 2].map((n) => (
-            <div
-              key={n}
-              className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/20 p-6 animate-pulse space-y-3"
-            >
-              <div className="h-3 w-40 bg-[#1A1F2E] rounded" />
-              <div className="h-5 w-64 bg-[#1A1F2E] rounded" />
-              <div className="h-3 w-80 bg-[#131620] rounded" />
-            </div>
-          ))}
-        </div>
-      ) : totalVisibleCount === 0 ? (
-        <div className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-10 text-center">
-          <Calendar className="w-8 h-8 text-[#D4AF37] mx-auto mb-3" />
-          <h2 className="font-display text-xl font-bold text-white">{getEmptyHeading()}</h2>
-          <p className="mt-1.5 text-sm sm:text-base text-slate-400 max-w-md mx-auto">
-            {isUr
-              ? 'Handyman Aur Ghar Ke Kaam, Solar Safai, Shadi Jora aur Jewellery Kiraya, Ghar Pe Gari Dhulai, ya Shehar Courier chand minton mein book karein.'
-              : 'Book Handyman & Home Services, Solar Service, Wedding Dress & Jewellery Rental, Mobile Car Wash, or City Courier in minutes.'}
-          </p>
-          <button
-            type="button"
-            onClick={onBrowseServices}
-            className="mt-5 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm sm:text-base font-bold cursor-pointer transition-colors"
-          >
-            {isUr ? 'Khidmat Dekhein' : 'Explore Services'}
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {filteredHandymanJobs.map((job) => {
-            const jobStatus = mapJobStatusToBookingStatus(job);
-            const isExpired = jobStatus === 'Expired';
-            const bids = bidsByJob[job.jobId] || [];
-            const quotes = quotesByJob[job.jobId] || [];
-            const otps = otpsByJob[job.jobId];
-            const isEscrowActive = isJobEscrowConfirmed(job);
-            const isOfferAcceptedAwaitingPayment = isJobOfferAcceptedAwaitingPayment(job);
-            const isJobAwaitingVerification =
-              isJobAdvanceAwaitingVerification(job) || Boolean(submittedTxnByJob[job.jobId]);
-            const bidLockCountdown = formatCountdown(job.bidLockExpiresAt);
-            const autoReleaseCountdown = formatCountdown(job.autoReleaseAt);
-            const isCancelledJob = job.status === 'cancelled';
-            const canCancelJob =
-              isOpenForBidsStatus(job.status) &&
-              !isExpired &&
-              bids.length === 0 &&
-              (job.bidsCount ?? 0) === 0;
-            const canDeleteJob =
-              isCancelledJob ||
-              ((isOpenForBidsStatus(job.status) || isExpired) &&
-                bids.length === 0 &&
-                (job.bidsCount ?? 0) === 0);
-            const canCancelOrDelete = canCancelJob || canDeleteJob;
-            const categoryLabel = getJobCategoryDisplayName(
-              job.subCategoryId,
-              job.subCategoryTitle,
-              isUr
-            );
-            const postedAgo = formatTimeAgo(job.createdAt, isUr);
-            const escrowSplit = getJobEscrowBreakdownAmounts(job);
-            const hasPartnerRateOffer =
-              typeof job.partnerRate === 'number' &&
-              job.partnerRate > 0 &&
-              !isOfferAcceptedAwaitingPayment &&
-              !isEscrowActive &&
-              job.status !== 'bid_accepted_awaiting_escrow' &&
-              job.status !== 'escrow_confirmed' &&
-              job.status !== 'in_progress' &&
-              job.status !== 'completed_awaiting_release' &&
-              job.status !== 'disputed' &&
-              job.status !== 'Confirmed' &&
-              job.status !== 'cancelled' &&
-              job.status !== 'released';
-            const statusText = formatJobDisplayStatusLabel(
-              {
-                status: job.status,
-                isExpired,
-                isEscrowActive,
-                isOfferAcceptedAwaitingPayment,
-                isAwaitingVerification: isJobAwaitingVerification,
-                hasPartnerRateOffer,
-              },
-              language
-            );
-
-            const pendingActionForJob =
-              pendingJobActionId?.jobId === job.jobId ? pendingJobActionId.action : null;
-            const chatSummary = chatUnreadByJob[job.jobId] || {
-              unreadCount: 0,
-              pendingOffersCount: 0,
-              totalMessagesCount: 0,
-            };
-            const effectiveBidsCount = Math.max(
-              bids.length,
-              job.bidsCount || 0,
-              chatSummary.pendingOffersCount || 0,
-              hasPartnerRateOffer ? 1 : 0
-            );
-            const isFixedOfferJob = job.categoryId === 'carwash';
-            const partnerNameDisplay = (
-              job.workerName ||
-              job.acceptedPartnerName ||
-              job.partnerName ||
-              ''
-            ).trim();
-            const partnerPhoneClean = (job.workerPhone || job.acceptedPartnerPhone || '').trim();
-            const partnerWaDigits = partnerPhoneClean.replace(/\D/g, '').replace(/^0/, '92');
-            const fullSplit = computeServiceCommissionSplit(
-              job.agreedAmount || job.partnerRate || job.baseBidAmount || 0
-            );
-            const isCompletedStage =
-              job.status === 'completed_awaiting_release' || job.status === 'released';
-
-            return (
-              <article
-                id={`customer-job-card-${job.jobId}`}
-                key={job.jobId}
-                role="button"
-                tabIndex={0}
-                onClick={(e) => {
-                  if (
-                    (e.target as HTMLElement).closest(
-                      'button, a, input, textarea, select, audio, label'
-                    )
-                  ) {
-                    return;
-                  }
-                  setSelectedDetailJobId(job.jobId);
-                }}
-                onKeyDown={(e) => {
-                  if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
-                    e.preventDefault();
-                    setSelectedDetailJobId(job.jobId);
-                  }
-                }}
-                aria-label={
-                  isUr
-                    ? `${job.issueTitle} ki tafseel dekhein`
-                    : `View details for ${job.issueTitle}`
-                }
-                className={`bg-[#0B0D13] rounded-2xl border p-3.5 sm:p-4 space-y-2.5 transition-colors cursor-pointer ${
-                  isExpired
-                    ? 'border-red-500/45 hover:border-red-400/70'
-                    : 'border-[#D4AF37]/35 hover:border-[#D4AF37]/60'
-                }`}
-              >
-                {(() => {
-                  const isExpanded = Boolean(expandedCardIds[job.jobId]);
-                  const resolvedFullAddress =
-                    escrowDetailsByJob[job.jobId]?.fullAddress ||
-                    escrowDetailsByJob[job.jobId]?.address ||
-                    job.fullAddress ||
-                    job.address ||
-                    '';
-                  const hasExtraDetails = Boolean(
-                    (job.issueDescription && job.issueDescription !== job.issueTitle) ||
-                      resolvedFullAddress ||
-                      job.voiceNoteUrl ||
-                      (Array.isArray(job.photos) && job.photos.length > 0) ||
-                      partnerNameDisplay
-                  );
-                  return (
-                    <>
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex-1 min-w-0">
-                          <div className="flex flex-wrap items-center gap-1.5 text-xs text-slate-400">
-                            <span className="font-semibold text-[#E5C76B] tabular-nums">
-                              {job.referenceCode}
-                            </span>
-                            <span aria-hidden="true">·</span>
-                            <span>{categoryLabel}</span>
-                            <span aria-hidden="true">·</span>
-                            <span
-                              className={`inline-flex items-center gap-1 font-semibold ${
-                                isExpired
-                                  ? 'text-red-300'
-                                  : jobStatus === 'Completed' || isEscrowActive
-                                  ? 'text-emerald-400'
-                                  : jobStatus === 'Cancelled'
-                                  ? 'text-slate-400'
-                                  : 'text-[#E5C76B]'
-                              }`}
-                            >
-                              {isExpired ? (
-                                <Clock className="w-3.5 h-3.5 text-red-400" />
-                              ) : jobStatus === 'Completed' || isEscrowActive ? (
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                              ) : jobStatus === 'Cancelled' ? (
-                                <XCircle className="w-3.5 h-3.5 text-slate-400" />
-                              ) : (
-                                <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
-                              )}
-                              <span>{statusText}</span>
-                            </span>
-                          </div>
-
-                          <h2 className="mt-1 text-base sm:text-lg font-semibold text-white truncate">
-                            {job.issueTitle}
-                          </h2>
-
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-300">
-                            <span
-                              className={`inline-flex items-center gap-1 tabular-nums font-medium ${
-                                isExpired ? 'text-red-200' : 'text-slate-200'
-                              }`}
-                            >
-                              <Calendar
-                                className={`w-3.5 h-3.5 ${
-                                  isExpired ? 'text-red-400' : 'text-[#D4AF37]'
-                                }`}
-                              />
-                              <span>
-                                {formatPreferredDateDisplay(job.preferredDate, language)} ·{' '}
-                                {formatPreferredTimeDisplay(job.preferredTime, language)}
-                              </span>
-                            </span>
-                            <span className="inline-flex items-center gap-1">
-                              <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                              <span>{formatAreaOptionLabel(job.lahoreArea, language)}</span>
-                            </span>
-                            {postedAgo && (
-                              <span className="text-slate-400">{postedAgo}</span>
-                            )}
-                          </div>
-                        </div>
-
-                        <div className="text-right flex flex-col items-end gap-1 shrink-0">
-                          {isEscrowActive && (job.agreedAmount || job.partnerRate) ? (
-                            <span className="text-base sm:text-lg font-extrabold text-emerald-400 tabular-nums">
-                              Rs. {(job.agreedAmount || job.partnerRate || 0).toLocaleString()}
-                            </span>
-                          ) : job.agreedAmount ? (
-                            <span className="text-base sm:text-lg font-extrabold text-[#E5C76B] tabular-nums">
-                              {formatPKR(job.agreedAmount)}
-                            </span>
-                          ) : hasPartnerRateOffer ? (
-                            <span className="text-sm font-extrabold text-[#F4E4B0] tabular-nums">
-                              Rs. {job.partnerRate}
-                            </span>
-                          ) : (
-                            <span className="text-xs font-bold text-[#F4E4B0] tabular-nums">
-                              {isFixedOfferJob
-                                ? `${effectiveBidsCount} ${
-                                    effectiveBidsCount === 1 ? 'Offer' : 'Offers'
-                                  }`
-                                : isUr
-                                ? `${effectiveBidsCount} Rates`
-                                : `${effectiveBidsCount} ${
-                                    effectiveBidsCount === 1 ? 'Bid' : 'Bids'
-                                  }`}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setExpandedCardIds((prev) => ({
-                                ...prev,
-                                [job.jobId]: !prev[job.jobId],
-                              }));
-                            }}
-                            className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37] hover:text-[#F4E4B0] cursor-pointer"
-                          >
-                            <span>
-                              {isExpanded
-                                ? isUr
-                                  ? 'Chhupayein'
-                                  : 'Hide Details'
-                                : isUr
-                                ? 'Tafseel Dekhein'
-                                : 'View Details'}
-                            </span>
-                            {isExpanded ? (
-                              <ChevronUp className="w-3.5 h-3.5" />
-                            ) : (
-                              <ChevronDown className="w-3.5 h-3.5" />
-                            )}
-                          </button>
-                        </div>
-                      </div>
+                <div className="text-right flex flex-col items-end gap-1 shrink-0">
+                  {isEscrowActive && (job.agreedAmount || job.partnerRate) ? (
+                    <span className="text-base sm:text-lg font-extrabold text-emerald-400 tabular-nums">
+                      Rs. {(job.agreedAmount || job.partnerRate || 0).toLocaleString()}
+                    </span>
+                  ) : job.agreedAmount ? (
+                    <span className="text-base sm:text-lg font-extrabold text-[#E5C76B] tabular-nums">
+                      {formatPKR(job.agreedAmount)}
+                    </span>
+                  ) : hasPartnerRateOffer ? (
+                    <span className="text-sm font-extrabold text-[#F4E4B0] tabular-nums">
+                      Rs. {job.partnerRate}
+                    </span>
+                  ) : (
+                    <span className="text-xs font-bold text-[#F4E4B0] tabular-nums">
+                      {isFixedOfferJob
+                        ? `${effectiveBidsCount} ${
+                            effectiveBidsCount === 1 ? 'Offer' : 'Offers'
+                          }`
+                        : isUr
+                        ? `${effectiveBidsCount} Rates`
+                        : `${effectiveBidsCount} ${
+                            effectiveBidsCount === 1 ? 'Bid' : 'Bids'
+                          }`}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setExpandedCardIds((prev) => ({
+                        ...prev,
+                        [job.jobId]: !prev[job.jobId],
+                      }));
+                    }}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#D4AF37] hover:text-[#F4E4B0] cursor-pointer"
+                  >
+                    <span>
+                      {isExpanded
+                        ? isUr
+                          ? 'Chhupayein'
+                          : 'Hide Details'
+                        : isUr
+                        ? 'Tafseel Dekhein'
+                        : 'View Details'}
+                    </span>
+                    {isExpanded ? (
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    ) : (
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                </div>
+              </div>
 
                       {/* Expandable Details (Description, Full Address, Voice Note, Photos, Partner/Escrow breakdown) */}
                       {isExpanded && hasExtraDetails && (
@@ -2374,11 +2315,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     )}
                   </div>
                 )}
-              </article>
-            );
-          })}
+      </article>
+    );
+  };
 
-          {filtered.map((booking) => {
+  const renderFixedBookingCard = (booking: BookingRecord) => {
             const isExpiredFixed = isFixedBookingMarkedExpired(booking);
             const isCompleted = booking.status.trim().toLowerCase() === 'completed';
             const isUpcoming =
@@ -2811,9 +2752,142 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     )}
                   </div>
                 )}
-              </article>
+      </article>
+    );
+  };
+
+  return (
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
+      <button
+        type="button"
+        onClick={onBrowseServices}
+        className="inline-flex items-center gap-2 min-h-[44px] text-sm font-semibold text-[#D4AF37] hover:text-[#F4E4B0] mb-3 cursor-pointer transition-colors"
+      >
+        <ArrowLeft className="w-4 h-4" />
+        <span>{isUr ? 'Home Par Jayein' : 'Back to Home'}</span>
+      </button>
+
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+        <div>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+            {isUr ? 'Aap Ki Bookings' : 'Booking History'}
+          </h1>
+          <p className="mt-1 text-sm sm:text-base text-slate-400">
+            {isUr
+              ? 'Apni bookings dekhein, star rating dein, ya asani se dobara book karein.'
+              : 'Track visits, give star ratings, or book again easily.'}
+          </p>
+        </div>
+
+        {/* Filter Tabs */}
+        <div
+          className="inline-flex items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/20 rounded-xl overflow-x-auto"
+          role="tablist"
+          aria-label={isUr ? 'Status ke mutabiq bookings chunein' : 'Filter bookings by status'}
+        >
+          {(['Action Needed', 'Upcoming', 'Completed', 'All'] as FilterTab[]).map((tab) => {
+            const active = filter === tab;
+            const isActionNeededWithItems = tab === 'Action Needed' && counts[tab] > 0;
+            return (
+              <button
+                key={tab}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`bookings-filter-tab-${tab.toLowerCase().replace(/\s+/g, '-')}`}
+                onClick={() => {
+                  hasUserSelectedFilterRef.current = true;
+                  setFilter(tab);
+                }}
+                className={`min-h-[42px] px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors tabular-nums inline-flex items-center gap-1.5 ${
+                  active
+                    ? 'bg-[#D4AF37] text-[#06070A] shadow-sm'
+                    : isActionNeededWithItems
+                    ? 'text-emerald-300 hover:text-emerald-200'
+                    : 'text-slate-300 hover:text-[#E5C76B]'
+                }`}
+              >
+                <span>{getTabLabel(tab)}</span>
+                <span
+                  className={
+                    isActionNeededWithItems && !active
+                      ? 'px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold leading-none'
+                      : ''
+                  }
+                >
+                  {isActionNeededWithItems && !active ? counts[tab] : `(${counts[tab]})`}
+                </span>
+              </button>
             );
           })}
+        </div>
+      </div>
+
+      {handymanJobsError && (
+        <div
+          role="alert"
+          className="mb-4 p-3.5 rounded-xl bg-red-950/75 border border-red-500/65 text-sm font-semibold text-red-100"
+        >
+          {handymanJobsError}
+        </div>
+      )}
+
+      {cancelError && (
+        <div
+          role="alert"
+          className="mb-4 p-3.5 rounded-xl bg-red-950/75 border border-red-500/65 text-sm text-red-100"
+        >
+          {cancelError}
+        </div>
+      )}
+
+      {actionInfoMsg && (
+        <div className="mb-4 p-3.5 rounded-xl bg-emerald-950/55 border border-emerald-500/45 text-sm text-emerald-200 font-medium">
+          {actionInfoMsg}
+        </div>
+      )}
+
+      {combinedLoading ? (
+        <div
+          className="space-y-4"
+          aria-busy="true"
+          aria-label={isUr ? 'Bookings khul rahi hain' : 'Loading bookings'}
+        >
+          {[1, 2].map((n) => (
+            <div
+              key={n}
+              className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/20 p-6 animate-pulse space-y-3"
+            >
+              <div className="h-3 w-40 bg-[#1A1F2E] rounded" />
+              <div className="h-5 w-64 bg-[#1A1F2E] rounded" />
+              <div className="h-3 w-80 bg-[#131620] rounded" />
+            </div>
+          ))}
+        </div>
+      ) : totalVisibleCount === 0 ? (
+        <div className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-10 text-center">
+          <Calendar className="w-8 h-8 text-[#D4AF37] mx-auto mb-3" />
+          <h2 className="font-display text-xl font-bold text-white">{getEmptyHeading()}</h2>
+          <p className="mt-1.5 text-sm sm:text-base text-slate-400 max-w-md mx-auto">
+            {isUr
+              ? 'Handyman Aur Ghar Ke Kaam, Solar Safai, Shadi Jora aur Jewellery Kiraya, Ghar Pe Gari Dhulai, ya Shehar Courier chand minton mein book karein.'
+              : 'Book Handyman & Home Services, Solar Service, Wedding Dress & Jewellery Rental, Mobile Car Wash, or City Courier in minutes.'}
+          </p>
+          <button
+            type="button"
+            onClick={onBrowseServices}
+            className="mt-5 min-h-[46px] px-5 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm sm:text-base font-bold cursor-pointer transition-colors"
+          >
+            {isUr ? 'Khidmat Dekhein' : 'Explore Services'}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {visibleBookingEntries.map((entry) =>
+            entry.kind === 'service_job'
+              ? renderServiceJobCard(entry.job, entry.classified)
+              : renderFixedBookingCard(entry.booking)
+          )}
         </div>
       )}
 

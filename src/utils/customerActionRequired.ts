@@ -48,6 +48,7 @@ export interface CustomerActionItem {
   targetModal: CustomerActionTargetModal;
   dismissible: boolean;
   sortTimestamp: number;
+  offerCount?: number;
 }
 
 const DISMISSED_ACTIONS_SESSION_KEY = 'lahoretask_dismissed_actions_v1';
@@ -323,6 +324,7 @@ export function getCustomerActionRequiredItems(params: {
         targetModal: 'chat_offers',
         dismissible: true,
         sortTimestamp,
+        offerCount,
       });
       continue;
     }
