@@ -4,6 +4,7 @@ import { formatPKR } from '../../data/services';
 import { LanguageMode } from '../../types';
 import { RentalDigitalAgreement, RentalOrder } from '../../types/rental';
 import { RentalWatermarkedPhoto } from './RentalWatermarkedMedia';
+import { formatPkDateTime } from '../../utils/i18n';
 
 interface RentalDigitalAgreementModalProps {
   order: RentalOrder | null;
@@ -77,7 +78,7 @@ export const RentalDigitalAgreementModal: React.FC<
               </p>
               <p className="text-xs text-slate-400 tabular-nums">
                 {isUr ? 'Waqt' : 'Timestamp'}:{' '}
-                {new Date(agreement.generatedAt || order.createdAt).toLocaleString()}
+                {formatPkDateTime(agreement.generatedAt || order.createdAt)}
               </p>
             </div>
 
@@ -126,7 +127,7 @@ export const RentalDigitalAgreementModal: React.FC<
                   ? `Wapisi ki muddat: Delivery/Pickup ke waqt se pooray 72 ghante.`
                   : `Exact Return Deadline: 72 hours from Delivery/Pickup handover timestamp${
                       order.returnDeadlineAt
-                        ? ` (${new Date(order.returnDeadlineAt).toLocaleString()})`
+                        ? ` (${formatPkDateTime(order.returnDeadlineAt)})`
                         : ''
                     }.`}
               </li>

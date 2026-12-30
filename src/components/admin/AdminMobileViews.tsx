@@ -35,6 +35,7 @@ import { fetchEscrowDetails } from '../../services/jobsService';
 import {
   formatPreferredDateDisplay,
   formatPreferredTimeDisplay,
+  PK_TIME_ZONE,
 } from '../../utils/i18n';
 import {
   isFixedBookingMarkedExpired,
@@ -144,6 +145,7 @@ export function formatTimeAgoLabel(iso?: string, isUr = false): string {
   const diffHr = Math.floor(diffMin / 60);
   if (diffHr < 24) return isUr ? `${diffHr} ghante pehle` : `${diffHr}h ago`;
   return d.toLocaleString('en-PK', {
+    timeZone: PK_TIME_ZONE,
     month: 'short',
     day: 'numeric',
     hour: '2-digit',

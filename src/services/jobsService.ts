@@ -4317,26 +4317,46 @@ export function subscribeJobChatMessages(
   };
 }
 
+const chatReadMemoryFallback = new Map<string, number>();
+
 export function getChatLastReadTime(jobId: string, userUid: string): number {
+  const key = `lahoretask_chat_read_${jobId}_${userUid}`;
+  const memVal = chatReadMemoryFallback.get(key) || 0;
   try {
-    const key = `lahoretask_chat_read_${jobId}_${userUid}`;
-    const val = localStorage.getItem(key);
-    return val ? parseInt(val, 10) : 0;
+    const val = typeof localStorage !== 'undefined' ? localStorage.getItem(key) : null;
+    const stored = val ? parseInt(val, 10) || 0 : 0;
+    return Math.max(memVal, stored);
   } catch {
-    return 0;
+    return memVal;
   }
 }
 
-export function setChatLastReadTime(jobId: string, userUid: string): void {
+export function setChatLastReadTime(
+  jobId: string,
+  userUid: string,
+  latestMessageMs = 0
+): void {
+  if (!jobId || !userUid) return;
+  const key = `lahoretask_chat_read_${jobId}_${userUid}`;
+  const prev = getChatLastReadTime(jobId, userUid);
+  const nextTs = Math.max(
+    Date.now(),
+    prev,
+    latestMessageMs > 0 ? latestMessageMs + 1 : 0
+  );
+  chatReadMemoryFallback.set(key, nextTs);
   try {
-    const key = `lahoretask_chat_read_${jobId}_${userUid}`;
-    localStorage.setItem(key, String(Date.now()));
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(
-        new CustomEvent('lahoretask_chat_read', { detail: { jobId, userUid } })
-      );
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(key, String(nextTs));
     }
-  } catch {}
+  } catch {
+    // in-memory fallback already updated
+  }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('lahoretask_chat_read', { detail: { jobId, userUid } })
+    );
+  }
 }
 
 export interface JobChatUnreadSummary {

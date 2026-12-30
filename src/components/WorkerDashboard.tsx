@@ -28,7 +28,12 @@ import {
   WorkerProgress,
 } from '../types';
 import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
-import { formatCompletedDateDisplay, formatPreferredDateDisplay, getStoredLanguage } from '../utils/i18n';
+import {
+  formatCompletedDateDisplay,
+  formatPkDateTime,
+  formatPreferredDateDisplay,
+  getStoredLanguage,
+} from '../utils/i18n';
 import { doesJobMatchWorker } from '../utils/workerMatching';
 import { isPendingFixedBookingExpired } from '../utils/handymanAutoDetect';
 import {
@@ -42,6 +47,7 @@ import {
   PartnerTabMode,
 } from './jobs/PartnerBiddingJobsPanel';
 import {
+  isReleasedJobAcknowledged,
   PartnerNotificationsPanel,
   PartnerPaymentClearBanner,
   readPartnerAckReleasedIds,
@@ -52,6 +58,11 @@ import {
   buildWorkerActionBanner,
   chooseSmartWorkerDefaultTab,
 } from '../utils/workerJobsUi';
+import {
+  readWorkerAlertReadIds,
+  saveWorkerAlertReadIds,
+  WorkerAlertItem,
+} from '../utils/workerAlerts';
 
 interface WorkerDashboardProps {
   currentUser: UserProfile;
@@ -77,16 +88,8 @@ const PROGRESS_STEPS: { value: WorkerProgress; labelEn: string; labelUr: string 
   { value: 'Job Completed', labelEn: 'Completed', labelUr: 'Kaam Mukammal' },
 ];
 
-function formatUpdatedTimestamp(iso: string | undefined, isUr: boolean): string {
-  if (!iso) return '';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleString(isUr ? 'en-PK' : 'en-PK', {
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+function formatUpdatedTimestamp(iso: string | undefined): string {
+  return formatPkDateTime(iso, { year: undefined }) || '';
 }
 
 function calcWorkerSplit(price: number): { workerShare: number; adminFee: number } {
@@ -188,11 +191,19 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
     jobId: string;
     nonce: number;
   } | null>(null);
+  const [openChatRequest, setOpenChatRequest] = useState<{
+    jobId: string;
+    nonce: number;
+  } | null>(null);
   const [highlightedFixedBookingId, setHighlightedFixedBookingId] = useState<string | null>(null);
   const [releasedJobs, setReleasedJobs] = useState<ServiceJobRequest[]>([]);
   const [ackReleasedIds, setAckReleasedIds] = useState<string[]>(() =>
     readPartnerAckReleasedIds(currentUser.id)
   );
+  const [readAlertIds, setReadAlertIds] = useState<string[]>(() =>
+    readWorkerAlertReadIds(currentUser.id)
+  );
+  const [drawerUnreadIds, setDrawerUnreadIds] = useState<Set<string>>(() => new Set());
   const [showNotifications, setShowNotifications] = useState(false);
 
   const selectPartnerTab = useCallback((tab: PartnerTabMode) => {
@@ -202,22 +213,24 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
 
   useEffect(() => {
     setAckReleasedIds(readPartnerAckReleasedIds(currentUser.id));
+    setReadAlertIds(readWorkerAlertReadIds(currentUser.id));
   }, [currentUser.id]);
 
   const handleAckReleasedJob = useCallback(
-    (jobId: string) => {
+    (jobIdOrIds: string | string[]) => {
+      const incoming = Array.isArray(jobIdOrIds) ? jobIdOrIds : [jobIdOrIds];
       setAckReleasedIds((prev) => {
-        if (prev.includes(jobId)) return prev;
-        const next = [...prev, jobId];
-        savePartnerAckReleasedIds(currentUser.id, next);
-        return next;
+        const merged = Array.from(new Set([...prev, ...incoming.filter(Boolean)]));
+        if (merged.length === prev.length) return prev;
+        savePartnerAckReleasedIds(currentUser.id, merged);
+        return merged;
       });
     },
     [currentUser.id]
   );
 
   const unackReleasedJobs = useMemo(
-    () => releasedJobs.filter((j) => !ackReleasedIds.includes(j.jobId)),
+    () => releasedJobs.filter((j) => !isReleasedJobAcknowledged(j, ackReleasedIds)),
     [releasedJobs, ackReleasedIds]
   );
 
@@ -226,6 +239,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
     myBids: 0,
     acceptedJobs: 0,
     activeConfirmedCount: 0,
+    inProgressCount: 0,
     completedConfirmedCount: 0,
     confirmedNeedsStartOtpCount: 0,
     activeConfirmedJobs: [],
@@ -237,6 +251,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
     newlyConfirmedCount: 0,
     isLoading: true,
     isAcceptedLoading: true,
+    workerAlerts: [],
   });
   const [notifPermission, setNotifPermission] = useState<string>(() =>
     typeof window !== 'undefined' && 'Notification' in window
@@ -267,6 +282,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         prev.myBids === counts.myBids &&
         prev.acceptedJobs === counts.acceptedJobs &&
         prev.activeConfirmedCount === counts.activeConfirmedCount &&
+        (prev.inProgressCount || 0) === (counts.inProgressCount || 0) &&
         prev.completedConfirmedCount === counts.completedConfirmedCount &&
         (prev.confirmedNeedsStartOtpCount || 0) === (counts.confirmedNeedsStartOtpCount || 0) &&
         prev.activeConfirmedJobs === counts.activeConfirmedJobs &&
@@ -277,7 +293,8 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         prev.completedConfirmedFeeRs === counts.completedConfirmedFeeRs &&
         prev.newlyConfirmedCount === counts.newlyConfirmedCount &&
         prev.isLoading === counts.isLoading &&
-        prev.isAcceptedLoading === counts.isAcceptedLoading
+        prev.isAcceptedLoading === counts.isAcceptedLoading &&
+        prev.workerAlerts === counts.workerAlerts
       ) {
         return prev;
       }
@@ -347,8 +364,51 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
 
   const unifiedActiveCount = activeJobs.length + tabCounts.activeConfirmedCount;
   const unifiedCompletedCount = completedJobs.length + tabCounts.completedConfirmedCount;
-  const confirmedActionNeededCount =
-    (tabCounts.confirmedNeedsStartOtpCount || 0) + activeJobs.length;
+  const inProgressTotalCount =
+    (tabCounts.inProgressCount || 0) +
+    activeJobs.filter(
+      (b) => b.workerProgress === 'Started Work' || b.workerProgress === 'On the Way'
+    ).length;
+  const confirmedOnlyTotalCount = Math.max(0, unifiedActiveCount - inProgressTotalCount);
+  const allWorkerAlerts = tabCounts.workerAlerts || [];
+  const unreadAlerts = useMemo(
+    () => allWorkerAlerts.filter((item) => !readAlertIds.includes(item.id)),
+    [allWorkerAlerts, readAlertIds]
+  );
+
+  const handleToggleNotifications = useCallback(() => {
+    setShowNotifications((wasOpen) => {
+      const nextOpen = !wasOpen;
+      if (nextOpen) {
+        const unreadSnapshot = new Set(unreadAlerts.map((a) => a.id));
+        setDrawerUnreadIds(unreadSnapshot);
+        if (allWorkerAlerts.length > 0) {
+          setReadAlertIds((prev) => {
+            const next = Array.from(
+              new Set([...prev, ...allWorkerAlerts.map((a) => a.id)])
+            );
+            saveWorkerAlertReadIds(currentUser.id, next);
+            return next;
+          });
+        }
+      }
+      return nextOpen;
+    });
+  }, [unreadAlerts, allWorkerAlerts, currentUser.id]);
+
+  const handleSelectWorkerAlert = useCallback(
+    (item: WorkerAlertItem) => {
+      selectPartnerTab(item.targetTab);
+      if (item.openChat) {
+        setOpenChatRequest({ jobId: item.jobId, nonce: Date.now() });
+        return;
+      }
+      if (item.targetTab === 'my_jobs' || item.targetTab === 'completed') {
+        setFocusConfirmedJob({ jobId: item.jobId, nonce: Date.now() });
+      }
+    },
+    [selectPartnerTab]
+  );
 
   const smartDefaultTab = useMemo(
     () =>
@@ -736,21 +796,18 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
             </h2>
             <button
               type="button"
-              onClick={() => setShowNotifications((v) => !v)}
+              onClick={handleToggleNotifications}
+              data-testid="worker-alerts-toggle-btn"
               className="relative inline-flex items-center gap-1.5 min-h-[34px] px-2.5 py-1 rounded-xl bg-[#131620] border border-[#D4AF37]/40 hover:border-[#D4AF37] text-xs font-bold text-[#F4E4B0] cursor-pointer transition-colors"
-              aria-label={isUr ? 'Payment Notifications' : 'Payment Notifications'}
+              aria-label={isUr ? 'Alerts aur Notifications' : 'Alerts & Notifications'}
             >
               <Bell className="w-3.5 h-3.5 text-[#D4AF37]" />
               <span>{isUr ? 'Alerts' : 'Alerts'}</span>
-              {unackReleasedJobs.length > 0 ? (
+              {unreadAlerts.length > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full bg-emerald-500 text-[#06130E] text-[10px] font-extrabold leading-none tabular-nums">
-                  {unackReleasedJobs.length}
+                  {unreadAlerts.length}
                 </span>
-              ) : releasedJobs.length > 0 ? (
-                <span className="px-1.5 py-0.5 rounded-full bg-white/15 text-slate-200 text-[10px] font-extrabold leading-none tabular-nums">
-                  {releasedJobs.length}
-                </span>
-              ) : null}
+              )}
             </button>
           </div>
 
@@ -788,12 +845,15 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           </div>
         </section>
 
-        {/* Notifications Panel — keeps cleared payment messages after OK is tapped */}
+        {/* Notifications Panel — includes new jobs, accepted offers, confirmed bookings, customer chat messages & released payments */}
         <PartnerNotificationsPanel
           isOpen={showNotifications}
           releasedJobs={releasedJobs}
+          alerts={allWorkerAlerts}
+          highlightedUnreadIds={drawerUnreadIds}
           language={language}
           onClose={() => setShowNotifications(false)}
+          onSelectAlert={handleSelectWorkerAlert}
           onOpenCompleted={() => {
             selectPartnerTab('completed');
             window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -856,23 +916,39 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>{isUr ? 'Confirm' : 'Confirmed'}</span>
+              <span>
+                {inProgressTotalCount > 0
+                  ? isUr
+                    ? 'Jaari / Confirm'
+                    : 'Active'
+                  : isUr
+                  ? 'Confirm'
+                  : 'Confirmed'}
+              </span>
               {tabCounts.isAcceptedLoading || isLoading ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
               ) : (
-                <span className="text-sm sm:text-base font-extrabold tabular-nums">
-                  {unifiedActiveCount}
-                </span>
+                <>
+                  <span className="text-sm sm:text-base font-extrabold tabular-nums">
+                    {unifiedActiveCount}
+                  </span>
+                  {inProgressTotalCount > 0 && (
+                    <span
+                      className={`text-[9px] font-bold leading-none tabular-nums ${
+                        partnerTab === 'my_jobs' ? 'text-[#06070A]/80' : 'text-emerald-300'
+                      }`}
+                    >
+                      {inProgressTotalCount} {isUr ? 'Jaari' : 'In Prog'} · {confirmedOnlyTotalCount}{' '}
+                      {isUr ? 'Conf' : 'Conf'}
+                    </span>
+                  )}
+                </>
               )}
-              {tabCounts.newlyConfirmedCount > 0 ? (
+              {tabCounts.newlyConfirmedCount > 0 && (
                 <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-extrabold leading-none tabular-nums shadow">
                   +{tabCounts.newlyConfirmedCount}
                 </span>
-              ) : confirmedActionNeededCount > 0 && partnerTab !== 'my_jobs' ? (
-                <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-[#06130E] text-[9px] font-extrabold leading-none tabular-nums shadow">
-                  {confirmedActionNeededCount}
-                </span>
-              ) : null}
+              )}
             </button>
             <button
               type="button"
@@ -953,6 +1029,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           statusFilter={isCompletedTab ? 'Completed' : 'Active'}
           activeFixedCount={activeJobs.length}
           focusConfirmedJob={focusConfirmedJob}
+          openChatRequest={openChatRequest}
           onOpenMyJobs={() => selectPartnerTab('my_jobs')}
           onOpenNewTasks={() => selectPartnerTab('new_tasks')}
           onCountsChange={handleCountsChange}
@@ -1014,7 +1091,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           <div className="space-y-4">
             {displayedJobs.map((job) => {
               const currentProgress = job.workerProgress || 'Pending';
-              const updatedAtLabel = formatUpdatedTimestamp(job.workerUpdatedAt, isUr);
+              const updatedAtLabel = formatUpdatedTimestamp(job.workerUpdatedAt);
               const localized = getLocalizedBookingTitle(job, isUr);
 
               const isExpanded = Boolean(expandedBookingIds[job.id]);

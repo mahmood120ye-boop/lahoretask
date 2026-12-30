@@ -146,10 +146,10 @@ export async function triggerFreeWorkerPaymentReleasedAlert(input: {
   isUr?: boolean;
 }): Promise<void> {
   const { job, partnerCashRs, isUr = true } = input;
-  const title = isUr ? 'Payment Clear Ho Gaya' : 'Payment Cleared';
+  const title = isUr ? 'Payment Release Ho Gayi' : 'Payment Released';
   const body = isUr
-    ? `${job.referenceCode} — Cash Customer Se Lena Hai: Rs ${partnerCashRs.toLocaleString()}`
-    : `${job.referenceCode} — Collect Cash from Customer: Rs ${partnerCashRs.toLocaleString()}`;
+    ? `${job.referenceCode} — Kaam Mukammal, cash mil gaya (Rs ${partnerCashRs.toLocaleString()}), advance release.`
+    : `${job.referenceCode} — Job Completed, cash collected (Rs ${partnerCashRs.toLocaleString()}), advance released.`;
 
   try {
     await playNewWorkerSound();

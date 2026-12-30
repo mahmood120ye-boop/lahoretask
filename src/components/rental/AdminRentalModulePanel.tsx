@@ -52,6 +52,7 @@ import {
   subscribeRentalPlatformConfig,
 } from '../../services/rentalService';
 import { LanguageMode, UserProfile } from '../../types';
+import { formatPkDateTime } from '../../utils/i18n';
 import {
   CustomerKyc,
   RENTAL_INITIAL_INVENTORY_LIMIT,
@@ -2011,7 +2012,7 @@ export const AdminRentalModulePanel: React.FC<AdminRentalModulePanelProps> = ({
                           {entry.note}
                         </td>
                         <td className="py-3 px-4 text-slate-400 tabular-nums whitespace-nowrap">
-                          {new Date(entry.createdAt).toLocaleString()}
+                          {formatPkDateTime(entry.createdAt)}
                         </td>
                       </tr>
                     ))}
@@ -2227,7 +2228,7 @@ export const AdminRentalModulePanel: React.FC<AdminRentalModulePanelProps> = ({
                     {auditLogs.map((log) => (
                       <tr key={log.logId}>
                         <td className="py-2.5 px-3 text-slate-400 tabular-nums whitespace-nowrap">
-                          {new Date(log.createdAt).toLocaleString()}
+                          {formatPkDateTime(log.createdAt)}
                         </td>
                         <td className="py-2.5 px-3">
                           <p className="font-bold text-white">{log.adminEmail}</p>

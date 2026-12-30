@@ -25,12 +25,15 @@ export type SmartWorkerTab = 'new_tasks' | 'my_bids' | 'my_jobs' | 'completed';
 
 export interface WorkerActionBannerData {
   count: number;
+  inProgressCount: number;
+  confirmedOnlyCount: number;
   source: 'service' | 'fixed';
   jobId: string;
   referenceCode: string;
   categoryLabel: string;
   cashToCollectRs: number;
   needsStartOtp: boolean;
+  isInProgress: boolean;
   message: string;
   actionLabel: string;
 }
@@ -41,6 +44,12 @@ export function doesServiceJobNeedStartOtp(job: ServiceJobRequest): boolean {
   if (isPendingServiceJobExpired(job)) return false;
   if (job.status === 'cancelled' || job.status === 'disputed') return false;
   return !job.startOtpVerifiedAt;
+}
+
+function getWorkerConfirmedPriorityRank(job: ServiceJobRequest): number {
+  if (job.status === 'in_progress') return 0;
+  if (doesServiceJobNeedStartOtp(job)) return 1;
+  return 2;
 }
 
 export function getActiveConfirmedServiceJobs(
@@ -56,9 +65,9 @@ export function getActiveConfirmedServiceJobs(
         !isPendingServiceJobExpired(j)
     )
     .sort((a, b) => {
-      const aNeedsOtp = doesServiceJobNeedStartOtp(a) ? 0 : 1;
-      const bNeedsOtp = doesServiceJobNeedStartOtp(b) ? 0 : 1;
-      if (aNeedsOtp !== bNeedsOtp) return aNeedsOtp - bNeedsOtp;
+      const rankDiff =
+        getWorkerConfirmedPriorityRank(a) - getWorkerConfirmedPriorityRank(b);
+      if (rankDiff !== 0) return rankDiff;
       return compareWorkerConfirmedUpcomingJobs(a, b);
     });
 }
@@ -91,15 +100,39 @@ export function chooseSmartWorkerDefaultTab(params: {
   const hasConfirmedNeedingStartOtp = confirmedJobs.some((j) =>
     doesServiceJobNeedStartOtp(j)
   );
+  const hasInProgress = confirmedJobs.some((j) => j.status === 'in_progress');
   const hasActiveFixedUpcoming = getActiveConfirmedFixedBookings(fixedActiveBookings).length > 0;
 
-  if (hasConfirmedNeedingStartOtp || hasActiveFixedUpcoming) {
+  if (hasInProgress || hasConfirmedNeedingStartOtp || hasActiveFixedUpcoming) {
     return 'my_jobs';
   }
   if (newPendingCount > 0) {
     return 'new_tasks';
   }
   return 'my_jobs';
+}
+
+function buildRemainingJobsSuffix(params: {
+  remainingInProgress: number;
+  remainingConfirmed: number;
+  isUr: boolean;
+}): string {
+  const { remainingInProgress, remainingConfirmed, isUr } = params;
+  const totalRemaining = remainingInProgress + remainingConfirmed;
+  if (totalRemaining <= 0) return '';
+  if (remainingInProgress === 0) {
+    return isUr
+      ? ` ${remainingConfirmed} mazeed confirm kaam.`
+      : ` ${remainingConfirmed} more confirmed job${remainingConfirmed === 1 ? '' : 's'}.`;
+  }
+  if (remainingConfirmed === 0) {
+    return isUr
+      ? ` ${remainingInProgress} mazeed jaari kaam.`
+      : ` ${remainingInProgress} more in-progress job${remainingInProgress === 1 ? '' : 's'}.`;
+  }
+  return isUr
+    ? ` ${remainingInProgress} jaari aur ${remainingConfirmed} confirm kaam.`
+    : ` ${remainingInProgress} more in progress, ${remainingConfirmed} confirmed.`;
 }
 
 export function buildWorkerActionBanner(params: {
@@ -114,8 +147,18 @@ export function buildWorkerActionBanner(params: {
   const totalCount = activeServiceJobs.length + activeFixed.length;
   if (totalCount === 0) return null;
 
+  const serviceInProgressCount = activeServiceJobs.filter(
+    (j) => j.status === 'in_progress'
+  ).length;
+  const fixedInProgressCount = activeFixed.filter(
+    (b) => b.workerProgress === 'Started Work' || b.workerProgress === 'On the Way'
+  ).length;
+  const inProgressCount = serviceInProgressCount + fixedInProgressCount;
+  const confirmedOnlyCount = Math.max(0, totalCount - inProgressCount);
+
   if (activeServiceJobs.length > 0) {
     const top = activeServiceJobs[0];
+    const isTopInProgress = top.status === 'in_progress';
     const refCode = top.referenceCode || top.jobId;
     const categoryLabel = getJobCategoryDisplayName(
       top.subCategoryId,
@@ -126,54 +169,92 @@ export function buildWorkerActionBanner(params: {
     const adv = computeHandymanEscrowAdvance(totalAmt);
     const cashRs = adv.remaining80AfterWork;
     const cashText = cashRs > 0 ? `Rs. ${cashRs.toLocaleString('en-PK')}` : '';
-    const countLabelEn = totalCount === 1 ? '1 Confirmed job' : `${totalCount} Confirmed jobs`;
-    const countLabelUr = `${totalCount} Confirm Kaam`;
-    const message = isUr
+
+    const remainingInProgress = Math.max(0, inProgressCount - (isTopInProgress ? 1 : 0));
+    const remainingConfirmed = Math.max(0, confirmedOnlyCount - (isTopInProgress ? 0 : 1));
+    const suffix = buildRemainingJobsSuffix({
+      remainingInProgress,
+      remainingConfirmed,
+      isUr,
+    });
+
+    const leadEn = isTopInProgress
       ? cashText
-        ? `${countLabelUr}: ${refCode}, ${categoryLabel}, ${cashText} cash lena hai`
-        : `${countLabelUr}: ${refCode}, ${categoryLabel}`
+        ? `In Progress ${refCode}, ${cashText} cash to collect.`
+        : `In Progress ${refCode}, ${categoryLabel}.`
       : cashText
-      ? `${countLabelEn}: ${refCode}, ${categoryLabel}, ${cashText} cash to collect`
-      : `${countLabelEn}: ${refCode}, ${categoryLabel}`;
+      ? `Next job ${refCode}, ${cashText} cash to collect.`
+      : `Next job ${refCode}, ${categoryLabel}.`;
+
+    const leadUr = isTopInProgress
+      ? cashText
+        ? `Kaam Jaari ${refCode}, ${cashText} cash lena hai.`
+        : `Kaam Jaari ${refCode}, ${categoryLabel}.`
+      : cashText
+      ? `Agla kaam ${refCode}, ${cashText} cash lena hai.`
+      : `Agla kaam ${refCode}, ${categoryLabel}.`;
 
     return {
       count: totalCount,
+      inProgressCount,
+      confirmedOnlyCount,
       source: 'service',
       jobId: top.jobId,
       referenceCode: refCode,
       categoryLabel,
       cashToCollectRs: cashRs,
       needsStartOtp: doesServiceJobNeedStartOtp(top),
-      message,
+      isInProgress: isTopInProgress,
+      message: `${isUr ? leadUr : leadEn}${suffix}`,
       actionLabel: isUr ? 'Dekhein' : 'View',
     };
   }
 
   const topFixed = activeFixed[0];
+  const isTopFixedInProgress =
+    topFixed.workerProgress === 'Started Work' || topFixed.workerProgress === 'On the Way';
   const refCode = topFixed.referenceCode || topFixed.id;
   const categoryLabel = topFixed.categoryName || topFixed.serviceName || 'Service';
   const total = Math.max(0, Number(topFixed.price) || 0);
   const workerShare = Math.max(0, total - Math.round(total * 0.2));
   const cashText = workerShare > 0 ? `Rs. ${workerShare.toLocaleString('en-PK')}` : '';
-  const countLabelEn = totalCount === 1 ? '1 Confirmed job' : `${totalCount} Confirmed jobs`;
-  const countLabelUr = `${totalCount} Confirm Kaam`;
-  const message = isUr
+
+  const remainingInProgress = Math.max(0, inProgressCount - (isTopFixedInProgress ? 1 : 0));
+  const remainingConfirmed = Math.max(0, confirmedOnlyCount - (isTopFixedInProgress ? 0 : 1));
+  const suffix = buildRemainingJobsSuffix({
+    remainingInProgress,
+    remainingConfirmed,
+    isUr,
+  });
+
+  const leadEn = isTopFixedInProgress
     ? cashText
-      ? `${countLabelUr}: ${refCode}, ${categoryLabel}, ${cashText} cash lena hai`
-      : `${countLabelUr}: ${refCode}, ${categoryLabel}`
+      ? `In Progress ${refCode}, ${cashText} cash to collect.`
+      : `In Progress ${refCode}, ${categoryLabel}.`
     : cashText
-    ? `${countLabelEn}: ${refCode}, ${categoryLabel}, ${cashText} cash to collect`
-    : `${countLabelEn}: ${refCode}, ${categoryLabel}`;
+    ? `Next job ${refCode}, ${cashText} cash to collect.`
+    : `Next job ${refCode}, ${categoryLabel}.`;
+
+  const leadUr = isTopFixedInProgress
+    ? cashText
+      ? `Kaam Jaari ${refCode}, ${cashText} cash lena hai.`
+      : `Kaam Jaari ${refCode}, ${categoryLabel}.`
+    : cashText
+    ? `Agla kaam ${refCode}, ${cashText} cash lena hai.`
+    : `Agla kaam ${refCode}, ${categoryLabel}.`;
 
   return {
     count: totalCount,
+    inProgressCount,
+    confirmedOnlyCount,
     source: 'fixed',
     jobId: topFixed.id,
     referenceCode: refCode,
     categoryLabel,
     cashToCollectRs: workerShare,
     needsStartOtp: false,
-    message,
+    isInProgress: isTopFixedInProgress,
+    message: `${isUr ? leadUr : leadEn}${suffix}`,
     actionLabel: isUr ? 'Dekhein' : 'View',
   };
 }

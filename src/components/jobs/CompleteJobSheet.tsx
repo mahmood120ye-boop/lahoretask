@@ -19,6 +19,7 @@ import {
 import { LanguageMode } from '../../types';
 import { ServiceJobRequest } from '../../types/jobs';
 import { compressImageFileToBase64Jpeg } from '../../utils/imageCompression';
+import { isCompletedServiceJob } from '../../utils/workerMatching';
 
 export interface CompleteJobSheetResult {
   patch: Partial<ServiceJobRequest>;
@@ -182,9 +183,15 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
   const activePhotoUrl = existingPhotoUrl || pickedPhotoUrl;
   const hasExistingPhoto = Boolean(existingPhotoUrl);
   const hasPhotoReady = Boolean(activePhotoUrl);
+  const isAlreadyCompleted =
+    isCompletedServiceJob(job.status) ||
+    job.status === 'completed_awaiting_release' ||
+    job.status === 'released' ||
+    job.escrowStatus === 'released';
   const cleanOtp = otpInput.replace(/\D/g, '').slice(0, 4);
   const hasOtpReady = cleanOtp.length === 4;
-  const canSubmit = hasPhotoReady && hasOtpReady && !isCompressing && !isSubmitting;
+  const canSubmit =
+    hasPhotoReady && hasOtpReady && !isCompressing && !isSubmitting && !isAlreadyCompleted;
 
   const syncDraft = (nextPhoto: string, nextOtp: string, otpVerified?: boolean) => {
     onDraftChange?.(job.jobId, {
@@ -641,7 +648,8 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
             </div>
           )}
 
-          {/* Final Action Button */}
+          {/* Final Action Button (hidden if job is already completed) */}
+          {!isAlreadyCompleted && (
           <div className="pt-1 pb-2 sm:pb-0">
             <button
               type="submit"
@@ -673,6 +681,7 @@ export const CompleteJobSheet: React.FC<CompleteJobSheetProps> = ({
               )}
             </button>
           </div>
+          )}
         </form>
       </div>
     </div>

@@ -282,9 +282,9 @@ const WEEKDAY_UR_TO_EN: Record<string, string> = {
   itwar: 'Sunday',
 };
 
-const PK_TIME_ZONE = 'Asia/Karachi';
+export const PK_TIME_ZONE = 'Asia/Karachi';
 
-function getKarachiYmd(date: Date): string {
+export function getKarachiYmd(date: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: PK_TIME_ZONE,
     year: 'numeric',
@@ -295,6 +295,47 @@ function getKarachiYmd(date: Date): string {
   const month = parts.find((p) => p.type === 'month')?.value || '01';
   const day = parts.find((p) => p.type === 'day')?.value || '01';
   return `${year}-${month}-${day}`;
+}
+
+export function getKarachiTimeParts(date: Date = new Date()): {
+  ymd: string;
+  hours: number;
+  minutes: number;
+} {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: PK_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === 'year')?.value || '0000';
+  const month = parts.find((p) => p.type === 'month')?.value || '01';
+  const day = parts.find((p) => p.type === 'day')?.value || '01';
+  const rawHour = Number(parts.find((p) => p.type === 'hour')?.value || '0');
+  const hours = rawHour === 24 ? 0 : rawHour;
+  const minutes = Number(parts.find((p) => p.type === 'minute')?.value || '0');
+  return { ymd: `${year}-${month}-${day}`, hours, minutes };
+}
+
+export function formatPkDateTime(
+  iso: string | undefined | null,
+  options?: Intl.DateTimeFormatOptions
+): string {
+  if (!iso) return '';
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString('en-PK', {
+    timeZone: PK_TIME_ZONE,
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(options || {}),
+  });
 }
 
 function getKarachiRelativeYmds(now: Date = new Date()): {

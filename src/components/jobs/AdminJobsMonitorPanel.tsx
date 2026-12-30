@@ -39,6 +39,7 @@ import {
   doesWorkerSkillMatchJob,
   formatTimeAgo,
 } from '../../utils/handymanAutoDetect';
+import { formatPkDateTime } from '../../utils/i18n';
 
 interface AdminJobsMonitorPanelProps {
   workers?: WorkerProfile[];
@@ -330,7 +331,7 @@ export const AdminJobsMonitorPanel: React.FC<AdminJobsMonitorPanelProps> = ({
                       </p>
                       {job.escrowPaidAt && (
                         <p className="text-[11px] text-slate-400 tabular-nums">
-                          Submitted: {new Date(job.escrowPaidAt).toLocaleString()}
+                          Submitted: {formatPkDateTime(job.escrowPaidAt)}
                         </p>
                       )}
                     </div>
@@ -424,7 +425,7 @@ export const AdminJobsMonitorPanel: React.FC<AdminJobsMonitorPanelProps> = ({
                     {job.autoReleaseAt && (
                       <span className="text-[11px] text-slate-400 inline-flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5" />
-                        {autoElapsed ? '24h Elapsed' : `Auto-release: ${new Date(job.autoReleaseAt).toLocaleString()}`}
+                        {autoElapsed ? '24h Elapsed' : `Auto-release: ${formatPkDateTime(job.autoReleaseAt)}`}
                       </span>
                     )}
                   </div>

@@ -1670,6 +1670,16 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
           currentUserDisplayName={currentUser.fullName}
           language={language}
           onClose={() => setChatJob(null)}
+          onMessagesRead={(readJobId) => {
+            setChatUnreadByJob((prev) => {
+              const existing = prev[readJobId];
+              if (!existing || existing.unreadCount === 0) return prev;
+              return {
+                ...prev,
+                [readJobId]: { ...existing, unreadCount: 0 },
+              };
+            });
+          }}
           onJobUpdated={(updatedJob) => {
             setChatJob(updatedJob);
             setJobs((prev) =>

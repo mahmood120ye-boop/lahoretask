@@ -84,6 +84,7 @@ interface MaskedJobChatModalProps {
   onOpenPayment?: (job: ServiceJobRequest) => void;
   onJobUpdated?: (updatedJob: ServiceJobRequest) => void;
   onOfferSent?: (job: ServiceJobRequest, amount: number, offerId: string) => void;
+  onMessagesRead?: (jobId: string) => void;
 }
 
 export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
@@ -98,6 +99,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   onOpenPayment,
   onJobUpdated,
   onOfferSent,
+  onMessagesRead,
 }) => {
   const isUr = language === 'ur';
   const breakdownLabels = getEscrowBreakdownLabels(language);
@@ -157,22 +159,37 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
 
   const partnerFilter = currentUserRole === 'partner' ? currentUserUid : undefined;
 
+  const onMessagesReadRef = useRef(onMessagesRead);
+  onMessagesReadRef.current = onMessagesRead;
+  const latestMsgMsRef = useRef(0);
+
   // Subscribe to chat messages
   useEffect(() => {
     if (!isOpen || !job.jobId) return;
     setChatLastReadTime(job.jobId, currentUserUid);
+    onMessagesReadRef.current?.(job.jobId);
     const unsub = subscribeJobChatMessages(
       job.jobId,
       (list) => {
         setMessages(list);
-        setChatLastReadTime(job.jobId, currentUserUid);
+        const maxMsgMs = list.reduce((max, m) => {
+          const parsed = m.createdAt ? Date.parse(m.createdAt) : 0;
+          return Number.isFinite(parsed) && parsed > max ? parsed : max;
+        }, 0);
+        latestMsgMsRef.current = Math.max(latestMsgMsRef.current, maxMsgMs);
+        setChatLastReadTime(job.jobId, currentUserUid, latestMsgMsRef.current);
+        onMessagesReadRef.current?.(job.jobId);
         window.setTimeout(() => {
           bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
         }, 80);
       },
       partnerFilter
     );
-    return () => unsub();
+    return () => {
+      setChatLastReadTime(job.jobId, currentUserUid, latestMsgMsRef.current);
+      onMessagesReadRef.current?.(job.jobId);
+      unsub();
+    };
   }, [isOpen, job.jobId, currentUserUid, partnerFilter]);
 
   // Extract unique worker participants for customer multi-worker chat view

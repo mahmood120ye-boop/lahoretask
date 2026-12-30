@@ -74,7 +74,7 @@ import {
   WorkerProgress,
   WorkerVerificationStatus,
 } from '../types';
-import { getStoredLanguage } from '../utils/i18n';
+import { formatPkDateTime, getStoredLanguage } from '../utils/i18n';
 import {
   isAdminSoundEnabled,
   playPendingPaymentBeep,
@@ -442,16 +442,8 @@ function calcCommission(price: number): { commission: number; payout: number } {
 }
 
 function formatDateTime(iso: string | undefined, isUr: boolean): string {
-  if (!iso) return isUr ? 'Abhi update nahi hua' : 'Not updated yet';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return isUr ? 'Abhi update nahi hua' : 'Not updated yet';
-  return date.toLocaleString('en-PK', {
-    month: 'short',
-    day: 'numeric',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+  const formatted = formatPkDateTime(iso);
+  return formatted || (isUr ? 'Abhi update nahi hua' : 'Not updated yet');
 }
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({

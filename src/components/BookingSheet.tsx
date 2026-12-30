@@ -46,7 +46,13 @@ import {
   estimateLahoreAreaDistanceKm,
   validateFullHouseStreetAddress,
 } from '../utils/handymanAutoDetect';
-import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
+import {
+  getKarachiTimeParts,
+  getKarachiYmd,
+  getRequiredFieldError,
+  getStoredLanguage,
+  PK_TIME_ZONE,
+} from '../utils/i18n';
 import { VerifiedBadge } from './VerifiedBadge';
 import { playErrorBeep } from '../utils/sound';
 
@@ -89,10 +95,7 @@ function inferAreaFromAddress(addressText: string): string | undefined {
 const ADVANCE_PAYMENT_METHOD: PaymentMethod = 'Direct Transfer to Admin JazzCash/EasyPaisa';
 
 function toLocalIsoDate(d: Date): string {
-  const year = d.getFullYear();
-  const month = String(d.getMonth() + 1).padStart(2, '0');
-  const day = String(d.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
+  return getKarachiYmd(d);
 }
 
 function parseSlotMinutes(slot: string): number {
@@ -107,9 +110,10 @@ function parseSlotMinutes(slot: string): number {
 }
 
 function isTimeSlotInPast(slot: string, selectedIsoDate: string, now: Date): boolean {
-  if (selectedIsoDate !== toLocalIsoDate(now)) return false;
+  const pkNow = getKarachiTimeParts(now);
+  if (selectedIsoDate !== pkNow.ymd) return false;
   const slotMinutes = parseSlotMinutes(slot);
-  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const currentMinutes = pkNow.hours * 60 + pkNow.minutes;
   return slotMinutes <= currentMinutes;
 }
 
@@ -134,21 +138,25 @@ function isValidTransactionId(raw: string): boolean {
 
 function buildUpcomingDays(count = 7, lang: LanguageMode = 'en') {
   const days: { iso: string; dayShort: string; dayNum: string; label: string }[] = [];
-  const base = new Date();
+  const todayYmd = getKarachiYmd(new Date());
+  const [y, m, day] = todayYmd.split('-').map(Number);
   for (let i = 0; i < count; i++) {
-    const d = new Date(base);
-    d.setDate(base.getDate() + i);
-    const iso = toLocalIsoDate(d);
+    const safeUtcNoon = new Date(Date.UTC(y, m - 1, day + i, 12, 0, 0));
+    const iso = safeUtcNoon.toISOString().slice(0, 10);
     const dayShort =
       i === 0
         ? lang === 'ur'
           ? 'Aaj'
           : 'Today'
         : lang === 'ur'
-        ? UR_WEEKDAYS_SHORT[d.getDay()]
-        : d.toLocaleDateString('en-US', { weekday: 'short' });
-    const dayNum = String(d.getDate());
-    const label = d.toLocaleDateString('en-US', {
+        ? UR_WEEKDAYS_SHORT[safeUtcNoon.getUTCDay()]
+        : safeUtcNoon.toLocaleDateString('en-US', {
+            timeZone: PK_TIME_ZONE,
+            weekday: 'short',
+          });
+    const dayNum = String(safeUtcNoon.getUTCDate());
+    const label = safeUtcNoon.toLocaleDateString('en-US', {
+      timeZone: PK_TIME_ZONE,
       month: 'short',
       day: 'numeric',
       year: 'numeric',

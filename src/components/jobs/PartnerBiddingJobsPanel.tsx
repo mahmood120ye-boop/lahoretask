@@ -110,6 +110,7 @@ import {
   doesServiceJobNeedStartOtp,
   getActiveConfirmedServiceJobs,
 } from '../../utils/workerJobsUi';
+import { buildWorkerAlerts, WorkerAlertItem } from '../../utils/workerAlerts';
 
 export type PartnerTabMode = 'new_tasks' | 'my_bids' | 'my_jobs' | 'completed';
 
@@ -118,6 +119,7 @@ export interface PartnerPanelCounts {
   myBids: number;
   acceptedJobs: number;
   activeConfirmedCount: number;
+  inProgressCount?: number;
   completedConfirmedCount: number;
   confirmedNeedsStartOtpCount?: number;
   activeConfirmedJobs?: ServiceJobRequest[];
@@ -131,6 +133,7 @@ export interface PartnerPanelCounts {
   isAcceptedLoading?: boolean;
   alertBanner?: string | null;
   releasedJobs?: ServiceJobRequest[];
+  workerAlerts?: WorkerAlertItem[];
 }
 
 interface PartnerBiddingJobsPanelProps {
@@ -141,6 +144,7 @@ interface PartnerBiddingJobsPanelProps {
   statusFilter?: 'Active' | 'Completed';
   activeFixedCount?: number;
   focusConfirmedJob?: { jobId: string; nonce: number } | null;
+  openChatRequest?: { jobId: string; nonce: number } | null;
   onCountsChange?: (counts: PartnerPanelCounts) => void;
   onOpenMyJobs?: () => void;
   onOpenNewTasks?: () => void;
@@ -158,6 +162,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   statusFilter,
   activeFixedCount = 0,
   focusConfirmedJob = null,
+  openChatRequest = null,
   onCountsChange,
   onOpenMyJobs,
   onOpenNewTasks,
@@ -243,28 +248,60 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const inFlightEscrowIdsRef = useRef<Set<string>>(new Set());
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
+  const autoRetriedCycleRef = useRef(false);
+  const jobsAutoRetryTimerRef = useRef<number | null>(null);
+  const partnerJobsLoadedCountRef = useRef(0);
+  const acceptedJobsLoadedCountRef = useRef(0);
   const [timeTick, setTimeTick] = useState(0);
 
-  // Focus & expand a confirmed job when clicked from the top action banner
+  // Reset silent auto-retry flag when partner account changes
   useEffect(() => {
-    if (!focusConfirmedJob?.jobId || activeTab !== 'my_jobs') return;
-    const targetId = focusConfirmedJob.jobId;
-    setExpandedJobIds((prev) => ({ ...prev, [`conf-${targetId}`]: true }));
+    autoRetriedCycleRef.current = false;
+  }, [partnerUid]);
+
+  // Focus & expand the exact confirmed job when clicked from the top action banner or alert drawer
+  useEffect(() => {
+    if (!focusConfirmedJob?.jobId) return;
+    const rawTarget = focusConfirmedJob.jobId;
+    const matched = [...acceptedJobs, ...allPartnerJobs].find(
+      (j) => j.jobId === rawTarget || j.referenceCode === rawTarget
+    );
+    const targetId = matched?.jobId || rawTarget;
+    setExpandedJobIds((prev) => ({
+      ...prev,
+      [`my-${targetId}`]: true,
+      [`conf-${targetId}`]: true,
+    }));
     setHighlightedConfirmedJobId(targetId);
-    const scrollTimer = window.setTimeout(() => {
+    const scrollToCard = () => {
       const el = document.getElementById(`partner-confirmed-job-${targetId}`);
       if (el) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       }
-    }, 90);
+    };
+    const scrollTimer1 = window.setTimeout(scrollToCard, 90);
+    const scrollTimer2 = window.setTimeout(scrollToCard, 260);
     const highlightTimer = window.setTimeout(() => {
       setHighlightedConfirmedJobId((curr) => (curr === targetId ? null : curr));
-    }, 2800);
+    }, 3200);
     return () => {
-      window.clearTimeout(scrollTimer);
+      window.clearTimeout(scrollTimer1);
+      window.clearTimeout(scrollTimer2);
       window.clearTimeout(highlightTimer);
     };
-  }, [focusConfirmedJob, activeTab]);
+  }, [focusConfirmedJob, activeTab, acceptedJobs, allPartnerJobs]);
+
+  // Open chat directly when triggered from Alerts drawer
+  useEffect(() => {
+    if (!openChatRequest?.jobId) return;
+    const rawId = openChatRequest.jobId;
+    const found = [...acceptedJobs, ...allPartnerJobs].find(
+      (j) => j.jobId === rawId || j.referenceCode === rawId
+    );
+    if (found) {
+      setChatJob(found);
+    }
+  }, [openChatRequest, acceptedJobs, allPartnerJobs]);
 
   // Clean up local object URL previews on unmount
   useEffect(() => {
@@ -697,10 +734,10 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       setFloatingToast({
         id: `w:released:${latest.jobId}`,
         tone: 'emerald',
-        title: isUr ? 'Payment Clear' : 'Payment Cleared',
+        title: isUr ? 'Payment Release Ho Gayi' : 'Payment Released',
         message: isUr
-          ? `${latest.referenceCode} — Customer se cash lein: ${formatPKR(latestSplit.partnerPayout)}`
-          : `${latest.referenceCode} — Collect cash: ${formatPKR(latestSplit.partnerPayout)}`,
+          ? `${latest.referenceCode} — Kaam Mukammal, cash mil gaya (${formatPKR(latestSplit.partnerPayout)}), advance release.`
+          : `${latest.referenceCode} — Job Completed, cash collected (${formatPKR(latestSplit.partnerPayout)}), advance released.`,
       });
     }
 
@@ -762,16 +799,41 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     setJobsLoadError(false);
     setHasLoadedPartnerJobs(!isFirestoreApproved);
     setHasLoadedAcceptedJobs(false);
+
+    const scheduleSilentRetryOrShowError = (err: unknown, label: string) => {
+      console.error(`[PartnerBiddingJobsPanel] ${label} error:`, err);
+      if (!autoRetriedCycleRef.current) {
+        autoRetriedCycleRef.current = true;
+        if (jobsAutoRetryTimerRef.current) {
+          window.clearTimeout(jobsAutoRetryTimerRef.current);
+        }
+        jobsAutoRetryTimerRef.current = window.setTimeout(() => {
+          setJobsRetryKey((k) => k + 1);
+        }, 650);
+        return;
+      }
+      if (
+        partnerJobsLoadedCountRef.current === 0 &&
+        acceptedJobsLoadedCountRef.current === 0
+      ) {
+        setJobsLoadError(true);
+      }
+    };
+
     const u1 = isFirestoreApproved
       ? subscribePartnerServiceJobs(
           (jobs) => {
+            if (jobsAutoRetryTimerRef.current) {
+              window.clearTimeout(jobsAutoRetryTimerRef.current);
+              jobsAutoRetryTimerRef.current = null;
+            }
+            partnerJobsLoadedCountRef.current = jobs.length;
             setJobsLoadError(false);
             setAllPartnerJobs(jobs);
             setHasLoadedPartnerJobs(true);
           },
           (err) => {
-            console.error('[PartnerBiddingJobsPanel] partner jobs error:', err);
-            setJobsLoadError(true);
+            scheduleSilentRetryOrShowError(err, 'partner jobs');
             setHasLoadedPartnerJobs(true);
           },
           { partnerUid, partnerPhone: effectivePartnerPhone, isVerified }
@@ -784,18 +846,26 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     const u2 = subscribePartnerAcceptedServiceJobs(
       partnerUid,
       (jobs) => {
+        if (jobsAutoRetryTimerRef.current) {
+          window.clearTimeout(jobsAutoRetryTimerRef.current);
+          jobsAutoRetryTimerRef.current = null;
+        }
+        acceptedJobsLoadedCountRef.current = jobs.length;
         setJobsLoadError(false);
         setAcceptedJobs(jobs);
         setHasLoadedAcceptedJobs(true);
       },
       (err) => {
-        console.error('[PartnerBiddingJobsPanel] accepted jobs error:', err);
-        setJobsLoadError(true);
+        scheduleSilentRetryOrShowError(err, 'accepted jobs');
         setHasLoadedAcceptedJobs(true);
       },
       effectivePartnerPhone
     );
     return () => {
+      if (jobsAutoRetryTimerRef.current) {
+        window.clearTimeout(jobsAutoRetryTimerRef.current);
+        jobsAutoRetryTimerRef.current = null;
+      }
       u1();
       u2();
     };
@@ -1371,12 +1441,40 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     [chatUnreadByJob]
   );
 
+  const inProgressCount = useMemo(
+    () => activeConfirmedJobsList.filter((j) => j.status === 'in_progress').length,
+    [activeConfirmedJobsList]
+  );
+
+  const workerAlerts = useMemo(
+    () =>
+      buildWorkerAlerts({
+        openJobs: sortedOpenJobs,
+        pendingVerificationJobs: pendingVerificationJobsList,
+        activeConfirmedJobs: activeConfirmedJobsList,
+        releasedJobs: releasedJobsList,
+        rateSentJobs,
+        chatUnreadByJob,
+        language,
+      }),
+    [
+      sortedOpenJobs,
+      pendingVerificationJobsList,
+      activeConfirmedJobsList,
+      releasedJobsList,
+      rateSentJobs,
+      chatUnreadByJob,
+      language,
+    ]
+  );
+
   useEffect(() => {
     onCountsChangeRef.current?.({
       newTasks: sortedOpenJobs.length,
       myBids: unifiedRateSentCards.length,
       acceptedJobs: trulyConfirmedJobsList.length,
       activeConfirmedCount: confirmedSummary.activeCount,
+      inProgressCount,
       completedConfirmedCount: confirmedSummary.completedCount,
       confirmedNeedsStartOtpCount,
       activeConfirmedJobs: activeConfirmedJobsList,
@@ -1390,6 +1488,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       isAcceptedLoading,
       alertBanner: floatingToast?.message || null,
       releasedJobs: releasedJobsList,
+      workerAlerts,
     });
   }, [
     sortedOpenJobs.length,
@@ -1397,6 +1496,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     trulyConfirmedJobsList.length,
     pendingVerificationJobsList.length,
     confirmedSummary,
+    inProgressCount,
     confirmedNeedsStartOtpCount,
     activeConfirmedJobsList,
     unreadChatCount,
@@ -1405,6 +1505,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     isAcceptedLoading,
     floatingToast?.message,
     releasedJobsList,
+    workerAlerts,
   ]);
 
   const displayedAcceptedJobs = useMemo(() => {
@@ -1704,6 +1805,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const renderCompletionChecklist = (job: ServiceJobRequest) => {
     const draft = completeDraftByJob[job.jobId];
     const override = localJobOverrides[job.jobId];
+    const normStatus = String(job.status || '').trim().toLowerCase();
+    const isCompletedOrAwaiting =
+      isCompletedServiceJob(job.status) ||
+      normStatus === 'completed_awaiting_release' ||
+      normStatus === 'released' ||
+      normStatus === 'completed' ||
+      job.escrowStatus === 'released';
     const beforePhotoReady = Boolean(
       override?.beforeWorkPhotoUrl ||
         job.beforeWorkPhotoUrl ||
@@ -1714,13 +1822,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     ).replace(/\D/g, '');
     const cleanDraftOtp = String(draft?.otp || '').replace(/\D/g, '');
     const photoReady = Boolean(
-      override?.afterWorkPhotoUrl ||
+      isCompletedOrAwaiting ||
+        override?.afterWorkPhotoUrl ||
+        override?.afterWorkUploadedAt ||
         job.afterWorkPhotoUrl ||
+        job.afterWorkUploadedAt ||
         pendingAfterPreviewByJob[job.jobId] ||
         draft?.photoUrl
     );
     const otpReady = Boolean(
-      override?.completeOtpVerifiedAt ||
+      isCompletedOrAwaiting ||
+        override?.completeOtpVerifiedAt ||
         job.completeOtpVerifiedAt ||
         cleanAttemptOtp.length === 4 ||
         draft?.otpVerified ||
@@ -2141,10 +2253,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                 })
               : '';
             const chatUnread = chatUnreadByJob[job.jobId]?.unreadCount || 0;
+            const normConfStatus = String(job.status || '').trim().toLowerCase();
             const isJobCompleted =
-              job.status === 'completed_awaiting_release' ||
-              job.status === 'released' ||
-              (job.status || '').toLowerCase() === 'completed';
+              isCompletedServiceJob(job.status) ||
+              normConfStatus === 'completed_awaiting_release' ||
+              normConfStatus === 'released' ||
+              normConfStatus === 'completed' ||
+              job.escrowStatus === 'released';
 
             const isExpanded = Boolean(expandedJobIds[`conf-${job.jobId}`]);
             const isHighlighted = highlightedConfirmedJobId === job.jobId;
@@ -2640,6 +2755,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           <button
             type="button"
             onClick={() => {
+              autoRetriedCycleRef.current = false;
               setJobsLoadError(false);
               setJobsRetryKey((k) => k + 1);
             }}
@@ -3383,6 +3499,10 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     ? isUr
                       ? 'Mukammal Kaam (Completed)'
                       : 'Completed Jobs'
+                    : inProgressCount > 0
+                    ? isUr
+                      ? 'Jaari aur Confirm Kaam'
+                      : 'Active Jobs (In Progress & Confirmed)'
                     : isUr
                     ? 'Confirm Shuda Kaam (Active)'
                     : 'Confirmed Jobs (Active)'}
@@ -3414,6 +3534,12 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   <>
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-300" />
                     <span>{isUr ? 'Load ho raha hai...' : 'Loading...'}</span>
+                  </>
+                ) : activeTab === 'my_jobs' && inProgressCount > 0 ? (
+                  <>
+                    {inProgressCount} {isUr ? 'Jaari' : 'In Progress'} ·{' '}
+                    {Math.max(0, displayedAcceptedJobs.length - inProgressCount)}{' '}
+                    {isUr ? 'Confirm' : 'Confirmed'}
                   </>
                 ) : (
                   <>
@@ -3462,10 +3588,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     })
                   : '';
                 const myJobUnread = chatUnreadByJob[job.jobId]?.unreadCount || 0;
+                const normStatus = String(job.status || '').trim().toLowerCase();
                 const isJobCompleted =
-                  job.status === 'completed_awaiting_release' ||
-                  job.status === 'released' ||
-                  (job.status || '').toLowerCase() === 'completed';
+                  isCompletedServiceJob(job.status) ||
+                  normStatus === 'completed_awaiting_release' ||
+                  normStatus === 'released' ||
+                  normStatus === 'completed' ||
+                  job.escrowStatus === 'released';
 
                 const statusBadgeLabel = isAwaitingVerification
                   ? formatJobDisplayStatusLabel({ isAwaitingVerification: true }, language)
@@ -3492,11 +3621,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   : formatJobDisplayStatusLabel({ isOfferAcceptedAwaitingPayment: true }, language);
 
                 const isExpanded = Boolean(expandedJobIds[`my-${job.jobId}`]);
+                const isHighlighted = highlightedConfirmedJobId === job.jobId;
 
                 return (
                   <article
                     key={job.jobId}
-                    className="rounded-2xl bg-[#0B0D13] border border-emerald-500/35 p-3.5 sm:p-4 space-y-2.5 shadow-[0_6px_18px_rgba(16,185,129,0.05)]"
+                    id={`partner-confirmed-job-${job.jobId}`}
+                    className={`rounded-2xl bg-[#0B0D13] p-3.5 sm:p-4 space-y-2.5 transition-all shadow-[0_6px_18px_rgba(16,185,129,0.05)] ${
+                      isHighlighted
+                        ? 'border-2 border-[#D4AF37] ring-2 ring-emerald-400/50 shadow-[0_0_28px_rgba(212,175,55,0.28)]'
+                        : 'border border-emerald-500/35'
+                    }`}
                   >
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="min-w-0 flex-1">
@@ -3683,44 +3818,52 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                         )}
                       </div>
 
-                      {/* Row 2: State-driven single full-width action button (Start Job OR Complete Job) */}
-                      {isEscrowConfirmed && !isJobCompleted && job.status !== 'disputed' && (() => {
-                        const isJobInProgress = job.status === 'in_progress';
-                        return (
-                          <div className="space-y-1.5">
-                            {isJobInProgress && renderCompletionChecklist(job)}
-                            {!isJobInProgress ? (
-                              <button
-                                type="button"
-                                disabled={busyId === `${job.jobId}-start`}
-                                onClick={() => {
-                                  clearJobFeedback(job.jobId);
-                                  clearOtpError(job.jobId);
-                                  setStartSheetJob(job);
-                                }}
-                                className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-blue-600 hover:bg-blue-500 text-white cursor-pointer disabled:opacity-60"
-                              >
-                                <Play className="w-4 h-4" />
-                                <span>{isUr ? 'Kaam Shuru Karein' : 'Start Job'}</span>
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={busyId === `${job.jobId}-complete`}
-                                onClick={() => {
-                                  clearJobFeedback(job.jobId);
-                                  clearOtpError(job.jobId);
-                                  setCompleteSheetJob(job);
-                                }}
-                                className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-60"
-                              >
-                                <Check className="w-4 h-4" />
-                                <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
-                              </button>
-                            )}
-                          </div>
-                        );
-                      })()}
+                      {/* Row 2: State-driven single full-width action button (Start Job OR Complete Job), or completed checklist under Awaiting Release */}
+                      {isEscrowConfirmed && job.status !== 'disputed' && (
+                        isJobCompleted ? (
+                          normStatus === 'completed_awaiting_release' ? (
+                            <div className="rounded-xl bg-[#131620] border border-emerald-500/30 p-2.5">
+                              {renderCompletionChecklist(job)}
+                            </div>
+                          ) : null
+                        ) : (() => {
+                          const isJobInProgress = normStatus === 'in_progress';
+                          return (
+                            <div className="space-y-1.5">
+                              {isJobInProgress && renderCompletionChecklist(job)}
+                              {!isJobInProgress ? (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `${job.jobId}-start`}
+                                  onClick={() => {
+                                    clearJobFeedback(job.jobId);
+                                    clearOtpError(job.jobId);
+                                    setStartSheetJob(job);
+                                  }}
+                                  className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-blue-600 hover:bg-blue-500 text-white cursor-pointer disabled:opacity-60"
+                                >
+                                  <Play className="w-4 h-4" />
+                                  <span>{isUr ? 'Kaam Shuru Karein' : 'Start Job'}</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={busyId === `${job.jobId}-complete`}
+                                  onClick={() => {
+                                    clearJobFeedback(job.jobId);
+                                    clearOtpError(job.jobId);
+                                    setCompleteSheetJob(job);
+                                  }}
+                                  className="w-full min-h-[44px] px-3 rounded-xl font-extrabold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 transition-all bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer disabled:opacity-60"
+                                >
+                                  <Check className="w-4 h-4" />
+                                  <span>{isUr ? 'Kaam Mukammal' : 'Complete Job'}</span>
+                                </button>
+                              )}
+                            </div>
+                          );
+                        })()
+                      )}
 
                       {/* Partner Dispute / Support Button on In Progress / Completed jobs */}
                       {(job.status === 'in_progress' || isJobCompleted || job.status === 'disputed') && (
@@ -4151,8 +4294,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       );
                     })()}
 
+                    {/* Checklist shown ticked once completed (without Complete Job button) */}
+                    {isJobCompleted && (
+                      <div className="rounded-xl bg-[#131620] border border-emerald-500/35 p-3">
+                        {renderCompletionChecklist(job)}
+                      </div>
+                    )}
+
                     {/* Unified Complete Job trigger opens the step-by-step bottom sheet */}
-                    {job.status === 'in_progress' && !isJobCompleted && (
+                    {normStatus === 'in_progress' && !isJobCompleted && (
                       <div className="space-y-2 rounded-xl bg-[#131620] p-3">
                         {renderCompletionChecklist(job)}
                         <button
@@ -4205,6 +4355,16 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           workerProfile={workerProfile}
           language={language}
           onClose={() => setChatJob(null)}
+          onMessagesRead={(readJobId) => {
+            setChatUnreadByJob((prev) => {
+              const existing = prev[readJobId];
+              if (!existing || existing.unreadCount === 0) return prev;
+              return {
+                ...prev,
+                [readJobId]: { ...existing, unreadCount: 0 },
+              };
+            });
+          }}
           onOfferSent={(sentJob, amount, offerId) => {
             setInfoMsg(isUr ? 'Offer bhej di gayi' : 'Offer sent');
             setMyBidsByJob((prev) => {

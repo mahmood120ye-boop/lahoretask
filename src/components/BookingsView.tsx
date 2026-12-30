@@ -551,7 +551,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     }
 
     if (deepLinkAction.source === 'service_job') {
-      const targetJob = handymanJobs.find((j) => j.jobId === deepLinkAction.targetId);
+      const targetJob = handymanJobs.find(
+        (j) =>
+          j.jobId === deepLinkAction.targetId ||
+          j.referenceCode === deepLinkAction.targetId
+      );
       if (!targetJob) {
         if (!handymanJobsLoading) {
           handledDeepLinkNonceRef.current = deepLinkAction.nonce;
@@ -583,15 +587,21 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
         });
       }
 
-      window.setTimeout(() => {
+      const scrollTarget = () => {
         const el = document.getElementById(`customer-job-card-${targetJob.jobId}`);
         el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }, 120);
+      };
+      window.setTimeout(scrollTarget, 120);
+      window.setTimeout(scrollTarget, 280);
       onDeepLinkHandled?.();
       return;
     }
 
-    const targetBooking = bookings.find((b) => b.id === deepLinkAction.targetId);
+    const targetBooking = bookings.find(
+      (b) =>
+        b.id === deepLinkAction.targetId ||
+        b.referenceCode === deepLinkAction.targetId
+    );
     if (!targetBooking) {
       if (!isLoading) {
         handledDeepLinkNonceRef.current = deepLinkAction.nonce;
@@ -604,13 +614,15 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     hasUserSelectedFilterRef.current = true;
     setFilter('All');
     setExpandedBookingIds((prev) => ({ ...prev, [targetBooking.id]: true }));
-    window.setTimeout(() => {
+    const scrollFixedTarget = () => {
       const el = document.getElementById(`customer-booking-card-${targetBooking.id}`);
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       if (deepLinkAction.targetModal === 'rate') {
         reviewRefs.current[targetBooking.id]?.focus();
       }
-    }, 120);
+    };
+    window.setTimeout(scrollFixedTarget, 120);
+    window.setTimeout(scrollFixedTarget, 280);
     onDeepLinkHandled?.();
   }, [deepLinkAction, handymanJobs, bookings, handymanJobsLoading, isLoading, otpsByJob, onDeepLinkHandled]);
 
@@ -2072,22 +2084,13 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
                       if (isJobReleased && job.status !== 'cancelled' && job.status !== 'disputed') {
                         return (
-                          <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/45 p-3.5 flex flex-wrap items-center justify-between gap-2.5">
-                            <div className="flex items-center gap-2 text-xs font-bold text-emerald-300">
-                              <CheckCircle2 className="w-4 h-4 shrink-0" />
-                              <span>
-                                {isUr
-                                  ? 'Payment Release Ho Gayi — Kaam Mukammal'
-                                  : 'Payment Released — Job Completed'}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              disabled
-                              className="min-h-[36px] px-3.5 py-1.5 rounded-lg bg-emerald-600/20 border border-emerald-500/40 text-emerald-200 text-xs font-bold cursor-not-allowed opacity-85"
-                            >
-                              {isUr ? 'Payment Release Ho Gayi' : 'Payment Released'}
-                            </button>
+                          <div className="rounded-xl bg-emerald-950/35 border border-emerald-500/45 p-3.5 flex items-center gap-2 text-xs font-bold text-emerald-300">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span>
+                              {isUr
+                                ? 'Payment Release Ho Gayi — Kaam Mukammal'
+                                : 'Payment Released — Job Completed'}
+                            </span>
                           </div>
                         );
                       }
@@ -3755,6 +3758,16 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
           currentUserDisplayName={currentUser.fullName}
           language={language}
           onClose={() => setChatJob(null)}
+          onMessagesRead={(readJobId) => {
+            setChatUnreadByJob((prev) => {
+              const existing = prev[readJobId];
+              if (!existing || existing.unreadCount === 0) return prev;
+              return {
+                ...prev,
+                [readJobId]: { ...existing, unreadCount: 0 },
+              };
+            });
+          }}
           onJobUpdated={(updatedJob) => {
             setChatJob(updatedJob);
             setLocalHandymanJobs((prev) =>

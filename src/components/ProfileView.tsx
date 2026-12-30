@@ -103,6 +103,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onOpenPrivacyPolicy,
 }) => {
   const isUr = language === 'ur';
+  const isWorkerProfile = Boolean(isPartner || isWorkerProfileApproved(workerApplication));
   const [skillDraft, setSkillDraft] = useState<CanonicalSkill[]>(() =>
     parseSkills(workerApplication?.specialty)
   );
@@ -651,7 +652,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {isUr ? 'Zaati Maloomat' : 'Personal Information'}
               </h2>
               <p className="mt-1 text-xs sm:text-sm text-slate-400">
-                {isUr
+                {isWorkerProfile
+                  ? isUr
+                    ? 'Apna rabta number aur ilaqe ki maloomat durust rakhein taake customers aur admin rabta kar sakein.'
+                    : 'Keep your contact details and area accurate so customers and admin can reach you for confirmed jobs.'
+                  : isUr
                   ? 'Apna rabta number aur pata durust rakhein taake partner waqt par pohnch sake.'
                   : 'Keep your contact details accurate so partners can reach you on time.'}
               </p>
@@ -787,7 +792,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 className="flex items-center gap-2 text-sm font-semibold text-white mb-2"
               >
                 <MapPin className="w-4 h-4 text-[#D4AF37]" />
-                <span>{isUr ? 'Lahore Mein Ghar Ka Pata *' : 'Home Address in Lahore *'}</span>
+                <span>
+                  {isWorkerProfile
+                    ? isUr
+                      ? 'Lahore Mein Kaam Ka Pata / Ilaqa *'
+                      : 'Service Area / Base Address in Lahore *'
+                    : isUr
+                    ? 'Lahore Mein Ghar Ka Pata *'
+                    : 'Home Address in Lahore *'}
+                </span>
               </label>
               <input
                 ref={addressInputRef}
@@ -801,7 +814,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   }
                 }}
                 placeholder={
-                  isUr
+                  isWorkerProfile
+                    ? isUr
+                      ? 'Apna Lahore ka base address ya ilaqa likhein'
+                      : 'Enter your Lahore service area / address'
+                    : isUr
                     ? 'Apna Lahore ka address likhein'
                     : 'Enter your Lahore address'
                 }
@@ -864,10 +881,20 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 <Bell className="w-4 h-4 text-[#D4AF37] mt-1 shrink-0" />
                 <div>
                   <p className="text-base font-medium text-white">
-                    {isUr ? 'Partner Aamad Ki Ittila' : 'Live Arrival Alerts'}
+                    {isWorkerProfile
+                      ? isUr
+                        ? 'Naye Kaam Aur Booking Alerts'
+                        : 'Job & Booking Alerts'
+                      : isUr
+                      ? 'Partner Aamad Ki Ittila'
+                      : 'Live Arrival Alerts'}
                   </p>
                   <p className="text-sm text-slate-400 mt-0.5">
-                    {isUr
+                    {isWorkerProfile
+                      ? isUr
+                        ? 'Naye kaam, offer qabool hone aur booking confirm hone par fori ittila payein.'
+                        : 'Get instant alerts when new jobs match or bookings are confirmed.'
+                      : isUr
                       ? 'Partner ke pohnchnay se pehle fori ittila payein.'
                       : 'Get a quick update before your partner arrives.'}
                   </p>

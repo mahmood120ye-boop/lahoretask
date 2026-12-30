@@ -11,6 +11,7 @@ import { CustomerActionRequiredCard } from './components/CustomerActionRequiredC
 import { FloatingToastBanner, FloatingToastPayload } from './components/FloatingToastBanner';
 import {
   getPartnerReleasedJobs,
+  isReleasedJobAcknowledged,
   PartnerPaymentClearBanner,
   readPartnerAckReleasedIds,
   savePartnerAckReleasedIds,
@@ -316,6 +317,9 @@ export default function App() {
   const [handymanJobs, setHandymanJobs] = useState<ServiceJobRequest[]>([]);
   const [handymanJobsLoading, setHandymanJobsLoading] = useState(false);
   const [handymanJobsError, setHandymanJobsError] = useState('');
+  const [handymanJobsRetryKey, setHandymanJobsRetryKey] = useState(0);
+  const handymanJobsAutoRetriedRef = useRef(false);
+  const handymanJobsLoadedCountRef = useRef(0);
   const releasedJobOverridesRef = useRef<Map<string, Partial<ServiceJobRequest>>>(new Map());
   const applyCustomerReleaseOverrides = (list: ServiceJobRequest[]): ServiceJobRequest[] => {
     const overrides = releasedJobOverridesRef.current;
@@ -1216,6 +1220,8 @@ export default function App() {
   useEffect(() => {
     if (lastAuthUidRef.current !== (uid || null)) {
       lastAuthUidRef.current = uid || null;
+      handymanJobsAutoRetriedRef.current = false;
+      handymanJobsLoadedCountRef.current = 0;
       setBookings([]);
       setHandymanJobs([]);
       setHandymanJobsError('');
@@ -1230,6 +1236,7 @@ export default function App() {
     setBookingsLoading(true);
     setHandymanJobsLoading(true);
     setHandymanJobsError('');
+    let retryTimer: number | null = null;
 
     const unsubscribeBookings = subscribeUserBookings(
       effectiveUid,
@@ -1250,6 +1257,11 @@ export default function App() {
     const unsubscribeHandymanJobs = subscribeCustomerServiceJobs(
       effectiveUid,
       (jobs) => {
+        if (retryTimer) {
+          window.clearTimeout(retryTimer);
+          retryTimer = null;
+        }
+        handymanJobsLoadedCountRef.current = jobs.length;
         setHandymanJobs(applyCustomerReleaseOverrides(jobs));
         console.info('[LahoreTask][BookingsMerge] Handyman jobs synced from Firestore', {
           customerUid: effectiveUid,
@@ -1262,26 +1274,38 @@ export default function App() {
       },
       (err) => {
         console.error('[App] Handyman jobs listener error:', err);
-        setHandymanJobsError(
-          language === 'ur'
-            ? 'Jobs load nahi hue, dobara koshish karein.'
-            : 'Could not load jobs. Please try again.'
-        );
-        showQueryErrorToast(
-          language === 'ur'
-            ? 'Jobs load nahi hue, dobara koshish karein.'
-            : 'Could not load jobs. Please try again.'
-        );
+        if (!handymanJobsAutoRetriedRef.current) {
+          handymanJobsAutoRetriedRef.current = true;
+          retryTimer = window.setTimeout(() => {
+            setHandymanJobsRetryKey((k) => k + 1);
+          }, 650);
+          return;
+        }
+        if (handymanJobsLoadedCountRef.current === 0) {
+          setHandymanJobsError(
+            language === 'ur'
+              ? 'Jobs load nahi hue, dobara koshish karein.'
+              : 'Could not load jobs. Please try again.'
+          );
+          showQueryErrorToast(
+            language === 'ur'
+              ? 'Jobs load nahi hue, dobara koshish karein.'
+              : 'Could not load jobs. Please try again.'
+          );
+        }
         setHandymanJobsLoading(false);
       },
       normalizedPhone
     );
 
     return () => {
+      if (retryTimer) {
+        window.clearTimeout(retryTimer);
+      }
       unsubscribeBookings();
       unsubscribeHandymanJobs();
     };
-  }, [authReady, uid, userPhone, isWorkerRoute, isAdmin]);
+  }, [authReady, uid, userPhone, isWorkerRoute, isAdmin, handymanJobsRetryKey]);
 
   const openJobsKey = handymanJobs
     .filter((j) => {
@@ -3208,7 +3232,7 @@ export default function App() {
                   const partnerUnackReleasedJobs =
                     user && isVerifiedWorkerDoc && !isAdmin
                       ? getPartnerReleasedJobs(partnerAcceptedJobs).filter(
-                          (j) => !partnerAckReleasedIds.includes(j.jobId)
+                          (j) => !isReleasedJobAcknowledged(j, partnerAckReleasedIds)
                         )
                       : [];
                   const partnerBanner =
@@ -3216,10 +3240,15 @@ export default function App() {
                       <PartnerPaymentClearBanner
                         jobs={partnerUnackReleasedJobs}
                         language={language}
-                        onAcknowledge={(jobId) => {
+                        onAcknowledge={(jobIdOrIds) => {
+                          const incoming = Array.isArray(jobIdOrIds)
+                            ? jobIdOrIds
+                            : [jobIdOrIds];
                           setPartnerAckReleasedIds((prev) => {
-                            if (prev.includes(jobId)) return prev;
-                            const next = [...prev, jobId];
+                            const next = Array.from(
+                              new Set([...prev, ...incoming.filter(Boolean)])
+                            );
+                            if (next.length === prev.length) return prev;
                             savePartnerAckReleasedIds(uid, next);
                             return next;
                           });
