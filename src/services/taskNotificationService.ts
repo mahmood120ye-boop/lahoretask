@@ -2,6 +2,7 @@ import { isOpenForBidsStatus, ServiceJobRequest } from '../types/jobs';
 import {
   doesWorkerSkillMatchJob,
   getJobCategoryDisplayName,
+  isPendingServiceJobExpired,
 } from '../utils/handymanAutoDetect';
 import { playNewWorkerSound } from '../utils/sound';
 import { isScheduledDateBeforeTodayPK } from '../utils/i18n';
@@ -34,7 +35,10 @@ export function evaluateTaskAlertForWorker(
   _workerArea: string | undefined,
   nowMs = Date.now()
 ): TaskNotificationDecision {
-  if (isScheduledDateBeforeTodayPK(job.preferredDate, new Date(nowMs))) {
+  if (
+    isScheduledDateBeforeTodayPK(job.preferredDate, new Date(nowMs)) ||
+    isPendingServiceJobExpired(job, nowMs)
+  ) {
     return {
       shouldAlertNow: false,
       reason: 'skill_mismatch',
@@ -73,7 +77,12 @@ export function isTaskDueFor5MinReminder(
 ): boolean {
   if (!alertedAtMs) return false;
   if (!isOpenForBidsStatus(job.status)) return false;
-  if (isScheduledDateBeforeTodayPK(job.preferredDate, new Date(nowMs))) return false;
+  if (
+    isScheduledDateBeforeTodayPK(job.preferredDate, new Date(nowMs)) ||
+    isPendingServiceJobExpired(job, nowMs)
+  ) {
+    return false;
+  }
   if (seenJobIds.has(job.jobId) || remindedJobIds.has(job.jobId)) return false;
   return nowMs - alertedAtMs >= WORKER_REMINDER_AFTER_MINUTES * 60 * 1000;
 }

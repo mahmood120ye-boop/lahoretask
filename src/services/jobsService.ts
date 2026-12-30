@@ -61,6 +61,7 @@ import {
   computeHandymanEscrowAdvance,
   detectHandymanCategory,
   isBareAreaAddress,
+  isPendingServiceJobExpired,
   isTimeSlotPassedForDate,
   resolveFullAddressDisplay,
 } from '../utils/handymanAutoDetect';
@@ -5081,6 +5082,61 @@ export async function cancelExpiredRejectedJob(job: ServiceJobRequest): Promise<
   } catch (chatErr) {
     console.warn('[cancelExpiredRejectedJob] Chat notice skipped:', chatErr);
   }
+}
+
+export const AUTO_EXPIRED_PENDING_NOTE = 'Auto-expired: scheduled time slot passed.';
+
+/**
+ * Automatically marks an unassigned Pending / Open-for-Bids / Rate Sent service job
+ * as cancelled once its scheduled slot (or 2-hour Urgent window) has fully passed in PKT.
+ * Admin writes `adminResolutionNote`; customers omit it to respect Firestore rules.
+ */
+export async function expireStalePendingServiceJob(
+  job: ServiceJobRequest,
+  isAdminCaller: boolean
+): Promise<boolean> {
+  if (!isPendingServiceJobExpired(job)) return false;
+  if (typeof auth.authStateReady === 'function') {
+    await auth.authStateReady();
+  }
+  const fields: Record<string, unknown> = {
+    status: 'cancelled',
+    ...(isAdminCaller ? { adminResolutionNote: AUTO_EXPIRED_PENDING_NOTE } : {}),
+  };
+  const fieldMask = isAdminCaller
+    ? ['status', 'adminResolutionNote']
+    : ['status'];
+  const usesPrimaryDb =
+    !job.sourceDatabaseId || job.sourceDatabaseId === firestoreDatabaseId;
+
+  if (usesPrimaryDb) {
+    try {
+      await updateDoc(doc(db, 'service_job_requests', job.jobId), {
+        ...fields,
+        updatedAt: serverTimestamp(),
+      });
+      return true;
+    } catch (sdkErr) {
+      console.warn('[expireStalePendingServiceJob] SDK update failed, retrying REST:', sdkErr);
+      await commitJobFieldsRest(
+        job.jobId,
+        fields,
+        fieldMask,
+        'Auto-expire stale pending booking',
+        job.sourceDatabaseId || firestoreDatabaseId
+      );
+      return true;
+    }
+  }
+
+  await commitJobFieldsRest(
+    job.jobId,
+    fields,
+    fieldMask,
+    'Auto-expire stale pending booking',
+    job.sourceDatabaseId || firestoreDatabaseId
+  );
+  return true;
 }
 
 /**

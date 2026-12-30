@@ -1,7 +1,11 @@
 import { HANDYMAN_SUB_CATEGORIES, HandymanSubCategoryId } from '../data/handyman';
 import { SERVICE_CATEGORIES } from '../data/services';
 import { ServiceCategory } from '../types';
-import { HANDYMAN_ADDRESS_AREA_OPTIONS, isOpenForBidsStatus } from '../types/jobs';
+import {
+  HANDYMAN_ADDRESS_AREA_OPTIONS,
+  isOpenForBidsStatus,
+  isRateSentStatus,
+} from '../types/jobs';
 
 export type DetectedHandymanCategoryId = HandymanSubCategoryId | 'general_handyman';
 
@@ -768,16 +772,52 @@ export function getKarachiDateOffset(days: number, nowMs: number = Date.now()): 
 
 /**
  * Extracts YYYY-MM-DD from stored date strings such as "Today (2026-12-22)",
- * "Aaj (2026-12-22)", or "2026-12-22".
+ * "Aaj (2026-12-22)", "2026-12-22", "2026-12-22T10:00:00Z", or "22 Dec 2026".
  */
 export function extractIsoDateFromLabel(rawDate: string | undefined | null): string | null {
   if (!rawDate) return null;
-  const match = rawDate.match(/\b(\d{4}-\d{2}-\d{2})\b/);
+  const trimmed = rawDate.trim();
+  if (!trimmed) return null;
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    const parsedIso = Date.parse(trimmed);
+    if (Number.isFinite(parsedIso)) {
+      return getKarachiNow(parsedIso).dateIso;
+    }
+  }
+  const match = trimmed.match(/\b(\d{4}-\d{2}-\d{2})\b/);
   if (match) return match[1];
-  const lower = rawDate.toLowerCase();
+  const lower = trimmed.toLowerCase();
   if (lower.includes('today') || lower.includes('aaj')) return getKarachiDateOffset(0);
   if (lower.includes('tomorrow') || lower.includes('kal')) return getKarachiDateOffset(1);
+  if (/\d{4}/.test(trimmed)) {
+    const parsed = Date.parse(trimmed);
+    if (Number.isFinite(parsed)) {
+      return getKarachiNow(parsed).dateIso;
+    }
+  }
   return null;
+}
+
+export const URGENT_PENDING_EXPIRY_MS = 2 * 60 * 60 * 1000;
+
+/**
+ * Returns true if the time slot string represents an urgent "Within 2 Hours" request.
+ */
+export function isUrgentTimeSlot(timeSlot: string | undefined | null): boolean {
+  if (!timeSlot) return false;
+  const trimmed = timeSlot.trim();
+  const matched =
+    HANDYMAN_TIME_SLOTS.find((s) => s.labelEn === trimmed || s.labelUr === trimmed) ||
+    SOLAR_TIME_SLOTS.find((s) => s.labelEn === trimmed || s.labelUr === trimmed);
+  if (matched) return Boolean(matched.isUrgent);
+  const lower = trimmed.toLowerCase();
+  return (
+    lower.includes('urgent') ||
+    lower.includes('fori') ||
+    lower.includes('jaldi') ||
+    lower.includes('2 hour') ||
+    lower.includes('2 ghant')
+  );
 }
 
 function toMinutes24(hourRaw: number, minuteRaw: number, meridiem?: string): number {
@@ -806,15 +846,11 @@ export function parseSlotStartMinutes(timeSlot: string | undefined | null): numb
     return matched.isUrgent ? 20 * 60 : matched.startMinutes;
   }
 
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.includes('urgent') ||
-    lower.includes('jaldi') ||
-    lower.includes('2 hour') ||
-    lower.includes('2 ghante')
-  ) {
+  if (isUrgentTimeSlot(trimmed)) {
     return 20 * 60;
   }
+
+  const lower = trimmed.toLowerCase();
 
   const rangeAmPm = trimmed.match(
     /(\d{1,2}):(\d{2})\s*(AM|PM)?\s*[-–—]\s*(\d{1,2}):(\d{2})\s*(AM|PM)?/i
@@ -849,15 +885,11 @@ export function parseSlotEndMinutes(timeSlot: string | undefined | null): number
     SOLAR_TIME_SLOTS.find((s) => s.labelEn === trimmed || s.labelUr === trimmed);
   if (matched) return matched.endMinutes;
 
-  const lower = trimmed.toLowerCase();
-  if (
-    lower.includes('urgent') ||
-    lower.includes('jaldi') ||
-    lower.includes('2 hour') ||
-    lower.includes('2 ghante')
-  ) {
+  if (isUrgentTimeSlot(trimmed)) {
     return 22 * 60;
   }
+
+  const lower = trimmed.toLowerCase();
 
   // Handle "10:00 AM - 12:00 PM", "09:00 AM – 12:00 PM", or "Subah 10:00 - 12:00"
   const rangeAmPm = trimmed.match(
@@ -906,16 +938,200 @@ export function isTimeSlotPassedForDate(
 }
 
 /**
- * Returns true when an open-for-bids job's preferred date + time slot has already passed
- * in Asia/Karachi time.
+ * Determines whether a Pending booking's scheduled window has fully passed in PKT.
+ * - Any date strictly before today in PKT -> expired.
+ * - Any date strictly after today in PKT -> NOT expired.
+ * - Today (or urgent with no parseable date):
+ *   - Urgent "Within 2 Hours" slot: expired 2 hours after `createdAt` (fallback: 10:00 PM PKT if `createdAt` missing).
+ *   - Regular time slot: expired once current PKT time >= slot's END time (e.g., 10:00 AM - 12:00 PM expires at 12:00 PM PKT).
+ * - Unparseable date (non-urgent) or unparseable time on today -> NOT expired (safe default).
  */
-export function isJobTimeExpired(job: {
-  status: string;
-  preferredDate?: string;
-  preferredTime?: string;
-}): boolean {
-  if (!isOpenForBidsStatus(job.status)) return false;
-  return isTimeSlotPassedForDate(job.preferredDate, job.preferredTime, 'expiry');
+export function isTimeSlotPassedForPendingExpiry(
+  preferredDate: string | undefined | null,
+  preferredTime: string | undefined | null,
+  createdAt?: string | null,
+  nowMs: number = Date.now()
+): boolean {
+  const isoDate = extractIsoDateFromLabel(preferredDate);
+  const now = getKarachiNow(nowMs);
+  if (isoDate && isoDate < now.dateIso) return true;
+  if (isoDate && isoDate > now.dateIso) return false;
+
+  if (isUrgentTimeSlot(preferredTime)) {
+    const createdMs = createdAt ? Date.parse(createdAt) : NaN;
+    if (Number.isFinite(createdMs) && createdMs > 0) {
+      return nowMs >= createdMs + URGENT_PENDING_EXPIRY_MS;
+    }
+    if (!isoDate) return false;
+    return isTimeSlotPassedForDate(preferredDate, preferredTime, 'expiry', nowMs);
+  }
+
+  if (!isoDate) return false;
+  return isTimeSlotPassedForDate(preferredDate, preferredTime, 'expiry', nowMs);
+}
+
+/**
+ * Returns true ONLY when a Pending / Open-for-Bids / Rate Sent service job
+ * (with or without an assigned worker) has NO submitted payment TID and NO
+ * verified/waiting/released/disputed escrow payment, and has fully passed its
+ * scheduled time slot (or 2-hour window for Urgent bookings).
+ * Never matches accepted/confirmed (`bid_accepted_awaiting_escrow`, `Confirmed`,
+ * `escrow_confirmed`), payment waiting/verified, in-progress, completed,
+ * disputed, cancelled, or future-dated Pending jobs.
+ */
+export function isPendingServiceJobExpired(
+  job: {
+    status: string;
+    escrowStatus?: string;
+    escrowTransactionId?: string;
+    acceptedPartnerUid?: string;
+    workerId?: string;
+    preferredDate?: string;
+    preferredTime?: string;
+    createdAt?: string;
+  },
+  nowMs: number = Date.now()
+): boolean {
+  const status = job.status || '';
+  if (!isOpenForBidsStatus(status) && !isRateSentStatus(status)) return false;
+  const escrow = String(job.escrowStatus || '').trim().toLowerCase();
+  if (escrow && escrow !== 'not_funded' && escrow !== 'unpaid') return false;
+  if (String(job.escrowTransactionId || '').trim()) return false;
+  return isTimeSlotPassedForPendingExpiry(
+    job.preferredDate,
+    job.preferredTime,
+    job.createdAt,
+    nowMs
+  );
+}
+
+/**
+ * Returns true when a service job is either currently expired-while-pending OR
+ * was already auto-cancelled because its scheduled slot/urgent window passed.
+ */
+export function isServiceJobMarkedExpired(
+  job: {
+    status: string;
+    escrowStatus?: string;
+    escrowTransactionId?: string;
+    acceptedPartnerUid?: string;
+    workerId?: string;
+    preferredDate?: string;
+    preferredTime?: string;
+    createdAt?: string;
+    adminResolutionNote?: string;
+    bidLockExpiresAt?: string;
+  },
+  nowMs: number = Date.now()
+): boolean {
+  if (isPendingServiceJobExpired(job, nowMs)) return true;
+  if (String(job.status || '').trim().toLowerCase() !== 'cancelled') return false;
+  if (String(job.adminResolutionNote || '').toLowerCase().includes('auto-expired')) return true;
+  if (String(job.escrowTransactionId || '').trim()) return false;
+  if (String(job.bidLockExpiresAt || '').trim()) return false;
+  const escrow = String(job.escrowStatus || '').trim().toLowerCase();
+  if (escrow && escrow !== 'not_funded' && escrow !== 'unpaid') return false;
+  return isTimeSlotPassedForPendingExpiry(
+    job.preferredDate,
+    job.preferredTime,
+    job.createdAt,
+    nowMs
+  );
+}
+
+/**
+ * Returns true when an unpaid Pending/Upcoming fixed booking's scheduled
+ * slot (or 2-hour Urgent window) has fully passed in PKT.
+ * Protects Paid, Awaiting Wallet PIN, submitted transactionId, active workerProgress,
+ * and confirmed (`Upcoming` with `assignedWorker` already assigned and not pending).
+ */
+export function isPendingFixedBookingExpired(
+  booking: {
+    status?: string;
+    paymentStatus?: string;
+    transactionId?: string;
+    assignedWorker?: string;
+    assignedWorkerUid?: string;
+    workerId?: string;
+    workerName?: string;
+    workerAssignmentStatus?: string;
+    workerProgress?: string;
+    date?: string;
+    timeSlot?: string;
+    createdAt?: string;
+  },
+  nowMs: number = Date.now()
+): boolean {
+  const normStatus = String(booking.status || '').trim().toLowerCase();
+  if (normStatus !== 'upcoming' && normStatus !== 'pending') return false;
+  const normPay = String(booking.paymentStatus || '').trim().toLowerCase();
+  if (normPay === 'paid' || normPay === 'awaiting wallet pin') return false;
+  if (String(booking.transactionId || '').trim()) return false;
+  const normProgress = String(booking.workerProgress || '').trim().toLowerCase();
+  if (normProgress && normProgress !== 'pending') return false;
+  // On fixed bookings, Admin treats `Upcoming` + `assignedWorker` as Confirmed unless assignment is still pending
+  const normAssign = String(booking.workerAssignmentStatus || '').trim().toLowerCase();
+  const isAssignmentPending = !normAssign || normAssign.includes('pending');
+  if (
+    normStatus === 'upcoming' &&
+    String(booking.assignedWorker || '').trim() &&
+    !isAssignmentPending
+  ) {
+    return false;
+  }
+  return isTimeSlotPassedForPendingExpiry(
+    booking.date,
+    booking.timeSlot,
+    booking.createdAt,
+    nowMs
+  );
+}
+
+/**
+ * Returns true when a fixed booking is currently expired-while-pending or was
+ * auto-expired (status Cancelled with an expiry note).
+ */
+export function isFixedBookingMarkedExpired(
+  booking: {
+    status?: string;
+    paymentStatus?: string;
+    transactionId?: string;
+    assignedWorker?: string;
+    assignedWorkerUid?: string;
+    workerId?: string;
+    workerName?: string;
+    date?: string;
+    timeSlot?: string;
+    createdAt?: string;
+    adminNotes?: string;
+  },
+  nowMs: number = Date.now()
+): boolean {
+  if (isPendingFixedBookingExpired(booking, nowMs)) return true;
+  return (
+    String(booking.status || '').trim().toLowerCase() === 'cancelled' &&
+    String(booking.adminNotes || '').toLowerCase().includes('auto-expired')
+  );
+}
+
+/**
+ * Returns true when an open-for-bids / pending job's preferred date + time slot
+ * (or 2-hour urgent window) has already passed in Asia/Karachi time.
+ */
+export function isJobTimeExpired(
+  job: {
+    status: string;
+    escrowStatus?: string;
+    escrowTransactionId?: string;
+    acceptedPartnerUid?: string;
+    workerId?: string;
+    preferredDate?: string;
+    preferredTime?: string;
+    createdAt?: string;
+  },
+  nowMs: number = Date.now()
+): boolean {
+  return isPendingServiceJobExpired(job, nowMs);
 }
 
 /**

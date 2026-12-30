@@ -21,10 +21,12 @@ import {
   computeHandymanEscrowAdvance,
   formatTimeAgo,
   getJobCategoryDisplayName,
-  isJobTimeExpired,
+  isPendingServiceJobExpired,
+  isServiceJobMarkedExpired,
 } from '../../utils/handymanAutoDetect';
 import {
   cancelExpiredRejectedJob,
+  expireStalePendingServiceJob,
   customerAcceptBid,
   customerApproveRevisedQuote,
   customerCancelOpenJob,
@@ -197,6 +199,26 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
 
   const notifiedRejectionKeysRef = useRef<Set<string>>(new Set());
   const autoCancelledTimerAtRef = useRef<Map<string, number>>(new Map());
+  const autoExpiredPendingAtRef = useRef<Map<string, number>>(new Map());
+  const [expiryTick, setExpiryTick] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setExpiryTick((n) => n + 1), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const now = Date.now();
+    for (const job of displayedJobs) {
+      if (!isPendingServiceJobExpired(job, now)) continue;
+      const lastAttemptMs = autoExpiredPendingAtRef.current.get(job.jobId) || 0;
+      if (lastAttemptMs > 0 && now - lastAttemptMs < 30000) continue;
+      autoExpiredPendingAtRef.current.set(job.jobId, now);
+      void expireStalePendingServiceJob(job, false).catch((err) => {
+        console.warn('[CustomerBiddingJobsPanel] auto-expire pending job failed:', err);
+      });
+    }
+  }, [displayedJobs, expiryTick]);
 
   useEffect(() => {
     const now = Date.now();
@@ -437,7 +459,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
               isUr
             );
             const postedAgo = formatTimeAgo(job.createdAt, isUr);
-            const isExpired = isJobTimeExpired(job);
+            const isExpired = isServiceJobMarkedExpired(job);
             const isCancelledJob = job.status === 'cancelled';
             const canCancelJob =
               job.status === 'open_for_bids' &&

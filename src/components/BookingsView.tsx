@@ -35,6 +35,7 @@ import {
 import { extractFirestoreErrorMessage } from '../firebase';
 import {
   cancelExpiredRejectedJob,
+  expireStalePendingServiceJob,
   customerAcceptBid,
   customerAcceptPartnerRate,
   customerApproveRevisedQuote,
@@ -89,7 +90,9 @@ import {
   computeHandymanEscrowAdvance,
   formatTimeAgo,
   getJobCategoryDisplayName,
-  isJobTimeExpired,
+  isFixedBookingMarkedExpired,
+  isPendingServiceJobExpired,
+  isServiceJobMarkedExpired,
 } from '../utils/handymanAutoDetect';
 import {
   formatJobDisplayStatusLabel,
@@ -461,6 +464,26 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
   const notifiedRejectionKeysRef = useRef<Set<string>>(new Set());
   const autoCancelledTimerAtRef = useRef<Map<string, number>>(new Map());
+  const autoExpiredPendingAtRef = useRef<Map<string, number>>(new Map());
+  const [expiryTick, setExpiryTick] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setExpiryTick((n) => n + 1), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const now = Date.now();
+    for (const job of handymanJobs) {
+      if (!isPendingServiceJobExpired(job, now)) continue;
+      const lastAttemptMs = autoExpiredPendingAtRef.current.get(job.jobId) || 0;
+      if (lastAttemptMs > 0 && now - lastAttemptMs < 30000) continue;
+      autoExpiredPendingAtRef.current.set(job.jobId, now);
+      void expireStalePendingServiceJob(job, false).catch((err) => {
+        console.warn('[BookingsView] auto-expire pending job failed:', err);
+      });
+    }
+  }, [handymanJobs, expiryTick]);
 
   useEffect(() => {
     const now = Date.now();
@@ -612,21 +635,30 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
   const mapJobStatusToBookingStatus = (job: ServiceJobRequest): BookingStatus | 'Expired' => {
     if (job.status === 'released' || job.status === 'completed_awaiting_release') return 'Completed';
+    if (isServiceJobMarkedExpired(job)) return 'Expired';
     if (job.status === 'cancelled') return 'Cancelled';
-    if (isJobTimeExpired(job)) return 'Expired';
     return 'Upcoming';
+  };
+
+  const mapFixedBookingBucket = (b: BookingRecord): BookingStatus | 'Expired' => {
+    if (b.status === 'Completed') return 'Completed';
+    if (isFixedBookingMarkedExpired(b)) return 'Expired';
+    return b.status;
   };
 
   const counts = {
     All: bookings.length + handymanJobs.length,
     Upcoming:
-      bookings.filter((b) => b.status === 'Upcoming').length +
+      bookings.filter((b) => mapFixedBookingBucket(b) === 'Upcoming').length +
       handymanJobs.filter((j) => mapJobStatusToBookingStatus(j) === 'Upcoming').length,
     Completed:
-      bookings.filter((b) => b.status === 'Completed').length +
+      bookings.filter((b) => mapFixedBookingBucket(b) === 'Completed').length +
       handymanJobs.filter((j) => mapJobStatusToBookingStatus(j) === 'Completed').length,
     Cancelled:
-      bookings.filter((b) => b.status === 'Cancelled').length +
+      bookings.filter((b) => {
+        const s = mapFixedBookingBucket(b);
+        return s === 'Cancelled' || s === 'Expired';
+      }).length +
       handymanJobs.filter((j) => {
         const s = mapJobStatusToBookingStatus(j);
         return s === 'Cancelled' || s === 'Expired';
@@ -634,7 +666,13 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   };
 
   const filtered =
-    filter === 'All' ? bookings : bookings.filter((b) => b.status === filter);
+    filter === 'All'
+      ? bookings
+      : bookings.filter((b) => {
+          const s = mapFixedBookingBucket(b);
+          if (filter === 'Cancelled') return s === 'Cancelled' || s === 'Expired';
+          return s === filter;
+        });
   const filteredHandymanJobs =
     filter === 'All'
       ? handymanJobs
@@ -2341,8 +2379,10 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
           })}
 
           {filtered.map((booking) => {
+            const isExpiredFixed = isFixedBookingMarkedExpired(booking);
             const isCompleted = booking.status.trim().toLowerCase() === 'completed';
-            const isUpcoming = booking.status.trim().toLowerCase() === 'upcoming';
+            const isUpcoming =
+              booking.status.trim().toLowerCase() === 'upcoming' && !isExpiredFixed;
             const activeRating =
               hoverRating[booking.id] ?? ratingDrafts[booking.id] ?? 0;
             const hasSubmittedRating =
@@ -2385,19 +2425,28 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       <span aria-hidden="true">·</span>
                       <span
                         className={`inline-flex items-center gap-1 font-semibold ${
-                          isUpcoming
+                          isExpiredFixed
+                            ? 'text-red-300'
+                            : isUpcoming
                             ? 'text-[#E5C76B]'
                             : isCompleted
                             ? 'text-emerald-400'
                             : 'text-slate-400'
                         }`}
                       >
-                        {isUpcoming && <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />}
-                        {isCompleted && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
-                        {!isUpcoming && !isCompleted && (
+                        {isExpiredFixed && <Clock className="w-3.5 h-3.5 text-red-400" />}
+                        {!isExpiredFixed && isUpcoming && <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />}
+                        {!isExpiredFixed && isCompleted && <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />}
+                        {!isExpiredFixed && !isUpcoming && !isCompleted && (
                           <XCircle className="w-3.5 h-3.5 text-slate-400" />
                         )}
-                        <span>{formatStatusLabel(booking.status, language)}</span>
+                        <span>
+                          {isExpiredFixed
+                            ? isUr
+                              ? 'Waqt Guzar Gaya'
+                              : 'Expired / Time Passed'
+                            : formatStatusLabel(booking.status, language)}
+                        </span>
                       </span>
 
                       {showLiveProgress && (

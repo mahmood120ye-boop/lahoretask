@@ -95,8 +95,14 @@ import {
   adminRejectJobEscrowPayment,
   adminVerifyJobEscrowPayment,
   cancelExpiredRejectedJob,
+  expireStalePendingServiceJob,
   isUnpaidOfferTimerExpired,
 } from '../services/jobsService';
+import {
+  isPendingFixedBookingExpired,
+  isPendingServiceJobExpired,
+  isServiceJobMarkedExpired,
+} from '../utils/handymanAutoDetect';
 import {
   AdminBookingsMobileView,
   AdminEarningsMobileView,
@@ -172,7 +178,7 @@ type AdminSection = 'home' | 'bookings' | 'payments' | 'workers' | 'earnings' | 
 
 function getBiddingStatusBucket(job: ServiceJobRequest): BookingStatus {
   const norm = (job.status || '').trim().toLowerCase();
-  if (norm === 'cancelled') return 'Cancelled';
+  if (norm === 'cancelled' || isServiceJobMarkedExpired(job)) return 'Cancelled';
   if (
     norm === 'completed' ||
     norm === 'completed_awaiting_release' ||
@@ -479,6 +485,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 }) => {
   const isUr = language === 'ur';
   const autoCancelledTimerAtRef = useRef<Map<string, number>>(new Map());
+  const autoExpiredPendingAtRef = useRef<Map<string, number>>(new Map());
+  const [expiryTick, setExpiryTick] = useState(0);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setExpiryTick((n) => n + 1), 60000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const now = Date.now();
+    for (const job of biddingJobs) {
+      if (!isPendingServiceJobExpired(job, now)) continue;
+      const key = `job:${job.jobId}`;
+      const lastAttemptMs = autoExpiredPendingAtRef.current.get(key) || 0;
+      if (lastAttemptMs > 0 && now - lastAttemptMs < 30000) continue;
+      autoExpiredPendingAtRef.current.set(key, now);
+      void expireStalePendingServiceJob(job, true).catch((err) => {
+        console.warn('[AdminDashboard] auto-expire pending job failed:', err);
+      });
+    }
+    for (const booking of bookings) {
+      if (!isPendingFixedBookingExpired(booking, now)) continue;
+      const key = `fixed:${booking.id}`;
+      const lastAttemptMs = autoExpiredPendingAtRef.current.get(key) || 0;
+      if (lastAttemptMs > 0 && now - lastAttemptMs < 30000) continue;
+      autoExpiredPendingAtRef.current.set(key, now);
+      void onUpdateBooking(booking.id, {
+        status: 'Cancelled',
+        adminNotes: 'Auto-expired: scheduled time slot passed.',
+      }).catch((err) => {
+        console.warn('[AdminDashboard] auto-expire pending fixed booking failed:', err);
+      });
+    }
+  }, [biddingJobs, bookings, expiryTick, onUpdateBooking]);
 
   useEffect(() => {
     const checkExpiredUnpaid = () => {
@@ -922,8 +962,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }, [bookings, biddingJobs]);
 
   const unifiedAdminItems = useMemo(
-    () => buildUnifiedAdminItems(bookings, biddingJobs, isUr),
-    [bookings, biddingJobs, isUr]
+    () => buildUnifiedAdminItems(bookings, biddingJobs, isUr, Date.now()),
+    [bookings, biddingJobs, isUr, expiryTick]
   );
 
   const waitingPaymentIds = useMemo(() => {

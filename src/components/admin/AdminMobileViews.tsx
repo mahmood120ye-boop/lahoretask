@@ -37,6 +37,10 @@ import {
   formatPreferredTimeDisplay,
 } from '../../utils/i18n';
 import {
+  isFixedBookingMarkedExpired,
+  isServiceJobMarkedExpired,
+} from '../../utils/handymanAutoDetect';
+import {
   ACTIVE_CANONICAL_SKILLS,
   CANONICAL_SKILL_LABELS,
   CanonicalSkill,
@@ -197,15 +201,21 @@ export function isBiddingJobPaymentWaiting(j: ServiceJobRequest): boolean {
 export function buildUnifiedAdminItems(
   bookings: BookingRecord[],
   biddingJobs: ServiceJobRequest[],
-  isUr: boolean
+  isUr: boolean,
+  nowMs: number = Date.now()
 ): UnifiedAdminItem[] {
   const fixed: UnifiedAdminItem[] = bookings.map((b) => {
     const waiting = isFixedBookingPaymentWaiting(b);
+    const isExpired = isFixedBookingMarkedExpired(b, nowMs);
     let filterBucket: Exclude<BookingMobileFilter, 'All'> = 'Pending';
     let statusLabel = isUr ? 'Intizar' : 'Pending';
     let statusBadgeClass = 'bg-amber-500/20 text-amber-200 border-amber-400/50';
 
-    if (b.status === 'Cancelled') {
+    if (isExpired) {
+      filterBucket = 'Cancelled';
+      statusLabel = isUr ? 'Waqt Guzar Gaya (Expired)' : 'Expired / Time Passed';
+      statusBadgeClass = 'bg-red-500/15 text-red-200 border-red-400/50';
+    } else if (b.status === 'Cancelled') {
       filterBucket = 'Cancelled';
       statusLabel = isUr ? 'Mansookh' : 'Cancelled';
       statusBadgeClass = 'bg-slate-700/60 text-slate-300 border-slate-500/50';
@@ -261,12 +271,17 @@ export function buildUnifiedAdminItems(
 
   const bidding: UnifiedAdminItem[] = biddingJobs.map((j) => {
     const waiting = isBiddingJobPaymentWaiting(j);
+    const isExpired = isServiceJobMarkedExpired(j, nowMs);
     const norm = (j.status || '').trim().toLowerCase();
     let filterBucket: Exclude<BookingMobileFilter, 'All'> = 'Pending';
     let statusLabel = isUr ? 'Rates Intizar' : 'Pending';
     let statusBadgeClass = 'bg-amber-500/20 text-amber-200 border-amber-400/50';
 
-    if (norm === 'cancelled') {
+    if (isExpired) {
+      filterBucket = 'Cancelled';
+      statusLabel = isUr ? 'Waqt Guzar Gaya (Expired)' : 'Expired / Time Passed';
+      statusBadgeClass = 'bg-red-500/15 text-red-200 border-red-400/50';
+    } else if (norm === 'cancelled') {
       filterBucket = 'Cancelled';
       statusLabel = isUr ? 'Mansookh' : 'Cancelled';
       statusBadgeClass = 'bg-slate-700/60 text-slate-300 border-slate-500/50';

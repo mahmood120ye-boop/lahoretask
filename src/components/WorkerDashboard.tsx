@@ -30,6 +30,7 @@ import {
 import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
 import { formatCompletedDateDisplay, formatPreferredDateDisplay, getStoredLanguage } from '../utils/i18n';
 import { doesJobMatchWorker } from '../utils/workerMatching';
+import { isPendingFixedBookingExpired } from '../utils/handymanAutoDetect';
 import { BrandLogo } from './BrandLogo';
 import {
   PartnerBiddingJobsPanel,
@@ -313,7 +314,10 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
   }, [bookings, isAdmin, scopeMode, workerMatchCtx]);
 
   const activeJobs = useMemo(
-    () => scopedBookings.filter((b) => b.status === 'Upcoming'),
+    () =>
+      scopedBookings.filter(
+        (b) => b.status === 'Upcoming' && !isPendingFixedBookingExpired(b)
+      ),
     [scopedBookings]
   );
 

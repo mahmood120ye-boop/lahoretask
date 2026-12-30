@@ -71,6 +71,7 @@ import {
   doesWorkerSkillMatchJob,
   formatTimeAgo,
   getJobCategoryDisplayName,
+  isPendingServiceJobExpired,
   resolveFullAddressDisplay,
 } from '../../utils/handymanAutoDetect';
 import {
@@ -331,7 +332,10 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         ) {
           return false;
         }
-        if (isScheduledDateBeforeTodayPK(j.preferredDate)) {
+        if (
+          isScheduledDateBeforeTodayPK(j.preferredDate) ||
+          isPendingServiceJobExpired(j, Date.now())
+        ) {
           return false;
         }
         return isOpenForBidsStatus(j.status) || isRateSentStatus(j.status);
@@ -392,6 +396,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     const isAllowedAssignedStatus = (j: ServiceJobRequest): boolean => {
       const norm = (j.status || '').trim().toLowerCase();
       if (norm === 'cancelled') return false;
+      if (isPendingServiceJobExpired(j, Date.now())) return false;
       return (
         isConfirmedActiveServiceJob(j.status) ||
         isCompletedServiceJob(j.status) ||
@@ -424,7 +429,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         return override ? { ...j, ...override } : j;
       })
       .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1));
-  }, [allPartnerJobs, acceptedJobs, workerMatchCtx, localJobOverrides]);
+  }, [allPartnerJobs, acceptedJobs, workerMatchCtx, localJobOverrides, timeTick]);
 
   const trulyConfirmedJobsList = useMemo(
     () => myAcceptedJobsList.filter((j) => isJobEscrowConfirmed(j)),
@@ -454,6 +459,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             return false;
           }
           if (isSettledOrConfirmedStatus(j)) return false;
+          if (isPendingServiceJobExpired(j, Date.now())) return false;
           const isDirectRateSent =
             isRateSentStatus(j.status) ||
             (j.partnerId === partnerUid && Boolean(j.partnerRate)) ||
@@ -471,7 +477,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           );
         })
         .sort((a, b) => (b.updatedAt > a.updatedAt ? 1 : -1)),
-    [allPartnerJobs, myBidsByJob, partnerUid, myAcceptedJobIds, myAcceptedRefs]
+    [allPartnerJobs, myBidsByJob, partnerUid, myAcceptedJobIds, myAcceptedRefs, timeTick]
   );
 
   const rateSentJobIds = useMemo(
@@ -2842,7 +2848,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       )}
 
                       <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/10">
-                        {!isScheduledDateBeforeTodayPK(job.preferredDate) ? (
+                        {!isScheduledDateBeforeTodayPK(job.preferredDate) &&
+                        !isPendingServiceJobExpired(job) ? (
                           carWashSummary?.isFixedPackage ? (
                             carWashTakenByOther ? (
                               <button

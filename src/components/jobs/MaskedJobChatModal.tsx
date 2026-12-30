@@ -61,6 +61,7 @@ import { computeServiceCommissionSplit } from '../../utils/commission';
 import {
   computeHandymanEscrowAdvance,
   getJobCategoryDisplayName,
+  isPendingServiceJobExpired,
 } from '../../utils/handymanAutoDetect';
 import {
   formatJobDisplayStatusLabel,
@@ -293,7 +294,8 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
     job.status !== 'cancelled' &&
     job.status !== 'released' &&
     job.status !== 'completed_awaiting_release' &&
-    isScheduledDateBeforeTodayPK(job.preferredDate);
+    (isScheduledDateBeforeTodayPK(job.preferredDate) ||
+      isPendingServiceJobExpired(job));
 
   const handleOpenSendOffer = () => {
     setErrorMsg('');

@@ -20,7 +20,7 @@ import { auth } from '../firebase';
 import { BookingRecord, LanguageMode, UserProfile, WorkerProfile } from '../types';
 import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
 import { isJobEscrowConfirmed } from '../services/jobsService';
-import { isJobTimeExpired } from '../utils/handymanAutoDetect';
+import { isServiceJobMarkedExpired } from '../utils/handymanAutoDetect';
 import { isCompletedServiceJob } from '../utils/workerMatching';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
@@ -244,8 +244,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const mapJobStatus = (job: ServiceJobRequest): 'Upcoming' | 'Completed' | 'Cancelled' | 'Expired' => {
     if (job.status === 'released' || job.status === 'completed_awaiting_release') return 'Completed';
+    if (isServiceJobMarkedExpired(job)) return 'Expired';
     if (job.status === 'cancelled') return 'Cancelled';
-    if (isJobTimeExpired(job)) return 'Expired';
     return 'Upcoming';
   };
   const dedupedPartnerConfirmedJobs = React.useMemo(() => {
