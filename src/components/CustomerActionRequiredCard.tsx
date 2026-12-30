@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
   CheckCircle2,
   KeyRound,
@@ -43,6 +44,16 @@ export const CustomerActionRequiredCard: React.FC<CustomerActionRequiredCardProp
           btn: 'bg-emerald-500 hover:bg-emerald-400 text-[#06070A]',
           label: isUr ? 'Ahem Karwai' : 'Action Required',
           Icon: ShieldCheck,
+        };
+      case 'payment_rejected':
+        return {
+          border: 'border-red-500/85',
+          bg: 'from-red-950/75 via-[#1A0D10] to-[#0B0D13]',
+          iconWrap: 'bg-red-500/20 border-red-400/60 text-red-300',
+          badge: 'bg-red-500/25 text-red-200 border-red-400/50',
+          btn: 'bg-red-600 hover:bg-red-500 text-white',
+          label: isUr ? 'Payment Rejected' : 'Payment Rejected',
+          Icon: AlertTriangle,
         };
       case 'booking_confirmed':
         return {

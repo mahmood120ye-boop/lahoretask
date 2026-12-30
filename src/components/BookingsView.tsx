@@ -34,6 +34,7 @@ import {
 } from '../data/services';
 import { extractFirestoreErrorMessage } from '../firebase';
 import {
+  cancelExpiredRejectedJob,
   customerAcceptBid,
   customerAcceptPartnerRate,
   customerApproveRevisedQuote,
@@ -43,19 +44,26 @@ import {
   customerRateCompletedJob,
   customerRejectPartnerRate,
   customerRejectRevisedQuote,
+  extractPaymentRejectionReason,
   fetchEscrowDetails,
   fetchJobOtpSecrets,
   getJobEscrowBreakdownAmounts,
   isJobAdvanceAwaitingVerification,
   isJobEscrowConfirmed,
   isJobOfferAcceptedAwaitingPayment,
+  isJobPaymentRejected,
   JobChatUnreadSummary,
   raiseJobDispute,
+  REJECTED_PAYMENT_BANNER_EN,
+  REJECTED_PAYMENT_BANNER_UR,
+  REJECTED_TIMER_WARNING_EN,
+  REJECTED_TIMER_WARNING_UR,
   subscribeBidsForJob,
   subscribeCustomerServiceJobs,
   subscribeJobChatUnreadSummary,
   subscribeRevisedQuotes,
 } from '../services/jobsService';
+import { triggerFreeCustomerPaymentAlert } from '../services/taskNotificationService';
 import { buildOfficialWhatsappSupportUrl } from '../services/rentalService';
 import {
   ActiveWorkerOption,
@@ -264,7 +272,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   const [jobActionErrors, setJobActionErrors] = useState<Record<string, string>>({});
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
   const [expandedBookingIds, setExpandedBookingIds] = useState<Record<string, boolean>>({});
-  const [, setCountdownTick] = useState(0);
+  const [countdownTick, setCountdownTick] = useState(0);
   const [submittedTxnByJob, setSubmittedTxnByJob] = useState<Record<string, boolean>>({});
   const [quoteTidById, setQuoteTidById] = useState<Record<string, string>>({});
   const [disputeByJob, setDisputeByJob] = useState<Record<string, string>>({});
@@ -449,6 +457,57 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     const timer = window.setInterval(() => setCountdownTick((n) => n + 1), 1000);
     return () => window.clearInterval(timer);
   }, [hasActiveCountdown]);
+
+  const notifiedRejectionKeysRef = useRef<Set<string>>(new Set());
+  const autoCancelledRejectedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const now = Date.now();
+    for (const job of handymanJobs) {
+      if (!isJobPaymentRejected(job)) continue;
+      setSubmittedTxnByJob((prev) => {
+        if (!prev[job.jobId]) return prev;
+        const next = { ...prev };
+        delete next[job.jobId];
+        return next;
+      });
+      const rejectionKey = `${job.jobId}:${job.updatedAt || job.adminResolutionNote || ''}`;
+      if (!notifiedRejectionKeysRef.current.has(rejectionKey)) {
+        notifiedRejectionKeysRef.current.add(rejectionKey);
+        const ref = job.referenceCode || job.jobId;
+        void triggerFreeCustomerPaymentAlert({
+          jobId: job.jobId,
+          title: isUr ? 'Payment Reject Ho Gayi' : 'Payment Rejected',
+          body: isUr
+            ? `Booking ${ref} ki payment reject ho gayi. Sahi TID ke sath dobara bhejein.`
+            : `Payment rejected for booking ${ref}. Please resubmit with correct TID.`,
+          tag: `lt-rejected-${job.jobId}-${job.updatedAt || ''}`,
+        });
+      }
+      if (job.bidLockExpiresAt) {
+        const expiresMs = Date.parse(job.bidLockExpiresAt);
+        if (Number.isFinite(expiresMs) && now >= expiresMs && !autoCancelledRejectedRef.current.has(job.jobId)) {
+          autoCancelledRejectedRef.current.add(job.jobId);
+          void cancelExpiredRejectedJob(job)
+            .then(() => {
+              const ref = job.referenceCode || job.jobId;
+              void triggerFreeCustomerPaymentAlert({
+                jobId: job.jobId,
+                title: isUr ? 'Booking Cancel Ho Gayi' : 'Booking Cancelled',
+                body: isUr
+                  ? `Booking ${ref} cancel ho gayi kyun ke payment timer khatam ho gaya.`
+                  : `Booking ${ref} was cancelled because the advance payment timer ended.`,
+                tag: `lt-cancelled-${job.jobId}`,
+              });
+            })
+            .catch((err) => {
+              console.warn('[BookingsView] auto-cancel expired rejected job failed:', err);
+              autoCancelledRejectedRef.current.delete(job.jobId);
+            });
+        }
+      }
+    }
+  }, [handymanJobs, countdownTick, isUr]);
 
   const handledDeepLinkNonceRef = useRef<number | null>(null);
   useEffect(() => {
@@ -1690,21 +1749,72 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           </div>
                         );
                       })()
-                    ) : (
-                      <div className="rounded-2xl bg-[#131620] border border-[#D4AF37]/50 p-4 space-y-3">
+                    ) : (() => {
+                      const isRejectedPayment =
+                        isJobPaymentRejected(job) && !submittedTxnByJob[job.jobId];
+                      const rejectionReason = isRejectedPayment
+                        ? extractPaymentRejectionReason(job)
+                        : '';
+                      return (
+                      <div
+                        className={`rounded-2xl p-4 space-y-3 border ${
+                          isRejectedPayment
+                            ? 'bg-red-950/60 border-red-500/80'
+                            : 'bg-[#131620] border-[#D4AF37]/50'
+                        }`}
+                      >
+                        {isRejectedPayment && (
+                          <div
+                            role="alert"
+                            className="rounded-xl bg-red-900/60 border border-red-400/70 p-3 flex items-start gap-2.5 text-red-100"
+                          >
+                            <AlertTriangle className="w-5 h-5 text-red-300 shrink-0 mt-0.5" />
+                            <div className="space-y-1 text-xs leading-relaxed">
+                              <p className="font-extrabold text-white">
+                                {isUr ? REJECTED_PAYMENT_BANNER_UR : REJECTED_PAYMENT_BANNER_EN}
+                              </p>
+                              {rejectionReason && (
+                                <p className="text-red-100">
+                                  <strong>{isUr ? 'Wajah:' : 'Reason:'}</strong> {rejectionReason}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs sm:text-sm font-extrabold text-[#F4E4B0] inline-flex items-center gap-1.5">
-                            <Lock className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                          <span
+                            className={`text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 ${
+                              isRejectedPayment ? 'text-red-200' : 'text-[#F4E4B0]'
+                            }`}
+                          >
+                            <Lock
+                              className={`w-4 h-4 shrink-0 ${
+                                isRejectedPayment ? 'text-red-300' : 'text-[#D4AF37]'
+                              }`}
+                            />
                             <span>
-                              {isUr ? 'Advance Payment Baqi Hai' : 'Payment Pending (Advance Due)'}
+                              {isRejectedPayment
+                                ? isUr
+                                  ? 'Payment Reject — Dobara Bhejein'
+                                  : 'Payment Rejected — Resubmit Advance'
+                                : isUr
+                                ? 'Advance Payment Baqi Hai'
+                                : 'Payment Pending (Advance Due)'}
                             </span>
                           </span>
                           {bidLockCountdown && (
-                            <span className="text-xs font-extrabold text-amber-300 tabular-nums">
-                              {isUr ? 'Lock Waqt:' : 'Lock Timer:'} {bidLockCountdown}
-                            </span>
+                            <div className="text-right">
+                              <span className="text-xs font-extrabold text-amber-300 tabular-nums">
+                                {isUr ? 'Lock Waqt:' : 'Lock Timer:'} {bidLockCountdown}
+                              </span>
+                            </div>
                           )}
                         </div>
+                        {isRejectedPayment && bidLockCountdown && (
+                          <p className="text-[11px] font-bold text-red-200 bg-red-950/70 border border-red-500/40 rounded-lg px-2.5 py-1.5">
+                            {isUr ? REJECTED_TIMER_WARNING_UR : REJECTED_TIMER_WARNING_EN}
+                          </p>
+                        )}
                         <p className="text-xs text-slate-200">
                           {isUr
                             ? 'Aap ne offer accept kar liya hai. Payment yahan se kar dein, ya Bookings mein ja kar bhi kar sakte hain.'
@@ -1754,7 +1864,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           </span>
                         </button>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 )}
 
@@ -2942,22 +3053,48 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                             />
                           </div>
                         ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedDetailJobId(null);
-                              setPaymentModalJob(detailJob);
-                            }}
-                            className="w-full min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer transition-colors inline-flex items-center justify-center gap-2 shadow-md"
-                          >
-                            <ShieldCheck className="w-4 h-4 shrink-0" />
-                            <span>
-                              {getAdvancePayButtonLabel(
-                                language,
-                                formatPKR(detailEscrowSplit.advance20Online)
-                              )}
-                            </span>
-                          </button>
+                          <div className="space-y-2.5">
+                            {isJobPaymentRejected(detailJob) && !submittedTxnByJob[detailJob.jobId] && (
+                              <div
+                                role="alert"
+                                className="rounded-xl bg-red-950/85 border-2 border-red-500/80 p-3 space-y-1 text-red-100"
+                              >
+                                <p className="text-xs font-extrabold text-white flex items-start gap-2">
+                                  <AlertTriangle className="w-4 h-4 text-red-300 shrink-0 mt-0.5" />
+                                  <span>
+                                    {isUr ? REJECTED_PAYMENT_BANNER_UR : REJECTED_PAYMENT_BANNER_EN}
+                                  </span>
+                                </p>
+                                {extractPaymentRejectionReason(detailJob) && (
+                                  <p className="text-xs text-red-100 pl-6">
+                                    <strong>{isUr ? 'Wajah:' : 'Reason:'}</strong>{' '}
+                                    {extractPaymentRejectionReason(detailJob)}
+                                  </p>
+                                )}
+                                {formatCountdown(detailJob.bidLockExpiresAt) && (
+                                  <p className="text-[11px] font-bold text-red-200 pl-6">
+                                    {isUr ? REJECTED_TIMER_WARNING_UR : REJECTED_TIMER_WARNING_EN}
+                                  </p>
+                                )}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedDetailJobId(null);
+                                setPaymentModalJob(detailJob);
+                              }}
+                              className="w-full min-h-[46px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-extrabold cursor-pointer transition-colors inline-flex items-center justify-center gap-2 shadow-md"
+                            >
+                              <ShieldCheck className="w-4 h-4 shrink-0" />
+                              <span>
+                                {getAdvancePayButtonLabel(
+                                  language,
+                                  formatPKR(detailEscrowSplit.advance20Online)
+                                )}
+                              </span>
+                            </button>
+                          </div>
                         ))}
                     </div>
                   );

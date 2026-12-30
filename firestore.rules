@@ -1840,5 +1840,43 @@ service cloud.firestore {
         && request.resource.data.specialty.size() <= 80
         && request.resource.data.updatedAt == request.time;
     }
+
+    // Zero-PII global uniqueness registry for JazzCash/EasyPaisa Transaction IDs (10-13 digits, not all same digit)
+    function isValidTidFormat(tid) {
+      return tid is string
+        && tid.matches('^[0-9]{10,13}$')
+        && !tid.matches('^(0+|1+|2+|3+|4+|5+|6+|7+|8+|9+)$');
+    }
+
+    function isValidUsedTransactionId(data, tid) {
+      return data.keys().hasAll(['tid', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['tid', 'status', 'createdAt', 'updatedAt'])
+        && isValidTidFormat(tid)
+        && data.tid == tid
+        && data.status in ['pending', 'verified', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /used_transaction_ids/{tid} {
+      allow get: if isSignedIn() && isValidId(tid) && isValidTidFormat(tid);
+      allow list: if isAdmin();
+      allow create: if isValidId(tid)
+        && isValidUsedTransactionId(incoming(), tid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (isSignedIn() && incoming().status == 'pending')
+        );
+      allow update: if isAdmin()
+        && isValidId(tid)
+        && isValidUsedTransactionId(incoming(), tid)
+        && incoming().tid == existing().tid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if false;
+    }
   }
 }

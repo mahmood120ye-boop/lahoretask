@@ -257,14 +257,18 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
               type="button"
               aria-pressed={selectedMethod !== undefined ? selectedMethod === 'JazzCash' : undefined}
               onClick={() => onPaymentMethodSelect?.('JazzCash')}
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-gradient-to-r from-[#D91E18] to-[#F26522] hover:from-[#C41914] hover:to-[#DF5717] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all"
+              className={`w-full min-h-[44px] px-3 py-2 rounded-xl active:scale-[0.98] text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all ${
+                selectedMethod !== undefined && selectedMethod !== 'JazzCash'
+                  ? 'bg-white hover:bg-slate-100 text-slate-900 border border-slate-300'
+                  : 'bg-gradient-to-r from-[#D91E18] to-[#F26522] hover:from-[#C41914] hover:to-[#DF5717] text-white'
+              }`}
             >
               <svg
                 className="w-7 h-7 shrink-0"
                 viewBox="0 0 36 36"
                 aria-hidden="true"
               >
-                <rect width="36" height="36" rx="9" fill="#FFFFFF" />
+                <rect width="36" height="36" rx="9" fill="#FFFFFF" stroke={selectedMethod !== undefined && selectedMethod !== 'JazzCash' ? '#CBD5E1' : 'none'} strokeWidth="1.5" />
                 <path
                   d="M6 25c6-4 14-6 24-4"
                   stroke="#F26522"
@@ -285,6 +289,9 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
                 </text>
               </svg>
               <span>JazzCash</span>
+              {selectedMethod === 'JazzCash' && (
+                <CheckCircle2 className="w-4 h-4 text-white shrink-0" aria-hidden="true" />
+              )}
             </button>
 
             <button
@@ -335,14 +342,18 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
               type="button"
               aria-pressed={selectedMethod !== undefined ? selectedMethod === 'EasyPaisa' : undefined}
               onClick={() => onPaymentMethodSelect?.('EasyPaisa')}
-              className="w-full min-h-[44px] px-3 py-2 rounded-xl bg-[#00A859] hover:bg-[#00944E] active:scale-[0.98] text-white text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all"
+              className={`w-full min-h-[44px] px-3 py-2 rounded-xl active:scale-[0.98] text-sm font-extrabold flex items-center justify-center gap-2.5 cursor-pointer shadow-md transition-all ${
+                selectedMethod !== undefined && selectedMethod !== 'EasyPaisa'
+                  ? 'bg-white hover:bg-slate-100 text-slate-900 border border-slate-300'
+                  : 'bg-[#00A859] hover:bg-[#00944E] text-white'
+              }`}
             >
               <svg
                 className="w-7 h-7 shrink-0"
                 viewBox="0 0 36 36"
                 aria-hidden="true"
               >
-                <rect width="36" height="36" rx="9" fill="#FFFFFF" />
+                <rect width="36" height="36" rx="9" fill="#FFFFFF" stroke={selectedMethod !== undefined && selectedMethod !== 'EasyPaisa' ? '#CBD5E1' : 'none'} strokeWidth="1.5" />
                 <path
                   d="M11 22c0-6 5-11 12-11-1 6-6 11-12 11Z"
                   fill="#00A859"
@@ -361,6 +372,9 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
                 </text>
               </svg>
               <span>EasyPaisa</span>
+              {selectedMethod === 'EasyPaisa' && (
+                <CheckCircle2 className="w-4 h-4 text-white shrink-0" aria-hidden="true" />
+              )}
             </button>
 
             <button
@@ -434,9 +448,15 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
               inputMode="numeric"
               pattern="[0-9]*"
               required
-              maxLength={20}
+              maxLength={selectedMethod !== undefined ? 13 : 20}
               value={transactionId}
-              onChange={(e) => onTransactionIdChange(e.target.value)}
+              onChange={(e) =>
+                onTransactionIdChange(
+                  selectedMethod !== undefined
+                    ? e.target.value.replace(/\D/g, '').slice(0, 13)
+                    : e.target.value
+                )
+              }
               onBlur={onTransactionIdBlur}
               placeholder={
                 isUr

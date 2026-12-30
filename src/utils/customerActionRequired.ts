@@ -10,13 +10,18 @@ import {
 } from './handymanAutoDetect';
 import { formatPKR } from '../data/services';
 import {
+  extractPaymentRejectionReason,
   isJobAdvanceAwaitingVerification,
   isJobEscrowConfirmed,
   isJobOfferAcceptedAwaitingPayment,
+  isJobPaymentRejected,
+  REJECTED_PAYMENT_BANNER_EN,
+  REJECTED_PAYMENT_BANNER_UR,
 } from '../services/jobsService';
 
 export type CustomerActionKind =
   | 'release_payment'
+  | 'payment_rejected'
   | 'booking_confirmed'
   | 'start_otp'
   | 'offers'
@@ -141,6 +146,30 @@ export function getCustomerActionRequiredItems(params: {
           ? 'Kaam mukammal ho gaya — tasdeeq karein aur payment release karein.'
           : 'Work completed — confirm and release payment.',
         buttonLabel: isUr ? 'Tasdeeq aur Release' : 'Confirm & Release',
+        targetModal: 'details',
+        dismissible: false,
+        sortTimestamp,
+      });
+      continue;
+    }
+
+    // Priority 1: Payment rejected by Admin — show clear red banner until customer submits a new TID
+    if (isJobPaymentRejected(job)) {
+      const reason = extractPaymentRejectionReason(job);
+      const baseMsg = isUr ? REJECTED_PAYMENT_BANNER_UR : REJECTED_PAYMENT_BANNER_EN;
+      items.push({
+        id: `job:${job.jobId}:payment_rejected`,
+        kind: 'payment_rejected',
+        priority: 1,
+        source: 'service_job',
+        targetId: job.jobId,
+        referenceCode: refCode,
+        serviceTitle: isUr ? 'Payment Reject Ho Gayi' : 'Payment Rejected',
+        partnerName,
+        statusLine: reason
+          ? `${baseMsg} (${isUr ? 'Wajah:' : 'Reason:'} ${reason})`
+          : baseMsg,
+        buttonLabel: isUr ? 'Dobara Advance Bhejein' : 'Resubmit Advance',
         targetModal: 'details',
         dismissible: false,
         sortTimestamp,

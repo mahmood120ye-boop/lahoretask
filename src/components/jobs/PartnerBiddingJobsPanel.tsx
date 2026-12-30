@@ -51,6 +51,7 @@ import {
   evaluateTaskAlertForWorker,
   isTaskDueFor5MinReminder,
   triggerFreeWorkerAppAlert,
+  triggerFreeWorkerJobCancelledAlert,
   triggerFreeWorkerPaymentReleasedAlert,
 } from '../../services/taskNotificationService';
 import { LanguageMode, WorkerProfile } from '../../types';
@@ -213,6 +214,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const knownConfirmedIdsRef = useRef<Set<string>>(new Set());
   const releasedSeededRef = useRef(false);
   const knownReleasedIdsRef = useRef<Set<string>>(new Set());
+  const cancelledSeededRef = useRef(false);
+  const knownCancelledIdsRef = useRef<Set<string>>(new Set());
   const repairedLtjSignatureRef = useRef<string>('');
   const fetchedEscrowIdsRef = useRef<Set<string>>(new Set());
   const inFlightEscrowIdsRef = useRef<Set<string>>(new Set());
@@ -590,6 +593,30 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
         partnerCashRs: latestSplit.partnerPayout,
         isUr,
       });
+    }
+  }, [myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, isUr]);
+
+  // Notify partner when an accepted job is cancelled (e.g. advance timer ended after rejection)
+  useEffect(() => {
+    const cancelledNow = myAcceptedJobsList.filter((j) => j.status === 'cancelled');
+    if (!cancelledSeededRef.current) {
+      if (myAcceptedJobsList.length > 0 || allPartnerJobs.length > 0 || acceptedJobs.length > 0) {
+        cancelledSeededRef.current = true;
+        cancelledNow.forEach((j) => knownCancelledIdsRef.current.add(j.jobId));
+      }
+      return;
+    }
+
+    const newlyCancelled = cancelledNow.filter((j) => !knownCancelledIdsRef.current.has(j.jobId));
+    if (newlyCancelled.length > 0) {
+      newlyCancelled.forEach((j) => knownCancelledIdsRef.current.add(j.jobId));
+      const latest = newlyCancelled[0];
+      setToastAlert(
+        isUr
+          ? `Booking ${latest.referenceCode} cancel ho gayi kyun ke advance payment timer khatam ho gaya.`
+          : `Booking ${latest.referenceCode} was cancelled because the advance payment timer ended.`
+      );
+      void triggerFreeWorkerJobCancelledAlert({ job: latest, isUr });
     }
   }, [myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, isUr]);
 

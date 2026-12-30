@@ -24,6 +24,7 @@ import {
   isJobTimeExpired,
 } from '../../utils/handymanAutoDetect';
 import {
+  cancelExpiredRejectedJob,
   customerAcceptBid,
   customerApproveRevisedQuote,
   customerCancelOpenJob,
@@ -31,19 +32,26 @@ import {
   customerDeleteOpenJob,
   customerRateCompletedJob,
   customerRejectRevisedQuote,
+  extractPaymentRejectionReason,
   fetchEscrowDetails,
   fetchJobOtpSecrets,
   getJobEscrowBreakdownAmounts,
   isJobAdvanceAwaitingVerification,
   isJobEscrowConfirmed,
   isJobOfferAcceptedAwaitingPayment,
+  isJobPaymentRejected,
   JobChatUnreadSummary,
   raiseJobDispute,
+  REJECTED_PAYMENT_BANNER_EN,
+  REJECTED_PAYMENT_BANNER_UR,
+  REJECTED_TIMER_WARNING_EN,
+  REJECTED_TIMER_WARNING_UR,
   subscribeBidsForJob,
   subscribeCustomerServiceJobs,
   subscribeJobChatUnreadSummary,
   subscribeRevisedQuotes,
 } from '../../services/jobsService';
+import { triggerFreeCustomerPaymentAlert } from '../../services/taskNotificationService';
 import { computeServiceCommissionSplit } from '../../utils/commission';
 import { buildOfficialWhatsappSupportUrl } from '../../services/rentalService';
 import { LanguageMode, UserProfile } from '../../types';
@@ -117,7 +125,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
   const [infoMsg, setInfoMsg] = useState('');
   const [errorByJob, setErrorByJob] = useState<Record<string, string>>({});
   const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({});
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
 
   const [submittedTxnByJob, setSubmittedTxnByJob] = useState<Record<string, boolean>>({});
   const [quoteTidById, setQuoteTidById] = useState<Record<string, string>>({});
@@ -185,6 +193,57 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
     const timer = window.setInterval(() => setTick((n) => n + 1), 1000);
     return () => window.clearInterval(timer);
   }, [hasActiveCountdown]);
+
+  const notifiedRejectionKeysRef = useRef<Set<string>>(new Set());
+  const autoCancelledRejectedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const now = Date.now();
+    for (const job of displayedJobs) {
+      if (!isJobPaymentRejected(job)) continue;
+      setSubmittedTxnByJob((prev) => {
+        if (!prev[job.jobId]) return prev;
+        const next = { ...prev };
+        delete next[job.jobId];
+        return next;
+      });
+      const rejectionKey = `${job.jobId}:${job.updatedAt || job.adminResolutionNote || ''}`;
+      if (!notifiedRejectionKeysRef.current.has(rejectionKey)) {
+        notifiedRejectionKeysRef.current.add(rejectionKey);
+        const ref = job.referenceCode || job.jobId;
+        void triggerFreeCustomerPaymentAlert({
+          jobId: job.jobId,
+          title: isUr ? 'Payment Reject Ho Gayi' : 'Payment Rejected',
+          body: isUr
+            ? `Booking ${ref} ki payment reject ho gayi. Sahi TID ke sath dobara bhejein.`
+            : `Payment rejected for booking ${ref}. Please resubmit with correct TID.`,
+          tag: `lt-rejected-${job.jobId}-${job.updatedAt || ''}`,
+        });
+      }
+      if (job.bidLockExpiresAt) {
+        const expiresMs = Date.parse(job.bidLockExpiresAt);
+        if (Number.isFinite(expiresMs) && now >= expiresMs && !autoCancelledRejectedRef.current.has(job.jobId)) {
+          autoCancelledRejectedRef.current.add(job.jobId);
+          void cancelExpiredRejectedJob(job)
+            .then(() => {
+              const ref = job.referenceCode || job.jobId;
+              void triggerFreeCustomerPaymentAlert({
+                jobId: job.jobId,
+                title: isUr ? 'Booking Cancel Ho Gayi' : 'Booking Cancelled',
+                body: isUr
+                  ? `Booking ${ref} cancel ho gayi kyun ke payment timer khatam ho gaya.`
+                  : `Booking ${ref} was cancelled because the advance payment timer ended.`,
+                tag: `lt-cancelled-${job.jobId}`,
+              });
+            })
+            .catch((err) => {
+              console.warn('[CustomerBiddingJobsPanel] auto-cancel expired rejected job failed:', err);
+              autoCancelledRejectedRef.current.delete(job.jobId);
+            });
+        }
+      }
+    }
+  }, [displayedJobs, tick, isUr]);
 
   useEffect(() => {
     const unsubs: (() => void)[] = [];
@@ -1037,13 +1096,55 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           </div>
                         );
                       })()
-                    ) : (
-                      <div className="rounded-2xl bg-[#131620] border border-[#D4AF37]/50 p-4 space-y-3">
+                    ) : (() => {
+                      const isRejectedPayment =
+                        isJobPaymentRejected(job) && !submittedTxnByJob[job.jobId];
+                      const rejectionReason = isRejectedPayment
+                        ? extractPaymentRejectionReason(job)
+                        : '';
+                      return (
+                      <div
+                        className={`rounded-2xl p-4 space-y-3 border ${
+                          isRejectedPayment
+                            ? 'bg-red-950/60 border-red-500/80'
+                            : 'bg-[#131620] border-[#D4AF37]/50'
+                        }`}
+                      >
+                        {isRejectedPayment && (
+                          <div
+                            role="alert"
+                            className="rounded-xl bg-red-900/60 border border-red-400/70 p-3 flex items-start gap-2.5 text-red-100"
+                          >
+                            <AlertTriangle className="w-5 h-5 text-red-300 shrink-0 mt-0.5" />
+                            <div className="space-y-1 text-xs leading-relaxed">
+                              <p className="font-extrabold text-white">
+                                {isUr ? REJECTED_PAYMENT_BANNER_UR : REJECTED_PAYMENT_BANNER_EN}
+                              </p>
+                              {rejectionReason && (
+                                <p className="text-red-100">
+                                  <strong>{isUr ? 'Wajah:' : 'Reason:'}</strong> {rejectionReason}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                        )}
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs sm:text-sm font-extrabold text-[#F4E4B0] inline-flex items-center gap-1.5">
-                            <Lock className="w-4 h-4 text-[#D4AF37] shrink-0" />
+                          <span
+                            className={`text-xs sm:text-sm font-extrabold inline-flex items-center gap-1.5 ${
+                              isRejectedPayment ? 'text-red-200' : 'text-[#F4E4B0]'
+                            }`}
+                          >
+                            <Lock
+                              className={`w-4 h-4 shrink-0 ${
+                                isRejectedPayment ? 'text-red-300' : 'text-[#D4AF37]'
+                              }`}
+                            />
                             <span>
-                              {isUr
+                              {isRejectedPayment
+                                ? isUr
+                                  ? 'Payment Reject — Dobara Bhejein'
+                                  : 'Payment Rejected — Resubmit Advance'
+                                : isUr
                                 ? 'Advance Payment Baqi Hai'
                                 : 'Payment Pending (Advance Due)'}
                             </span>
@@ -1054,6 +1155,11 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                             </span>
                           )}
                         </div>
+                        {isRejectedPayment && bidLockCountdown && (
+                          <p className="text-[11px] font-bold text-red-200 bg-red-950/70 border border-red-500/40 rounded-lg px-2.5 py-1.5">
+                            {isUr ? REJECTED_TIMER_WARNING_UR : REJECTED_TIMER_WARNING_EN}
+                          </p>
+                        )}
                         <p className="text-xs text-slate-200">
                           {isUr
                             ? 'Aap ne offer accept kar liya hai. Payment yahan se kar dein, ya Bookings mein ja kar bhi kar sakte hain.'
@@ -1098,7 +1204,8 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           </span>
                         </button>
                       </div>
-                    )}
+                      );
+                    })()}
                   </div>
                 )}
 

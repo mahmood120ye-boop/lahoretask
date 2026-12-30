@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from 'react';
-import { CheckCircle2, Clock, Loader2, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Loader2, ShieldCheck, X } from 'lucide-react';
 import { formatPKR } from '../../data/services';
 import {
   customerSubmitEscrowPayment,
+  extractPaymentRejectionReason,
   getJobEscrowBreakdownAmounts,
+  INVALID_TID_ERROR_EN,
+  INVALID_TID_ERROR_UR,
   isJobAdvanceAwaitingVerification,
   isJobEscrowConfirmed,
+  isJobPaymentRejected,
   isValidNumericTransactionId,
+  REJECTED_PAYMENT_BANNER_EN,
+  REJECTED_PAYMENT_BANNER_UR,
 } from '../../services/jobsService';
 import { LanguageMode } from '../../types';
 import { ServiceJobRequest } from '../../types/jobs';
@@ -64,6 +70,10 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
   const isConfirmed = isJobEscrowConfirmed(job);
   const isAwaitingVerification =
     isJobAdvanceAwaitingVerification(job) || submittedInSession;
+  const isRejected = isJobPaymentRejected(job) && !submittedInSession;
+  const rejectionReason = isRejected ? extractPaymentRejectionReason(job) : '';
+  const isTidValid = isValidNumericTransactionId(transactionId.trim());
+  const canSubmit = Boolean(paymentMethod) && isTidValid && !submitting && !isAwaitingVerification;
   const advanceState: 'pending' | 'submitted' | 'confirmed' = isConfirmed
     ? 'confirmed'
     : isAwaitingVerification
@@ -93,11 +103,7 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
     }
     const cleanTid = transactionId.trim();
     if (!isValidNumericTransactionId(cleanTid)) {
-      setTxnError(
-        isUr
-          ? 'Sahi Transaction ID likhein'
-          : 'Please enter a valid numeric Transaction ID (at least 10 digits).'
-      );
+      setTxnError(isUr ? INVALID_TID_ERROR_UR : INVALID_TID_ERROR_EN);
       return;
     }
     setMethodError('');
@@ -255,6 +261,25 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
             </div>
           ) : (
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+              {isRejected && (
+                <div
+                  role="alert"
+                  className="rounded-2xl bg-red-950/85 border-2 border-red-500/80 p-3.5 flex items-start gap-2.5 text-red-100"
+                >
+                  <AlertTriangle className="w-5 h-5 text-red-400 shrink-0 mt-0.5" />
+                  <div className="space-y-1 text-xs leading-relaxed">
+                    <p className="font-extrabold text-red-200">
+                      {isUr ? REJECTED_PAYMENT_BANNER_UR : REJECTED_PAYMENT_BANNER_EN}
+                    </p>
+                    {rejectionReason && (
+                      <p className="text-red-100/95">
+                        <strong>{isUr ? 'Wajah:' : 'Reason:'}</strong> {rejectionReason}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <ManualEscrowPaymentSection
                 language={language}
                 totalPriceDisplay={formatPKR(breakdown.totalAmount)}
@@ -262,8 +287,18 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
                 remainingAmount={breakdown.remaining80AfterWork}
                 transactionId={transactionId}
                 onTransactionIdChange={(val) => {
-                  setTransactionId(val);
-                  if (txnError) setTxnError('');
+                  const digitsOnly = val.replace(/\D/g, '').slice(0, 13);
+                  setTransactionId(digitsOnly);
+                  if (txnError && isValidNumericTransactionId(digitsOnly)) setTxnError('');
+                  if (submitError) setSubmitError('');
+                }}
+                onTransactionIdBlur={() => {
+                  if (
+                    transactionId.trim().length > 0 &&
+                    !isValidNumericTransactionId(transactionId.trim())
+                  ) {
+                    setTxnError(isUr ? INVALID_TID_ERROR_UR : INVALID_TID_ERROR_EN);
+                  }
                 }}
                 transactionIdError={txnError}
                 senderMobile={senderMobile}
@@ -289,8 +324,8 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
 
               <button
                 type="submit"
-                disabled={submitting || isAwaitingVerification}
-                className="w-full min-h-[52px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg transition-all"
+                disabled={!canSubmit}
+                className="w-full min-h-[52px] px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-300 disabled:opacity-80 disabled:cursor-not-allowed text-white text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-lg transition-all"
               >
                 {submitting ? (
                   <Loader2 className="w-5 h-5 animate-spin" />

@@ -24,13 +24,19 @@ import {
   customerAcceptJobChatOffer,
   customerRejectJobChatOffer,
   customerSubmitEscrowPayment,
+  extractPaymentRejectionReason,
   getChatLastReadTime,
   getJobEscrowBreakdownAmounts,
+  INVALID_TID_ERROR_EN,
+  INVALID_TID_ERROR_UR,
   isJobAdvanceAwaitingVerification,
   isJobEscrowConfirmed,
   isJobEscrowUnpaid,
   isJobOfferAcceptedAwaitingPayment,
+  isJobPaymentRejected,
   isValidNumericTransactionId,
+  REJECTED_PAYMENT_BANNER_EN,
+  REJECTED_PAYMENT_BANNER_UR,
   sendJobChatMessage,
   sendJobChatOffer,
   setChatLastReadTime,
@@ -119,7 +125,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   const [actionBusyMessageId, setActionBusyMessageId] = useState<string | null>(null);
 
   // Inline 20% Escrow payment submission state inside chat (Admin verification required)
-  const [inlinePayMethod, setInlinePayMethod] = useState<'JazzCash' | 'EasyPaisa'>('JazzCash');
+  const [inlinePayMethod, setInlinePayMethod] = useState<'JazzCash' | 'EasyPaisa' | ''>('');
   const [inlineTid, setInlineTid] = useState('');
   const [payingInline, setPayingInline] = useState(false);
   const [submittedTxnInSession, setSubmittedTxnInSession] = useState(false);
@@ -130,6 +136,8 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   useEffect(() => {
     setSubmittedTxnInSession(false);
     setShowInlinePayFallback(false);
+    setInlinePayMethod('');
+    setInlineTid('');
   }, [job.jobId]);
 
   useEffect(() => {
@@ -454,13 +462,17 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
 
   const handleInlineInstantPay = async () => {
     if (payingInline || isAwaitingVerification) return;
-    const cleanTid = inlineTid.trim();
-    if (!isValidNumericTransactionId(cleanTid)) {
+    if (!inlinePayMethod) {
       setErrorMsg(
         isUr
-          ? 'Sahi Transaction ID likhein'
-          : 'Please enter a valid numeric Transaction ID (at least 10 digits).'
+          ? 'Pehle tareeqa select karein (JazzCash ya EasyPaisa).'
+          : 'Please select a payment method first (JazzCash or EasyPaisa).'
       );
+      return;
+    }
+    const cleanTid = inlineTid.trim();
+    if (!isValidNumericTransactionId(cleanTid)) {
+      setErrorMsg(isUr ? INVALID_TID_ERROR_UR : INVALID_TID_ERROR_EN);
       return;
     }
     setPayingInline(true);
@@ -711,14 +723,16 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                   lowerSys.includes('payment rejected') ||
                   lowerSys.includes('mustarad kar di')
                 ) {
+                  const reasonMatch = rawSysText.match(/Reason:\s*(.+?)(?:\.\s*Please resubmit|\.?$)/i);
+                  const reasonText = reasonMatch ? reasonMatch[1].trim() : '';
                   if (currentUserRole === 'partner') {
                     displaySysText = isUr
-                      ? 'Admin ne payment mustarad kar di hai. Customer ki dobara adaigi ka intezar hai.'
+                      ? 'Admin ne payment reject kar di hai. Customer ki dobara adaigi ka intezar hai.'
                       : 'Payment was rejected by Admin. Awaiting resubmission from customer.';
                   } else {
                     displaySysText = isUr
-                      ? 'Admin ne payment mustarad kar di hai. Barah-e-karam sahih JazzCash / EasyPaisa TXN ID dobara jama karein.'
-                      : 'Payment rejected by Admin. Please submit a valid JazzCash / EasyPaisa TXN ID.';
+                      ? `${REJECTED_PAYMENT_BANNER_UR}${reasonText ? ` Wajah: ${reasonText}.` : ''}`
+                      : `${REJECTED_PAYMENT_BANNER_EN}${reasonText ? ` Reason: ${reasonText}.` : ''}`;
                   }
                 } else if (
                   rawSysText.includes('confirm instantly') ||
@@ -1094,11 +1108,31 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                 </div>
                               ) : (
                                 <div className="space-y-2 pt-1">
-                                  <p className="text-[11px] font-bold text-amber-200">
-                                    {isUr
-                                      ? 'Advance Payment Baqi Hai'
-                                      : 'Payment Pending (Advance Due)'}
-                                  </p>
+                                  {isJobPaymentRejected(job) && !submittedTxnInSession ? (
+                                    <div
+                                      role="alert"
+                                      className="rounded-lg bg-red-950/85 border border-red-500/80 p-2.5 text-red-100 space-y-1"
+                                    >
+                                      <p className="text-[11px] font-extrabold text-red-200 flex items-start gap-1.5">
+                                        <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                                        <span>
+                                          {isUr ? REJECTED_PAYMENT_BANNER_UR : REJECTED_PAYMENT_BANNER_EN}
+                                        </span>
+                                      </p>
+                                      {extractPaymentRejectionReason(job) && (
+                                        <p className="text-[11px] text-red-100/90 pl-5">
+                                          <strong>{isUr ? 'Wajah:' : 'Reason:'}</strong>{' '}
+                                          {extractPaymentRejectionReason(job)}
+                                        </p>
+                                      )}
+                                    </div>
+                                  ) : (
+                                    <p className="text-[11px] font-bold text-amber-200">
+                                      {isUr
+                                        ? 'Advance Payment Baqi Hai'
+                                        : 'Payment Pending (Advance Due)'}
+                                    </p>
+                                  )}
                                   <button
                                     type="button"
                                     onClick={() => {
@@ -1150,31 +1184,51 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                             : `Copy ${ADMIN_CONTACT_PHONE}`}
                                         </button>
                                       </div>
+                                      <p
+                                        className={`text-[11px] font-bold ${
+                                          inlinePayMethod ? 'text-emerald-300' : 'text-amber-300'
+                                        }`}
+                                      >
+                                        {inlinePayMethod
+                                          ? isUr
+                                            ? `Muntakhib tareeqa: ${inlinePayMethod} ✓`
+                                            : `Selected method: ${inlinePayMethod} ✓`
+                                          : isUr
+                                          ? 'Pehle tareeqa select karein'
+                                          : 'Select payment method first'}
+                                      </p>
                                       <div className="grid grid-cols-2 gap-2">
-                                        {(['JazzCash', 'EasyPaisa'] as const).map((method) => (
-                                          <button
-                                            key={method}
-                                            type="button"
-                                            onClick={() => setInlinePayMethod(method)}
-                                            className={`min-h-[38px] rounded-lg font-extrabold cursor-pointer border ${
-                                              inlinePayMethod === method
-                                                ? method === 'JazzCash'
-                                                  ? 'bg-[#D91E18] text-white border-white/30'
-                                                  : 'bg-[#00A859] text-white border-white/30'
-                                                : 'bg-[#121622] text-slate-300 border-white/15'
-                                            }`}
-                                          >
-                                            {method}
-                                          </button>
-                                        ))}
+                                        {(['JazzCash', 'EasyPaisa'] as const).map((method) => {
+                                          const isSelected = inlinePayMethod === method;
+                                          return (
+                                            <button
+                                              key={method}
+                                              type="button"
+                                              aria-pressed={isSelected}
+                                              onClick={() => setInlinePayMethod(method)}
+                                              className={`min-h-[38px] rounded-lg font-extrabold cursor-pointer border inline-flex items-center justify-center gap-1.5 transition-all ${
+                                                isSelected
+                                                  ? method === 'JazzCash'
+                                                    ? 'bg-[#D91E18] text-white border-[#D4AF37]'
+                                                    : 'bg-[#00A859] text-white border-[#D4AF37]'
+                                                  : 'bg-white text-slate-900 border-slate-300 hover:bg-slate-100'
+                                              }`}
+                                            >
+                                              <span>{method}</span>
+                                              {isSelected && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                                            </button>
+                                          );
+                                        })}
                                       </div>
                                       <input
                                         type="text"
                                         inputMode="numeric"
                                         pattern="[0-9]*"
-                                        maxLength={20}
+                                        maxLength={13}
                                         value={inlineTid}
-                                        onChange={(e) => setInlineTid(e.target.value)}
+                                        onChange={(e) =>
+                                          setInlineTid(e.target.value.replace(/\D/g, '').slice(0, 13))
+                                        }
                                         placeholder={
                                           isUr
                                             ? 'JazzCash/EasyPaisa TXN ID likhein'
@@ -1184,9 +1238,14 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                       />
                                       <button
                                         type="button"
-                                        disabled={payingInline || isAwaitingVerification}
+                                        disabled={
+                                          payingInline ||
+                                          isAwaitingVerification ||
+                                          !inlinePayMethod ||
+                                          !isValidNumericTransactionId(inlineTid.trim())
+                                        }
                                         onClick={() => void handleInlineInstantPay()}
-                                        className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                                        className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-300 disabled:opacity-80 disabled:cursor-not-allowed text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
                                       >
                                         {payingInline ? (
                                           <Loader2 className="w-5 h-5 animate-spin" />

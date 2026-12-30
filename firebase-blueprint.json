@@ -16,6 +16,30 @@
       },
       "required": ["email", "role"]
     },
+    "UsedTransactionId": {
+      "title": "UsedTransactionId",
+      "description": "Zero-PII global uniqueness registry for JazzCash/EasyPaisa Transaction IDs (doc ID equals numeric TID).",
+      "type": "object",
+      "properties": {
+        "tid": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 13,
+          "pattern": "^[0-9]{10,13}$"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "verified", "rejected"]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["tid", "status", "createdAt", "updatedAt"]
+    },
     "WorkerRecord": {
       "title": "WorkerRecord",
       "description": "Field specialist profile (self-registered or admin-added) keyed by UID, pending admin approval until active=true.",
@@ -892,6 +916,10 @@
     "/service_job_requests/{jobId}": {
       "schema": { "$ref": "#/entities/ServiceJobRequest" },
       "description": "Chat + Offer service job requests with in-app chat_messages, private escrow_details/otp, bids, and revised_quotes subcollections."
+    },
+    "/used_transaction_ids/{tid}": {
+      "schema": { "$ref": "#/entities/UsedTransactionId" },
+      "description": "Zero-PII global uniqueness lock for numeric JazzCash/EasyPaisa Transaction IDs across pending, verified, and rejected submissions."
     }
   }
 }

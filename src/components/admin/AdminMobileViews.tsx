@@ -1573,7 +1573,7 @@ export const AdminPaymentsMobileView: React.FC<{
   onVerifyFixedPayment: (booking: BookingRecord) => Promise<void>;
   onRejectFixedPayment: (booking: BookingRecord) => Promise<void>;
   onVerifyBiddingPayment: (job: ServiceJobRequest) => Promise<void>;
-  onRejectBiddingPayment: (job: ServiceJobRequest) => Promise<void>;
+  onRejectBiddingPayment: (job: ServiceJobRequest, reason?: string) => Promise<void>;
 }> = ({
   bookings,
   biddingJobs,
@@ -1588,6 +1588,7 @@ export const AdminPaymentsMobileView: React.FC<{
   const [busyId, setBusyId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
+  const [rejectReasonById, setRejectReasonById] = useState<Record<string, string>>({});
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [escrowDetailsByJob, setEscrowDetailsByJob] = useState<
     Record<string, ServiceJobEscrowDetails>
@@ -1907,6 +1908,35 @@ export const AdminPaymentsMobileView: React.FC<{
                     <span>{isUr ? 'Tasdeeq aur Confirm Karein' : 'Verify & Confirm'}</span>
                   </button>
 
+                  {item.kind === 'bidding' && (
+                    <div className="space-y-1">
+                      <label
+                        htmlFor={`reject-reason-${item.id}`}
+                        className="block text-xs font-semibold text-slate-300"
+                      >
+                        {isUr ? 'Rejection wajah (ikhtiyari)' : 'Rejection reason (optional)'}
+                      </label>
+                      <input
+                        id={`reject-reason-${item.id}`}
+                        type="text"
+                        maxLength={180}
+                        value={rejectReasonById[item.id] || ''}
+                        onChange={(e) =>
+                          setRejectReasonById((prev) => ({
+                            ...prev,
+                            [item.id]: e.target.value,
+                          }))
+                        }
+                        placeholder={
+                          isUr
+                            ? 'Maslan: TID ghalat hai / payment nahi mili'
+                            : 'e.g. Wrong TID / payment not received'
+                        }
+                        className="w-full min-h-[42px] px-3 rounded-xl bg-[#0A0D14] border border-red-500/40 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-red-400"
+                      />
+                    </div>
+                  )}
+
                   {/* RED REJECT BUTTON */}
                   <button
                     type="button"
@@ -1918,7 +1948,13 @@ export const AdminPaymentsMobileView: React.FC<{
                         if (item.kind === 'fixed' && item.booking) {
                           await onRejectFixedPayment(item.booking);
                         } else if (item.kind === 'bidding' && item.job) {
-                          await onRejectBiddingPayment(item.job);
+                          const reason = (rejectReasonById[item.id] || '').trim();
+                          await onRejectBiddingPayment(item.job, reason || undefined);
+                          setRejectReasonById((prev) => {
+                            const next = { ...prev };
+                            delete next[item.id];
+                            return next;
+                          });
                         }
                       } catch (err) {
                         setErrorMsg(

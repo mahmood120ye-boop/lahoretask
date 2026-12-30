@@ -94,6 +94,8 @@ import {
   adminDeleteServiceJob,
   adminRejectJobEscrowPayment,
   adminVerifyJobEscrowPayment,
+  cancelExpiredRejectedJob,
+  isJobPaymentRejected,
 } from '../services/jobsService';
 import {
   AdminBookingsMobileView,
@@ -476,6 +478,30 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSignOut,
 }) => {
   const isUr = language === 'ur';
+  const autoCancelledRejectedRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const checkExpiredRejected = () => {
+      const now = Date.now();
+      for (const job of biddingJobs) {
+        if (!isJobPaymentRejected(job)) continue;
+        if (!job.bidLockExpiresAt) continue;
+        const expiresMs = Date.parse(job.bidLockExpiresAt);
+        if (!Number.isFinite(expiresMs) || now < expiresMs) continue;
+        if (autoCancelledRejectedRef.current.has(job.jobId)) continue;
+        autoCancelledRejectedRef.current.add(job.jobId);
+        void cancelExpiredRejectedJob(job).catch((err) => {
+          console.warn('[AdminDashboard] auto-cancel expired rejected job failed:', err);
+          autoCancelledRejectedRef.current.delete(job.jobId);
+        });
+      }
+    };
+    checkExpiredRejected();
+    const hasRejected = biddingJobs.some((j) => isJobPaymentRejected(j) && Boolean(j.bidLockExpiresAt));
+    if (!hasRejected) return;
+    const timer = window.setInterval(checkExpiredRejected, 15000);
+    return () => window.clearInterval(timer);
+  }, [biddingJobs]);
   const rejectReasonPresets = isUr ? REJECT_REASON_PRESETS_UR : REJECT_REASON_PRESETS_EN;
   const [activeSection, setActiveSection] = useState<AdminSection>('home');
   const [searchTerm, setSearchTerm] = useState('');
@@ -1780,8 +1806,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
             onVerifyBiddingPayment={async (job) => {
               await adminVerifyJobEscrowPayment(job);
             }}
-            onRejectBiddingPayment={async (job) => {
-              await adminRejectJobEscrowPayment(job);
+            onRejectBiddingPayment={async (job, reason) => {
+              await adminRejectJobEscrowPayment(job, reason);
             }}
           />
         ) : activeSection === 'workers' ? (

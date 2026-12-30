@@ -170,6 +170,66 @@ export async function triggerFreeWorkerPaymentReleasedAlert(input: {
   }
 }
 
+export async function triggerFreeCustomerPaymentAlert(input: {
+  jobId: string;
+  title: string;
+  body: string;
+  tag?: string;
+}): Promise<void> {
+  if (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted'
+  ) {
+    try {
+      const n = new Notification(input.title, {
+        body: input.body,
+        tag: input.tag || `lt-customer-pay-${input.jobId}`,
+        icon: '/pwa-192x192.png',
+      });
+      n.onclick = () => {
+        window.focus();
+        window.location.hash = '#bookings';
+        n.close();
+      };
+    } catch {
+      // ignore iframe restriction
+    }
+  }
+}
+
+export async function triggerFreeWorkerJobCancelledAlert(input: {
+  job: ServiceJobRequest;
+  isUr?: boolean;
+}): Promise<void> {
+  const { job, isUr = true } = input;
+  const title = isUr ? 'Booking Cancel Ho Gayi' : 'Booking Cancelled';
+  const body = isUr
+    ? `Booking ${job.referenceCode} cancel ho gayi kyun ke payment timer khatam ho gaya.`
+    : `Booking ${job.referenceCode} was cancelled because the advance payment timer ended.`;
+
+  if (
+    typeof window !== 'undefined' &&
+    'Notification' in window &&
+    Notification.permission === 'granted'
+  ) {
+    try {
+      const n = new Notification(title, {
+        body,
+        tag: `lt-cancelled-${job.jobId}`,
+        icon: '/pwa-192x192.png',
+      });
+      n.onclick = () => {
+        window.focus();
+        window.location.hash = '#worker';
+        n.close();
+      };
+    } catch {
+      // ignore iframe restriction
+    }
+  }
+}
+
 /**
  * Requests browser Notification permission cleanly (free, optional).
  */
