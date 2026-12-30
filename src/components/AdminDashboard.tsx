@@ -95,7 +95,7 @@ import {
   adminRejectJobEscrowPayment,
   adminVerifyJobEscrowPayment,
   cancelExpiredRejectedJob,
-  isJobPaymentRejected,
+  isUnpaidOfferTimerExpired,
 } from '../services/jobsService';
 import {
   AdminBookingsMobileView,
@@ -478,28 +478,29 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   onSignOut,
 }) => {
   const isUr = language === 'ur';
-  const autoCancelledRejectedRef = useRef<Set<string>>(new Set());
+  const autoCancelledTimerAtRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
-    const checkExpiredRejected = () => {
+    const checkExpiredUnpaid = () => {
       const now = Date.now();
       for (const job of biddingJobs) {
-        if (!isJobPaymentRejected(job)) continue;
-        if (!job.bidLockExpiresAt) continue;
-        const expiresMs = Date.parse(job.bidLockExpiresAt);
-        if (!Number.isFinite(expiresMs) || now < expiresMs) continue;
-        if (autoCancelledRejectedRef.current.has(job.jobId)) continue;
-        autoCancelledRejectedRef.current.add(job.jobId);
+        if (!isUnpaidOfferTimerExpired(job, now)) continue;
+        const lastAttemptMs = autoCancelledTimerAtRef.current.get(job.jobId) || 0;
+        if (lastAttemptMs > 0 && now - lastAttemptMs < 15000) continue;
+        autoCancelledTimerAtRef.current.set(job.jobId, now);
         void cancelExpiredRejectedJob(job).catch((err) => {
-          console.warn('[AdminDashboard] auto-cancel expired rejected job failed:', err);
-          autoCancelledRejectedRef.current.delete(job.jobId);
+          console.warn('[AdminDashboard] auto-cancel expired unpaid job failed:', err);
         });
       }
     };
-    checkExpiredRejected();
-    const hasRejected = biddingJobs.some((j) => isJobPaymentRejected(j) && Boolean(j.bidLockExpiresAt));
-    if (!hasRejected) return;
-    const timer = window.setInterval(checkExpiredRejected, 15000);
+    checkExpiredUnpaid();
+    const hasPendingTimer = biddingJobs.some(
+      (j) =>
+        String(j.status || '').toLowerCase() === 'bid_accepted_awaiting_escrow' &&
+        Boolean(j.bidLockExpiresAt)
+    );
+    if (!hasPendingTimer) return;
+    const timer = window.setInterval(checkExpiredUnpaid, 15000);
     return () => window.clearInterval(timer);
   }, [biddingJobs]);
   const rejectReasonPresets = isUr ? REJECT_REASON_PRESETS_UR : REJECT_REASON_PRESETS_EN;

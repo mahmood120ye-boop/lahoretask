@@ -13,6 +13,7 @@ import {
   isValidNumericTransactionId,
   REJECTED_PAYMENT_BANNER_EN,
   REJECTED_PAYMENT_BANNER_UR,
+  sanitizeCustomerPaymentError,
 } from '../../services/jobsService';
 import { LanguageMode } from '../../types';
 import { ServiceJobRequest } from '../../types/jobs';
@@ -119,13 +120,7 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
       setSubmittedInSession(true);
       onPaymentSubmitted(updated);
     } catch (err) {
-      setSubmitError(
-        err instanceof Error
-          ? err.message
-          : isUr
-          ? 'Payment TXN jama nahi ho saki.'
-          : 'Unable to submit payment TXN.'
-      );
+      setSubmitError(sanitizeCustomerPaymentError(err, isUr));
     } finally {
       setSubmitting(false);
     }

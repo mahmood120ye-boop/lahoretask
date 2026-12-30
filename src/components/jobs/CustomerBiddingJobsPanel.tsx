@@ -40,6 +40,7 @@ import {
   isJobEscrowConfirmed,
   isJobOfferAcceptedAwaitingPayment,
   isJobPaymentRejected,
+  isUnpaidOfferTimerExpired,
   JobChatUnreadSummary,
   raiseJobDispute,
   REJECTED_PAYMENT_BANNER_EN,
@@ -195,52 +196,52 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
   }, [hasActiveCountdown]);
 
   const notifiedRejectionKeysRef = useRef<Set<string>>(new Set());
-  const autoCancelledRejectedRef = useRef<Set<string>>(new Set());
+  const autoCancelledTimerAtRef = useRef<Map<string, number>>(new Map());
 
   useEffect(() => {
     const now = Date.now();
     for (const job of displayedJobs) {
-      if (!isJobPaymentRejected(job)) continue;
-      setSubmittedTxnByJob((prev) => {
-        if (!prev[job.jobId]) return prev;
-        const next = { ...prev };
-        delete next[job.jobId];
-        return next;
-      });
-      const rejectionKey = `${job.jobId}:${job.updatedAt || job.adminResolutionNote || ''}`;
-      if (!notifiedRejectionKeysRef.current.has(rejectionKey)) {
-        notifiedRejectionKeysRef.current.add(rejectionKey);
-        const ref = job.referenceCode || job.jobId;
-        void triggerFreeCustomerPaymentAlert({
-          jobId: job.jobId,
-          title: isUr ? 'Payment Reject Ho Gayi' : 'Payment Rejected',
-          body: isUr
-            ? `Booking ${ref} ki payment reject ho gayi. Sahi TID ke sath dobara bhejein.`
-            : `Payment rejected for booking ${ref}. Please resubmit with correct TID.`,
-          tag: `lt-rejected-${job.jobId}-${job.updatedAt || ''}`,
+      if (isJobPaymentRejected(job)) {
+        setSubmittedTxnByJob((prev) => {
+          if (!prev[job.jobId]) return prev;
+          const next = { ...prev };
+          delete next[job.jobId];
+          return next;
         });
-      }
-      if (job.bidLockExpiresAt) {
-        const expiresMs = Date.parse(job.bidLockExpiresAt);
-        if (Number.isFinite(expiresMs) && now >= expiresMs && !autoCancelledRejectedRef.current.has(job.jobId)) {
-          autoCancelledRejectedRef.current.add(job.jobId);
-          void cancelExpiredRejectedJob(job)
-            .then(() => {
-              const ref = job.referenceCode || job.jobId;
-              void triggerFreeCustomerPaymentAlert({
-                jobId: job.jobId,
-                title: isUr ? 'Booking Cancel Ho Gayi' : 'Booking Cancelled',
-                body: isUr
-                  ? `Booking ${ref} cancel ho gayi kyun ke payment timer khatam ho gaya.`
-                  : `Booking ${ref} was cancelled because the advance payment timer ended.`,
-                tag: `lt-cancelled-${job.jobId}`,
-              });
-            })
-            .catch((err) => {
-              console.warn('[CustomerBiddingJobsPanel] auto-cancel expired rejected job failed:', err);
-              autoCancelledRejectedRef.current.delete(job.jobId);
-            });
+        const rejectionKey = `${job.jobId}:${job.updatedAt || job.adminResolutionNote || ''}`;
+        if (!notifiedRejectionKeysRef.current.has(rejectionKey)) {
+          notifiedRejectionKeysRef.current.add(rejectionKey);
+          const ref = job.referenceCode || job.jobId;
+          void triggerFreeCustomerPaymentAlert({
+            jobId: job.jobId,
+            title: isUr ? 'Payment Reject Ho Gayi' : 'Payment Rejected',
+            body: isUr
+              ? `Booking ${ref} ki payment reject ho gayi. Sahi TID ke sath dobara bhejein.`
+              : `Payment rejected for booking ${ref}. Please resubmit with correct TID.`,
+            tag: `lt-rejected-${job.jobId}-${job.updatedAt || ''}`,
+          });
         }
+      }
+
+      if (isUnpaidOfferTimerExpired(job, now)) {
+        const lastAttemptMs = autoCancelledTimerAtRef.current.get(job.jobId) || 0;
+        if (lastAttemptMs > 0 && now - lastAttemptMs < 15000) continue;
+        autoCancelledTimerAtRef.current.set(job.jobId, now);
+        void cancelExpiredRejectedJob(job)
+          .then(() => {
+            const ref = job.referenceCode || job.jobId;
+            void triggerFreeCustomerPaymentAlert({
+              jobId: job.jobId,
+              title: isUr ? 'Booking Cancel Ho Gayi' : 'Booking Cancelled',
+              body: isUr
+                ? `Booking ${ref} cancel ho gayi kyun ke payment timer khatam ho gaya.`
+                : `Booking ${ref} was cancelled because the advance payment timer ended.`,
+              tag: `lt-cancelled-${job.jobId}`,
+            });
+          })
+          .catch((err) => {
+            console.warn('[CustomerBiddingJobsPanel] auto-cancel expired booking failed:', err);
+          });
       }
     }
   }, [displayedJobs, tick, isUr]);

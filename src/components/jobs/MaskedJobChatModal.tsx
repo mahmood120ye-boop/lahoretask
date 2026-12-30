@@ -37,6 +37,7 @@ import {
   isValidNumericTransactionId,
   REJECTED_PAYMENT_BANNER_EN,
   REJECTED_PAYMENT_BANNER_UR,
+  sanitizeCustomerPaymentError,
   sendJobChatMessage,
   sendJobChatOffer,
   setChatLastReadTime,
@@ -492,13 +493,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
           : 'Payment Verification Pending! Booking will confirm after Admin verifies your TXN ID.'
       );
     } catch (err) {
-      setErrorMsg(
-        err instanceof Error
-          ? err.message
-          : isUr
-          ? 'Payment TXN jama nahi ho saki.'
-          : 'Unable to submit payment TXN.'
-      );
+      setErrorMsg(sanitizeCustomerPaymentError(err, isUr));
     } finally {
       setPayingInline(false);
     }

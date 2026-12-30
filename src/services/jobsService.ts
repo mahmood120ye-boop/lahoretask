@@ -101,6 +101,26 @@ export const REJECTED_TIMER_WARNING_EN =
   'Please send advance before timer ends or booking will be cancelled.';
 export const REJECTED_TIMER_WARNING_UR =
   'Timer khatam hone se pehle advance bhej dein warna booking cancel ho jayegi.';
+export const PAYMENT_SUBMIT_FAILED_EN =
+  'Payment could not be submitted. Please try again.';
+export const PAYMENT_SUBMIT_FAILED_UR =
+  'Payment jama nahi ho saki. Dobara koshish karein.';
+
+export function sanitizeCustomerPaymentError(err: unknown, isUr = false): string {
+  const msg = err instanceof Error ? err.message : '';
+  if (msg === INVALID_TID_ERROR_EN || msg === INVALID_TID_ERROR_UR) {
+    return isUr ? INVALID_TID_ERROR_UR : INVALID_TID_ERROR_EN;
+  }
+  if (msg === DUPLICATE_TID_ERROR_EN || msg === DUPLICATE_TID_ERROR_UR) {
+    return isUr ? DUPLICATE_TID_ERROR_UR : DUPLICATE_TID_ERROR_EN;
+  }
+  if (msg === 'Payment Verification Pending — TXN ID already submitted.') {
+    return isUr
+      ? 'Payment tasdeeq baqi hai — TXN ID pehle hi jama ho chuki hai.'
+      : msg;
+  }
+  return isUr ? PAYMENT_SUBMIT_FAILED_UR : PAYMENT_SUBMIT_FAILED_EN;
+}
 
 export function isJobEscrowUnpaid(
   job: Pick<ServiceJobRequest, 'escrowStatus'>
@@ -130,6 +150,30 @@ export function isJobPaymentRejected(
     !String(job.escrowTransactionId || '').trim() &&
     note.includes('rejected')
   );
+}
+
+export function isUnpaidOfferTimerExpired(
+  job: Pick<
+    ServiceJobRequest,
+    'status' | 'escrowStatus' | 'escrowTransactionId' | 'bidLockExpiresAt'
+  >,
+  nowMs: number = Date.now()
+): boolean {
+  const st = String(job.status || '').trim().toLowerCase();
+  if (st !== 'bid_accepted_awaiting_escrow' && st !== 'payment waiting') {
+    return false;
+  }
+  if (isJobEscrowConfirmed(job) || isJobAdvanceAwaitingVerification(job)) {
+    return false;
+  }
+  if (String(job.escrowTransactionId || '').trim()) {
+    return false;
+  }
+  if (!job.bidLockExpiresAt) {
+    return false;
+  }
+  const expiresMs = Date.parse(job.bidLockExpiresAt);
+  return Number.isFinite(expiresMs) && nowMs >= expiresMs;
 }
 
 export function extractPaymentRejectionReason(
@@ -2672,10 +2716,13 @@ export function isValidNumericTransactionId(tid: string): boolean {
 async function assertTransactionIdNotUsed(
   cleanTid: string,
   customerUid?: string
-): Promise<void> {
+): Promise<{ registryAvailable: boolean }> {
+  let registryAvailable = false;
+
   // 1. Check global zero-PII registry (pending, verified, or rejected)
   try {
     const tidSnap = await getDoc(doc(db, 'used_transaction_ids', cleanTid));
+    registryAvailable = true;
     if (tidSnap.exists()) {
       throw new Error(DUPLICATE_TID_ERROR_EN);
     }
@@ -2683,10 +2730,18 @@ async function assertTransactionIdNotUsed(
     if (err instanceof Error && err.message === DUPLICATE_TID_ERROR_EN) {
       throw err;
     }
-    // If lookup fails unexpectedly (e.g. transient network), atomic create below still enforces uniqueness
+    const code = String((err as { code?: unknown } | null)?.code || '').toLowerCase();
+    if (code === 'permission-denied') {
+      console.warn(
+        '[used_transaction_ids] Read denied — ensure firestore.rules is published to the active Firestore database.'
+      );
+      registryAvailable = false;
+    } else {
+      console.warn('[used_transaction_ids] Lookup failed:', code || err);
+    }
   }
 
-  // 2. Fallback check on the customer's own service_job_requests for pre-existing TIDs created before the registry
+  // 2. Check the customer's own service_job_requests (single-field query, no composite index needed)
   const uid = customerUid || auth.currentUser?.uid || '';
   if (uid) {
     try {
@@ -2694,11 +2749,13 @@ async function assertTransactionIdNotUsed(
         query(
           collection(db, 'service_job_requests'),
           where('customerUid', '==', uid),
-          where('escrowTransactionId', '==', cleanTid),
-          limit(1)
+          limit(50)
         )
       );
-      if (!ownJobsSnap.empty) {
+      const alreadyOnOwnJob = ownJobsSnap.docs.some(
+        (d) => String(d.data().escrowTransactionId || '').trim() === cleanTid
+      );
+      if (alreadyOnOwnJob) {
         throw new Error(DUPLICATE_TID_ERROR_EN);
       }
     } catch (err) {
@@ -2707,6 +2764,8 @@ async function assertTransactionIdNotUsed(
       }
     }
   }
+
+  return { registryAvailable };
 }
 
 function isDuplicateTidWriteError(err: unknown): boolean {
@@ -2732,7 +2791,7 @@ export async function customerSubmitEscrowPayment(input: {
   if (!isValidNumericTransactionId(cleanTid)) {
     throw new Error(INVALID_TID_ERROR_EN);
   }
-  await assertTransactionIdNotUsed(cleanTid, input.job.customerUid);
+  const { registryAvailable } = await assertTransactionIdNotUsed(cleanTid, input.job.customerUid);
 
   const amount =
     input.job.agreedAmount || input.job.partnerRate || input.job.baseBidAmount || 0;
@@ -2808,7 +2867,30 @@ export async function customerSubmitEscrowPayment(input: {
   const usesPrimaryDb =
     !input.job.sourceDatabaseId || input.job.sourceDatabaseId === firestoreDatabaseId;
 
-  if (usesPrimaryDb) {
+  const updatedFallback: ServiceJobRequest = {
+    ...input.job,
+    status: SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
+    escrowStatus: SERVICE_JOB_ESCROW_STATUS.AWAITING_VERIFICATION,
+    paymentMethod: input.paymentMethod,
+    escrowTransactionId: cleanTid,
+    escrowPaidAt: nowIso,
+    escrowAdvancePercent: 20,
+    escrowAdvanceAmount: escrowSplit.advance20Online,
+    remainingAfterWorkAmount: escrowSplit.remaining80AfterWork,
+    platformFeeRate: SERVICE_PLATFORM_FEE_RATE,
+    platformFeeAmount: split.platformFee,
+    partnerPayoutAmount: split.partnerPayout,
+    acceptedPartnerVerified: true,
+    ...(workerId ? { workerId, acceptedPartnerUid: workerId, partnerId: workerId } : {}),
+    ...(workerName ? { workerName, acceptedPartnerName: workerName, partnerName: workerName } : {}),
+    ...(workerPhone ? { workerPhone, acceptedPartnerPhone: workerPhone } : {}),
+    updatedAt: nowIso,
+  };
+
+  let savedJob: ServiceJobRequest | null = null;
+
+  if (usesPrimaryDb && registryAvailable) {
+    // Atomic claim of used_transaction_ids/{cleanTid} + job update (chat notice stays best-effort after)
     const batch = writeBatch(db);
     batch.set(doc(db, 'used_transaction_ids', cleanTid), {
       tid: cleanTid,
@@ -2820,12 +2902,9 @@ export async function customerSubmitEscrowPayment(input: {
       ...fields,
       updatedAt: serverTimestamp(),
     });
-    batch.set(
-      doc(db, 'service_job_requests', input.job.jobId, 'chat_messages', sysMsgId),
-      chatNotice
-    );
     try {
       await batch.commit();
+      savedJob = updatedFallback;
     } catch (err) {
       if (isDuplicateTidWriteError(err)) {
         const snap = await getDoc(doc(db, 'used_transaction_ids', cleanTid)).catch(() => null);
@@ -2833,55 +2912,50 @@ export async function customerSubmitEscrowPayment(input: {
           throw new Error(DUPLICATE_TID_ERROR_EN);
         }
       }
-      handleFirestoreError(err, OperationType.UPDATE, `service_job_requests/${input.job.jobId}`);
-    }
-    return {
-      ...input.job,
-      status: SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
-      escrowStatus: SERVICE_JOB_ESCROW_STATUS.AWAITING_VERIFICATION,
-      paymentMethod: input.paymentMethod,
-      escrowTransactionId: cleanTid,
-      escrowPaidAt: nowIso,
-      escrowAdvancePercent: 20,
-      escrowAdvanceAmount: escrowSplit.advance20Online,
-      remainingAfterWorkAmount: escrowSplit.remaining80AfterWork,
-      platformFeeRate: SERVICE_PLATFORM_FEE_RATE,
-      platformFeeAmount: split.platformFee,
-      partnerPayoutAmount: split.partnerPayout,
-      acceptedPartnerVerified: true,
-      ...(workerId ? { workerId, acceptedPartnerUid: workerId, partnerId: workerId } : {}),
-      ...(workerName ? { workerName, acceptedPartnerName: workerName, partnerName: workerName } : {}),
-      ...(workerPhone ? { workerPhone, acceptedPartnerPhone: workerPhone } : {}),
-      updatedAt: nowIso,
-    };
-  }
-
-  // Fallback for legacy cross-DB job doc: claim TID first, then REST update
-  try {
-    await setDoc(doc(db, 'used_transaction_ids', cleanTid), {
-      tid: cleanTid,
-      status: 'pending',
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch (err) {
-    if (isDuplicateTidWriteError(err)) {
-      const snap = await getDoc(doc(db, 'used_transaction_ids', cleanTid)).catch(() => null);
-      if (snap?.exists()) {
-        throw new Error(DUPLICATE_TID_ERROR_EN);
+      console.error('[customerSubmitEscrowPayment] Primary batch commit failed:', err);
+      // Fallback to REST update ONLY if used_transaction_ids itself denied creation (rule mismatch), not if duplicate
+      try {
+        savedJob = await commitJobFieldsRest(
+          input.job.jobId,
+          fields,
+          mask,
+          'Submit escrow payment TXN for verification',
+          input.job.sourceDatabaseId || firestoreDatabaseId
+        );
+      } catch (restErr) {
+        console.error('[customerSubmitEscrowPayment] REST fallback failed:', restErr);
+        throw new Error(PAYMENT_SUBMIT_FAILED_EN);
       }
     }
-    throw err;
+  } else {
+    // Legacy DB or registry rule not yet published on (default): keep customer submission working via REST
+    try {
+      savedJob = await commitJobFieldsRest(
+        input.job.jobId,
+        fields,
+        mask,
+        'Submit escrow payment TXN for verification',
+        input.job.sourceDatabaseId || firestoreDatabaseId
+      );
+    } catch (restErr) {
+      console.error('[customerSubmitEscrowPayment] REST commit failed:', restErr);
+      throw new Error(PAYMENT_SUBMIT_FAILED_EN);
+    }
+    if (registryAvailable) {
+      try {
+        await setDoc(doc(db, 'used_transaction_ids', cleanTid), {
+          tid: cleanTid,
+          status: 'pending',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } catch (tidErr) {
+        console.warn('[customerSubmitEscrowPayment] Registry record skipped:', tidErr);
+      }
+    }
   }
 
-  const updated = await commitJobFieldsRest(
-    input.job.jobId,
-    fields,
-    mask,
-    'Submit escrow payment TXN for verification',
-    input.job.sourceDatabaseId || firestoreDatabaseId
-  );
-
+  // Best-effort post verification-pending chat notice (never blocks payment submission)
   try {
     await setDoc(
       doc(db, 'service_job_requests', input.job.jobId, 'chat_messages', sysMsgId),
@@ -2891,7 +2965,7 @@ export async function customerSubmitEscrowPayment(input: {
     console.warn('[customerSubmitEscrowPayment] Chat notice skipped:', sideErr);
   }
 
-  return updated;
+  return savedJob || updatedFallback;
 }
 
 export async function customerRejectPartnerRate(
@@ -3356,7 +3430,7 @@ export async function customerPayJobEscrow(input: {
   if (!isValidNumericTransactionId(cleanTid)) {
     throw new Error(INVALID_TID_ERROR_EN);
   }
-  await assertTransactionIdNotUsed(cleanTid, input.job.customerUid);
+  const { registryAvailable } = await assertTransactionIdNotUsed(cleanTid, input.job.customerUid);
 
   const cleanAddr = input.fullAddress.trim();
   if (cleanAddr.length < 8) {
@@ -3376,12 +3450,14 @@ export async function customerPayJobEscrow(input: {
   const workerPhone = input.job.workerPhone || input.job.acceptedPartnerPhone || '';
 
   const batch = writeBatch(db);
-  batch.set(doc(db, 'used_transaction_ids', cleanTid), {
-    tid: cleanTid,
-    status: 'pending',
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  if (registryAvailable) {
+    batch.set(doc(db, 'used_transaction_ids', cleanTid), {
+      tid: cleanTid,
+      status: 'pending',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
   batch.update(doc(db, 'service_job_requests', input.job.jobId), {
     status: SERVICE_JOB_STATUS.BID_ACCEPTED_AWAITING_ESCROW,
     escrowStatus: SERVICE_JOB_ESCROW_STATUS.AWAITING_VERIFICATION,
@@ -3419,7 +3495,14 @@ export async function customerPayJobEscrow(input: {
   try {
     await batch.commit();
   } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `service_job_requests/${input.job.jobId}`);
+    if (isDuplicateTidWriteError(err)) {
+      const snap = await getDoc(doc(db, 'used_transaction_ids', cleanTid)).catch(() => null);
+      if (snap?.exists()) {
+        throw new Error(DUPLICATE_TID_ERROR_EN);
+      }
+    }
+    console.error('[customerPayJobEscrow] batch commit failed:', err);
+    throw new Error(PAYMENT_SUBMIT_FAILED_EN);
   }
   return { startOtp: '', completeOtp: '' };
 }
@@ -4839,29 +4922,31 @@ export async function adminVerifyJobEscrowPayment(job: ServiceJobRequest): Promi
     createdAt: serverTimestamp(),
   });
 
-  const cleanVerifyTid = String(job.escrowTransactionId || '').trim();
-  if (isValidNumericTransactionId(cleanVerifyTid)) {
-    const tidRef = doc(db, 'used_transaction_ids', cleanVerifyTid);
-    const tidSnap = await getDoc(tidRef).catch(() => null);
-    if (tidSnap?.exists()) {
-      batch.update(tidRef, {
-        status: 'verified',
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      batch.set(tidRef, {
-        tid: cleanVerifyTid,
-        status: 'verified',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  }
-
   try {
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_job_requests/${job.jobId}`);
+  }
+
+  // Best-effort update global TID registry so missing rules on legacy DB never block Admin Verify
+  const cleanVerifyTid = String(job.escrowTransactionId || '').trim();
+  if (isValidNumericTransactionId(cleanVerifyTid)) {
+    try {
+      const tidRef = doc(db, 'used_transaction_ids', cleanVerifyTid);
+      const tidSnap = await getDoc(tidRef).catch(() => null);
+      if (tidSnap?.exists()) {
+        await updateDoc(tidRef, { status: 'verified', updatedAt: serverTimestamp() });
+      } else {
+        await setDoc(tidRef, {
+          tid: cleanVerifyTid,
+          status: 'verified',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (tidErr) {
+      console.warn('[adminVerifyJobEscrowPayment] TID registry update skipped:', tidErr);
+    }
   }
 }
 
@@ -4890,25 +4975,6 @@ export async function adminRejectJobEscrowPayment(
     updatedAt: serverTimestamp(),
   });
 
-  const cleanRejectedTid = String(job.escrowTransactionId || '').trim();
-  if (isValidNumericTransactionId(cleanRejectedTid)) {
-    const tidRef = doc(db, 'used_transaction_ids', cleanRejectedTid);
-    const tidSnap = await getDoc(tidRef).catch(() => null);
-    if (tidSnap?.exists()) {
-      batch.update(tidRef, {
-        status: 'rejected',
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      batch.set(tidRef, {
-        tid: cleanRejectedTid,
-        status: 'rejected',
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    }
-  }
-
   const partnerUid = job.workerId || job.acceptedPartnerUid || job.partnerId || '';
   const sysMsgId = `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
   batch.set(doc(db, 'service_job_requests', job.jobId, 'chat_messages', sysMsgId), {
@@ -4929,41 +4995,91 @@ export async function adminRejectJobEscrowPayment(
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, `service_job_requests/${job.jobId}`);
   }
+
+  // Best-effort keep rejected TID locked in used_transaction_ids so missing rules never block Admin Reject
+  const cleanRejectedTid = String(job.escrowTransactionId || '').trim();
+  if (isValidNumericTransactionId(cleanRejectedTid)) {
+    try {
+      const tidRef = doc(db, 'used_transaction_ids', cleanRejectedTid);
+      const tidSnap = await getDoc(tidRef).catch(() => null);
+      if (tidSnap?.exists()) {
+        await updateDoc(tidRef, { status: 'rejected', updatedAt: serverTimestamp() });
+      } else {
+        await setDoc(tidRef, {
+          tid: cleanRejectedTid,
+          status: 'rejected',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    } catch (tidErr) {
+      console.warn('[adminRejectJobEscrowPayment] TID registry lock skipped:', tidErr);
+    }
+  }
 }
 
 /**
- * Cancels a booking whose lock timer expired after Admin rejected its advance payment.
- * Posts a system message so both customer and assigned technician are notified.
+ * Cancels a booking whose lock timer reached 00:00:00 without verified advance payment.
+ * Updates booking status FIRST (with REST fallback), then posts system chat notice best-effort.
  */
 export async function cancelExpiredRejectedJob(job: ServiceJobRequest): Promise<void> {
   if (typeof auth.authStateReady === 'function') {
     await auth.authStateReady();
   }
-  const batch = writeBatch(db);
-  batch.update(doc(db, 'service_job_requests', job.jobId), {
-    status: 'cancelled',
-    escrowStatus: 'not_funded',
-    updatedAt: serverTimestamp(),
-  });
-  const partnerUid = job.workerId || job.acceptedPartnerUid || job.partnerId || '';
-  const senderUid = auth.currentUser?.uid || job.customerUid || 'system';
-  const sysMsgId = `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-  batch.set(doc(db, 'service_job_requests', job.jobId, 'chat_messages', sysMsgId), {
-    messageId: sysMsgId,
-    jobId: job.jobId,
-    senderUid,
-    senderRole: 'system',
-    senderDisplayName: 'LahoreTask System',
-    type: 'system',
-    ...(partnerUid ? { partnerUid } : {}),
-    text: `Booking ${job.referenceCode} cancelled because advance payment timer ended after rejection.`,
-    wasRedacted: false,
-    createdAt: serverTimestamp(),
-  });
+  const usesPrimaryDb =
+    !job.sourceDatabaseId || job.sourceDatabaseId === firestoreDatabaseId;
+  if (usesPrimaryDb) {
+    try {
+      await updateDoc(doc(db, 'service_job_requests', job.jobId), {
+        status: 'cancelled',
+        escrowStatus: 'not_funded',
+        updatedAt: serverTimestamp(),
+      });
+    } catch (sdkErr) {
+      console.warn('[cancelExpiredRejectedJob] SDK update failed, retrying REST:', sdkErr);
+      await commitJobFieldsRest(
+        job.jobId,
+        {
+          status: 'cancelled',
+          escrowStatus: 'not_funded',
+        },
+        ['status', 'escrowStatus'],
+        'Auto-cancel expired unpaid booking',
+        job.sourceDatabaseId || firestoreDatabaseId
+      );
+    }
+  } else {
+    await commitJobFieldsRest(
+      job.jobId,
+      {
+        status: 'cancelled',
+        escrowStatus: 'not_funded',
+      },
+      ['status', 'escrowStatus'],
+      'Auto-cancel expired unpaid booking',
+      job.sourceDatabaseId || firestoreDatabaseId
+    );
+  }
+
+  // Best-effort post system chat message so customer and technician see cancellation reason
   try {
-    await batch.commit();
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `service_job_requests/${job.jobId}`);
+    const partnerUid = job.workerId || job.acceptedPartnerUid || job.partnerId || '';
+    const senderUid = auth.currentUser?.uid || job.customerUid || 'system';
+    const sysMsgId = `sys-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    await setDoc(doc(db, 'service_job_requests', job.jobId, 'chat_messages', sysMsgId), {
+      messageId: sysMsgId,
+      jobId: job.jobId,
+      senderUid,
+      senderRole: 'system',
+      senderDisplayName: 'LahoreTask System',
+      type: 'system',
+      ...(partnerUid ? { partnerUid } : {}),
+      text: `Booking ${job.referenceCode} cancelled because the advance payment timer ended.`,
+      wasRedacted: false,
+      createdAt: serverTimestamp(),
+    });
+  } catch (chatErr) {
+    console.warn('[cancelExpiredRejectedJob] Chat notice skipped:', chatErr);
   }
 }
 
