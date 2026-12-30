@@ -48,6 +48,10 @@ import {
   savePartnerAckReleasedIds,
 } from './PartnerPaymentClearBanner';
 import { VerifiedBadge } from './VerifiedBadge';
+import {
+  buildWorkerActionBanner,
+  chooseSmartWorkerDefaultTab,
+} from '../utils/workerJobsUi';
 
 interface WorkerDashboardProps {
   currentUser: UserProfile;
@@ -178,12 +182,23 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         return s.includes('rental') || s.includes('wedding');
       })()
   );
-  const [partnerTab, setPartnerTab] = useState<PartnerTabMode>('new_tasks');
+  const [partnerTab, setPartnerTab] = useState<PartnerTabMode>('my_jobs');
+  const hasUserSelectedTabRef = useRef(false);
+  const [focusConfirmedJob, setFocusConfirmedJob] = useState<{
+    jobId: string;
+    nonce: number;
+  } | null>(null);
+  const [highlightedFixedBookingId, setHighlightedFixedBookingId] = useState<string | null>(null);
   const [releasedJobs, setReleasedJobs] = useState<ServiceJobRequest[]>([]);
   const [ackReleasedIds, setAckReleasedIds] = useState<string[]>(() =>
     readPartnerAckReleasedIds(currentUser.id)
   );
   const [showNotifications, setShowNotifications] = useState(false);
+
+  const selectPartnerTab = useCallback((tab: PartnerTabMode) => {
+    hasUserSelectedTabRef.current = true;
+    setPartnerTab(tab);
+  }, []);
 
   useEffect(() => {
     setAckReleasedIds(readPartnerAckReleasedIds(currentUser.id));
@@ -212,7 +227,10 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
     acceptedJobs: 0,
     activeConfirmedCount: 0,
     completedConfirmedCount: 0,
+    confirmedNeedsStartOtpCount: 0,
+    activeConfirmedJobs: [],
     pendingVerificationCount: 0,
+    unreadChatCount: 0,
     activeConfirmedPayoutRs: 0,
     completedConfirmedPayoutRs: 0,
     completedConfirmedFeeRs: 0,
@@ -229,23 +247,6 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [expandedBookingIds, setExpandedBookingIds] = useState<Record<string, boolean>>({});
-
-  const handlePartnerHome = useCallback(() => {
-    setPartnerTab('new_tasks');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
-
-  const lastHandledHomeSignalRef = useRef(homeSignal);
-  useEffect(() => {
-    if (homeSignal && homeSignal !== lastHandledHomeSignalRef.current) {
-      lastHandledHomeSignalRef.current = homeSignal;
-      if (isAuthorized) {
-        handlePartnerHome();
-      } else {
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-      }
-    }
-  }, [homeSignal, isAuthorized, handlePartnerHome]);
 
   const handleCountsChange = useCallback((counts: PartnerPanelCounts) => {
     if (counts.releasedJobs) {
@@ -267,7 +268,10 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
         prev.acceptedJobs === counts.acceptedJobs &&
         prev.activeConfirmedCount === counts.activeConfirmedCount &&
         prev.completedConfirmedCount === counts.completedConfirmedCount &&
+        (prev.confirmedNeedsStartOtpCount || 0) === (counts.confirmedNeedsStartOtpCount || 0) &&
+        prev.activeConfirmedJobs === counts.activeConfirmedJobs &&
         (prev.pendingVerificationCount || 0) === (counts.pendingVerificationCount || 0) &&
+        (prev.unreadChatCount || 0) === (counts.unreadChatCount || 0) &&
         prev.activeConfirmedPayoutRs === counts.activeConfirmedPayoutRs &&
         prev.completedConfirmedPayoutRs === counts.completedConfirmedPayoutRs &&
         prev.completedConfirmedFeeRs === counts.completedConfirmedFeeRs &&
@@ -343,6 +347,90 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
 
   const unifiedActiveCount = activeJobs.length + tabCounts.activeConfirmedCount;
   const unifiedCompletedCount = completedJobs.length + tabCounts.completedConfirmedCount;
+  const confirmedActionNeededCount =
+    (tabCounts.confirmedNeedsStartOtpCount || 0) + activeJobs.length;
+
+  const smartDefaultTab = useMemo(
+    () =>
+      chooseSmartWorkerDefaultTab({
+        confirmedJobs: tabCounts.activeConfirmedJobs || [],
+        fixedActiveBookings: activeJobs,
+        newPendingCount: tabCounts.newTasks,
+      }),
+    [tabCounts.activeConfirmedJobs, activeJobs, tabCounts.newTasks]
+  );
+
+  // Auto-select smart default tab until the worker manually taps a tab
+  useEffect(() => {
+    if (!isAuthorized || hasUserSelectedTabRef.current) return;
+    const confirmedHasPriority =
+      (!tabCounts.isAcceptedLoading && (tabCounts.confirmedNeedsStartOtpCount || 0) > 0) ||
+      (!isLoading && activeJobs.length > 0);
+    if (confirmedHasPriority) {
+      setPartnerTab('my_jobs');
+      return;
+    }
+    if (!tabCounts.isLoading && !tabCounts.isAcceptedLoading && !isLoading) {
+      setPartnerTab(smartDefaultTab);
+    }
+  }, [
+    isAuthorized,
+    tabCounts.isLoading,
+    tabCounts.isAcceptedLoading,
+    tabCounts.confirmedNeedsStartOtpCount,
+    isLoading,
+    activeJobs.length,
+    smartDefaultTab,
+  ]);
+
+  const handlePartnerHome = useCallback(() => {
+    hasUserSelectedTabRef.current = false;
+    setPartnerTab(smartDefaultTab);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [smartDefaultTab]);
+
+  const lastHandledHomeSignalRef = useRef(homeSignal);
+  useEffect(() => {
+    if (homeSignal && homeSignal !== lastHandledHomeSignalRef.current) {
+      lastHandledHomeSignalRef.current = homeSignal;
+      if (isAuthorized) {
+        handlePartnerHome();
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }
+  }, [homeSignal, isAuthorized, handlePartnerHome]);
+
+  const workerActionBanner = useMemo(
+    () =>
+      buildWorkerActionBanner({
+        confirmedServiceJobs: tabCounts.activeConfirmedJobs || [],
+        fixedActiveBookings: activeJobs,
+        language,
+      }),
+    [tabCounts.activeConfirmedJobs, activeJobs, language]
+  );
+
+  const handleOpenBannerJob = useCallback(() => {
+    if (!workerActionBanner) return;
+    selectPartnerTab('my_jobs');
+    if (workerActionBanner.source === 'service') {
+      setFocusConfirmedJob({ jobId: workerActionBanner.jobId, nonce: Date.now() });
+      return;
+    }
+    const targetId = workerActionBanner.jobId;
+    setExpandedBookingIds((prev) => ({ ...prev, [targetId]: true }));
+    setHighlightedFixedBookingId(targetId);
+    window.setTimeout(() => {
+      const el = document.getElementById(`worker-fixed-booking-${targetId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 90);
+    window.setTimeout(() => {
+      setHighlightedFixedBookingId((curr) => (curr === targetId ? null : curr));
+    }, 2800);
+  }, [workerActionBanner, selectPartnerTab]);
 
   const workerEarningsSummary = useMemo(() => {
     const completedWorkerTotal =
@@ -604,10 +692,37 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
             language={language}
             onAcknowledge={handleAckReleasedJob}
             onViewCompleted={() => {
-              setPartnerTab('completed');
+              selectPartnerTab('completed');
               window.scrollTo({ top: 0, behavior: 'smooth' });
             }}
           />
+        )}
+
+        {/* Clear Action Banner — shown ONLY when worker has confirmed active jobs needing action */}
+        {workerActionBanner && (
+          <div
+            role="region"
+            aria-label={isUr ? 'Ahem Kaam' : 'Confirmed job action banner'}
+            data-testid="worker-top-action-banner"
+            className="rounded-2xl bg-gradient-to-r from-emerald-950/90 via-[#0F1B17] to-[#121622] border border-emerald-400/60 px-3.5 py-3 sm:px-4 sm:py-3.5 flex items-center justify-between gap-3 shadow-[0_10px_28px_rgba(16,185,129,0.16)]"
+          >
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-xl bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-4 h-4 text-emerald-300" />
+              </div>
+              <p className="text-xs sm:text-sm font-bold text-white leading-snug break-words">
+                {workerActionBanner.message}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenBannerJob}
+              data-testid="worker-action-banner-view-btn"
+              className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-[#06130E] text-xs font-extrabold shrink-0 cursor-pointer transition-colors"
+            >
+              {workerActionBanner.actionLabel}
+            </button>
+          </div>
         )}
 
         {/* Partner Earnings Summary Card — ALWAYS visible immediately on open */}
@@ -642,7 +757,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           <div className="grid grid-cols-3 gap-2 sm:gap-3">
             <button
               type="button"
-              onClick={() => setPartnerTab('completed')}
+              onClick={() => selectPartnerTab('completed')}
               className="text-left rounded-xl bg-[#131620] hover:bg-[#1A1F2E] border border-[#D4AF37]/25 p-2.5 sm:p-3.5 cursor-pointer transition-colors"
             >
               <span className="block text-[11px] sm:text-xs font-bold text-slate-300 leading-tight">
@@ -680,7 +795,7 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           language={language}
           onClose={() => setShowNotifications(false)}
           onOpenCompleted={() => {
-            setPartnerTab('completed');
+            selectPartnerTab('completed');
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
         />
@@ -690,8 +805,9 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           <div className="grid grid-cols-4 gap-1 sm:gap-1.5 w-full sm:flex-1 p-1 bg-[#131620] border border-[#D4AF37]/25 rounded-xl">
             <button
               type="button"
-              onClick={() => setPartnerTab('new_tasks')}
-              className={`min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
+              onClick={() => selectPartnerTab('new_tasks')}
+              data-testid="worker-tab-pending"
+              className={`relative min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'new_tasks'
                   ? 'bg-[#D4AF37] text-[#06070A]'
                   : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
@@ -705,10 +821,16 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   {tabCounts.newTasks}
                 </span>
               )}
+              {!tabCounts.isLoading && tabCounts.newTasks > 0 && partnerTab !== 'new_tasks' && (
+                <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-amber-500 text-[#09090B] text-[9px] font-extrabold leading-none tabular-nums shadow">
+                  {tabCounts.newTasks}
+                </span>
+              )}
             </button>
             <button
               type="button"
-              onClick={() => setPartnerTab('my_bids')}
+              onClick={() => selectPartnerTab('my_bids')}
+              data-testid="worker-tab-rate-sent"
               className={`min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'my_bids'
                   ? 'bg-[#D4AF37] text-[#06070A]'
@@ -726,7 +848,8 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setPartnerTab('my_jobs')}
+              onClick={() => selectPartnerTab('my_jobs')}
+              data-testid="worker-tab-confirmed"
               className={`relative min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'my_jobs'
                   ? 'bg-[#D4AF37] text-[#06070A]'
@@ -741,15 +864,19 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   {unifiedActiveCount}
                 </span>
               )}
-              {tabCounts.newlyConfirmedCount > 0 && (
-                <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-extrabold leading-none">
+              {tabCounts.newlyConfirmedCount > 0 ? (
+                <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-extrabold leading-none tabular-nums shadow">
                   +{tabCounts.newlyConfirmedCount}
                 </span>
-              )}
+              ) : confirmedActionNeededCount > 0 && partnerTab !== 'my_jobs' ? (
+                <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-emerald-500 text-[#06130E] text-[9px] font-extrabold leading-none tabular-nums shadow">
+                  {confirmedActionNeededCount}
+                </span>
+              ) : null}
             </button>
             <button
               type="button"
-              onClick={() => setPartnerTab('completed')}
+              onClick={() => selectPartnerTab('completed')}
               data-testid="partner-completed-tab"
               className={`min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
                 partnerTab === 'completed'
@@ -824,7 +951,10 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
           language={language}
           activeTab={partnerTab}
           statusFilter={isCompletedTab ? 'Completed' : 'Active'}
-          onOpenMyJobs={() => setPartnerTab('my_jobs')}
+          activeFixedCount={activeJobs.length}
+          focusConfirmedJob={focusConfirmedJob}
+          onOpenMyJobs={() => selectPartnerTab('my_jobs')}
+          onOpenNewTasks={() => selectPartnerTab('new_tasks')}
           onCountsChange={handleCountsChange}
           onExitToCustomerApp={onExitToCustomerApp}
           isFirestoreApproved={isFirestoreApproved}
@@ -893,7 +1023,12 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
               return (
                 <article
                   key={job.id}
-                  className="bg-[#0B0D13] rounded-2xl border border-[#D4AF37]/25 p-3.5 sm:p-4 space-y-2.5"
+                  id={`worker-fixed-booking-${job.id}`}
+                  className={`bg-[#0B0D13] rounded-2xl p-3.5 sm:p-4 space-y-2.5 transition-all ${
+                    highlightedFixedBookingId === job.id
+                      ? 'border-2 border-[#D4AF37] ring-2 ring-emerald-400/50'
+                      : 'border border-[#D4AF37]/25'
+                  }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signOut } from 'firebase/auth';
 import { CheckCircle2, Loader2 } from 'lucide-react';
 import { AdminDashboard } from './components/AdminDashboard';
@@ -8,6 +8,7 @@ import { BookingsView } from './components/BookingsView';
 import { BrandLogo } from './components/BrandLogo';
 import { CompleteYourProfileScreen } from './components/CompleteYourProfileScreen';
 import { CustomerActionRequiredCard } from './components/CustomerActionRequiredCard';
+import { FloatingToastBanner, FloatingToastPayload } from './components/FloatingToastBanner';
 import {
   getPartnerReleasedJobs,
   PartnerPaymentClearBanner,
@@ -97,6 +98,7 @@ import {
   customerCancelOpenJob,
   customerDeleteOpenJob,
   fetchCustomerServiceJobsFromServer,
+  isJobEscrowConfirmed,
   subscribeAllServiceJobsForAdmin,
   subscribeCustomerServiceJobs,
   subscribeJobChatUnreadSummary,
@@ -120,6 +122,7 @@ import {
 } from './types';
 import {
   hasSubmittedPartnerDocuments,
+  isRateSentStatus,
   isWorkerProfileApproved,
   ServiceJobRequest,
 } from './types/jobs';
@@ -144,6 +147,9 @@ import {
 } from './utils/customerActionRequired';
 import { isJobTimeExpired } from './utils/handymanAutoDetect';
 import { getStoredLanguage, saveStoredLanguage } from './utils/i18n';
+import { parseTimeMs } from './utils/bookingSorting';
+import { hasSeenToastEvent, markToastEventSeen } from './utils/oneTimeToast';
+import { computeWorkerNavActionCount } from './utils/workerJobsUi';
 
 function isHashAdmin(): boolean {
   const hash = window.location.hash.toLowerCase();
@@ -378,6 +384,8 @@ export default function App() {
   const suppressWorkerAlertUntilRef = useRef<number>(0);
 
   const [queryErrorToast, setQueryErrorToast] = useState<string>('');
+  const [customerToast, setCustomerToast] = useState<FloatingToastPayload | null>(null);
+  const dismissCustomerToast = useCallback(() => setCustomerToast(null), []);
   const queryErrorToastTimerRef = useRef<number | null>(null);
   const showQueryErrorToast = (message: string) => {
     setQueryErrorToast(message);
@@ -2217,6 +2225,263 @@ export default function App() {
     return null;
   };
 
+  // One-time customer floating toast notifications (placed before all early returns to preserve Hook order)
+  useEffect(() => {
+    if (!authReady || !uid || isAdminRoute || isWorkerRoute || isRentalPartnerRoute) return;
+    if (bookingsLoading && handymanJobsLoading) return;
+
+    const isUr = language === 'ur';
+    const recentCutoffMs = Date.now() - 12 * 60 * 60 * 1000;
+    const allCompletedKeysToSeed: string[] = [];
+    const candidateEvents: Array<{
+      key: string;
+      toast: FloatingToastPayload;
+      sortMs: number;
+    }> = [];
+
+    const openBookingFromToast = (
+      source: 'service_job' | 'booking',
+      targetId: string,
+      targetModal: 'details' | 'otp' | 'chat_offers' | 'rate'
+    ) => {
+      setIsPrivacyOpen(false);
+      writeStoredActiveCategoryId(null);
+      setSelectedCategoryId(null);
+      setBookingDeepLinkAction({
+        nonce: Date.now(),
+        source,
+        targetId,
+        targetModal,
+      });
+      setActiveTab('bookings');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    handymanJobs.forEach((job) => {
+      const st = String(job.status || '').trim().toLowerCase();
+      if (st === 'cancelled' || st === 'disputed') return;
+      const ref = job.referenceCode || job.jobId;
+      const title = (job.issueTitle || job.subCategoryTitle || 'Service').trim();
+      const activityMs = parseTimeMs(
+        job.updatedAt || job.releasedAt || job.completeOtpVerifiedAt || job.startOtpVerifiedAt || job.createdAt
+      );
+
+      // 1. Booking confirmed / payment verified (not yet started/completed)
+      if (
+        isJobEscrowConfirmed(job) &&
+        st !== 'in_progress' &&
+        st !== 'completed_awaiting_release' &&
+        st !== 'released' &&
+        st !== 'completed'
+      ) {
+        const key = `c:confirmed:${job.jobId}`;
+        if (!hasSeenToastEvent(uid, key)) {
+          candidateEvents.push({
+            key,
+            sortMs: activityMs,
+            toast: {
+              id: key,
+              tone: 'emerald',
+              title: isUr ? 'Booking Confirm' : 'Booking Confirmed',
+              message: isUr
+                ? `${ref} payment verify ho gayi — aapki booking confirm hai!`
+                : `Payment verified! Booking ${ref} (${title}) is confirmed.`,
+              actionLabel: isUr ? 'Dekhein' : 'View',
+              onAction: () => openBookingFromToast('service_job', job.jobId, 'details'),
+            },
+          });
+        }
+      }
+
+      // 2. Worker started work
+      if (st === 'in_progress') {
+        const key = `c:started:${job.jobId}`;
+        if (!hasSeenToastEvent(uid, key)) {
+          if (activityMs === 0 || activityMs >= recentCutoffMs) {
+            const partnerName = job.acceptedPartnerName || job.workerName || (isUr ? 'Partner' : 'Worker');
+            candidateEvents.push({
+              key,
+              sortMs: activityMs,
+              toast: {
+                id: key,
+                tone: 'sky',
+                title: isUr ? 'Kaam Shuru' : 'Work Started',
+                message: isUr
+                  ? `${partnerName} ne ${ref} par kaam shuru kar diya hai.`
+                  : `${partnerName} started work on ${ref}.`,
+                actionLabel: isUr ? 'Dekhein' : 'View',
+                onAction: () => openBookingFromToast('service_job', job.jobId, 'details'),
+              },
+            });
+          } else {
+            allCompletedKeysToSeed.push(key);
+          }
+        }
+      }
+
+      // 3. Worker completed work
+      if (st === 'completed_awaiting_release' || st === 'released' || st === 'completed') {
+        const key = `c:completed:${job.jobId}`;
+        if (!hasSeenToastEvent(uid, key)) {
+          if (activityMs === 0 || activityMs >= recentCutoffMs) {
+            candidateEvents.push({
+              key,
+              sortMs: activityMs,
+              toast: {
+                id: key,
+                tone: 'emerald',
+                title: isUr ? 'Kaam Mukammal' : 'Job Completed',
+                message: isUr
+                  ? `${ref} kaam mukammal ho gaya hai!`
+                  : `Work completed on ${ref} (${title}).`,
+                actionLabel: isUr ? 'Dekhein' : 'View',
+                onAction: () => openBookingFromToast('service_job', job.jobId, 'details'),
+              },
+            });
+          } else {
+            allCompletedKeysToSeed.push(key);
+          }
+        }
+      }
+
+      // 4. New offer received on open pending job
+      const isPendingOfferable =
+        !isJobEscrowConfirmed(job) &&
+        st !== 'bid_accepted_awaiting_escrow' &&
+        st !== 'payment_waiting' &&
+        st !== 'in_progress' &&
+        st !== 'completed_awaiting_release' &&
+        st !== 'released' &&
+        st !== 'completed' &&
+        !isJobTimeExpired(job);
+      if (isPendingOfferable) {
+        const offerCount = Math.max(
+          pendingChatOffersByJob[job.jobId] || 0,
+          job.bidsCount || 0,
+          isRateSentStatus(job.status) ? 1 : 0
+        );
+        if (offerCount > 0) {
+          const key = `c:offer:${job.jobId}:${offerCount}`;
+          if (!hasSeenToastEvent(uid, key)) {
+            candidateEvents.push({
+              key,
+              sortMs: activityMs,
+              toast: {
+                id: key,
+                tone: 'gold',
+                title: isUr ? 'Nayi Offer Aayi' : 'New Offer Received',
+                message: isUr
+                  ? `${ref} (${title}) ke liye ${offerCount} offer aayi hai.`
+                  : `New offer received on ${ref} (${title}).`,
+                actionLabel: isUr ? 'Offer Dekhein' : 'View Offer',
+                onAction: () => openBookingFromToast('service_job', job.jobId, 'chat_offers'),
+              },
+            });
+          }
+        }
+      }
+    });
+
+    bookings.forEach((b) => {
+      if (b.status === 'Cancelled') return;
+      const ref = b.referenceCode || b.id;
+      const activityMs = parseTimeMs(b.workerUpdatedAt || b.createdAt);
+
+      if (b.status === 'Upcoming' && b.paymentStatus === 'Paid' && (!b.workerProgress || b.workerProgress === 'Pending')) {
+        const key = `c:booking_confirmed:${b.id}`;
+        if (!hasSeenToastEvent(uid, key)) {
+          candidateEvents.push({
+            key,
+            sortMs: activityMs,
+            toast: {
+              id: key,
+              tone: 'emerald',
+              title: isUr ? 'Booking Confirm' : 'Booking Confirmed',
+              message: isUr
+                ? `${ref} (${b.serviceName}) confirm ho gayi hai.`
+                : `Booking ${ref} (${b.serviceName}) is confirmed.`,
+              actionLabel: isUr ? 'Dekhein' : 'View',
+              onAction: () => openBookingFromToast('booking', b.id, 'details'),
+            },
+          });
+        }
+      }
+
+      if (b.status === 'Upcoming' && b.workerProgress === 'Started Work') {
+        const key = `c:b_started:${b.id}`;
+        if (!hasSeenToastEvent(uid, key)) {
+          if (activityMs === 0 || activityMs >= recentCutoffMs) {
+            candidateEvents.push({
+              key,
+              sortMs: activityMs,
+              toast: {
+                id: key,
+                tone: 'sky',
+                title: isUr ? 'Kaam Shuru' : 'Work Started',
+                message: isUr
+                  ? `${ref} par worker ne kaam shuru kar diya hai.`
+                  : `Worker started work on ${ref}.`,
+                actionLabel: isUr ? 'Dekhein' : 'View',
+                onAction: () => openBookingFromToast('booking', b.id, 'details'),
+              },
+            });
+          } else {
+            allCompletedKeysToSeed.push(key);
+          }
+        }
+      }
+
+      if (b.workerProgress === 'Job Completed' || b.status === 'Completed') {
+        const key = `c:b_completed:${b.id}`;
+        if (!hasSeenToastEvent(uid, key)) {
+          if (activityMs === 0 || activityMs >= recentCutoffMs) {
+            candidateEvents.push({
+              key,
+              sortMs: activityMs,
+              toast: {
+                id: key,
+                tone: 'emerald',
+                title: isUr ? 'Kaam Mukammal' : 'Job Completed',
+                message: isUr
+                  ? `${ref} (${b.serviceName}) mukammal ho gayi hai!`
+                  : `${ref} (${b.serviceName}) has been completed!`,
+                actionLabel: isUr ? 'Dekhein' : 'View',
+                onAction: () => openBookingFromToast('booking', b.id, 'details'),
+              },
+            });
+          } else {
+            allCompletedKeysToSeed.push(key);
+          }
+        }
+      }
+    });
+
+    if (allCompletedKeysToSeed.length > 0) {
+      markToastEventSeen(uid, allCompletedKeysToSeed);
+    }
+
+    if (candidateEvents.length > 0) {
+      candidateEvents.sort((a, b) => b.sortMs - a.sortMs);
+      markToastEventSeen(
+        uid,
+        candidateEvents.map((e) => e.key)
+      );
+      setCustomerToast(candidateEvents[0].toast);
+    }
+  }, [
+    authReady,
+    uid,
+    isAdminRoute,
+    isWorkerRoute,
+    isRentalPartnerRoute,
+    bookingsLoading,
+    handymanJobsLoading,
+    handymanJobs,
+    bookings,
+    pendingChatOffersByJob,
+    language,
+  ]);
+
   const activeSystemError = (!isFirebaseConfigured && firebaseConfigError) || firestoreBannerError;
   const globalSystemErrorBanner = activeSystemError ? (
     <div
@@ -2651,6 +2916,20 @@ export default function App() {
                 !isJobTimeExpired(j)
             ).length
           }
+          workerActionCount={
+            user && (isVerifiedWorkerDoc || isAdmin)
+              ? computeWorkerNavActionCount({
+                  partnerAcceptedJobs,
+                  workerBookings,
+                  workerMatchCtx: {
+                    uid: user.id,
+                    phone: workerProfile?.phone || user.phone,
+                    name: workerProfile?.name || user.fullName,
+                    email: user.email,
+                  },
+                })
+              : 0
+          }
         />
         {globalAlertPopup}
       </>
@@ -2818,6 +3097,20 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const workerActionCount =
+    user && (isVerifiedWorkerDoc || isAdmin)
+      ? computeWorkerNavActionCount({
+          partnerAcceptedJobs,
+          workerBookings,
+          workerMatchCtx: {
+            uid: user.id,
+            phone: workerProfile?.phone || user.phone,
+            name: workerProfile?.name || user.fullName,
+            email: user.email,
+          },
+        })
+      : 0;
+
   const selectedCategoryObj = selectedCategoryId
     ? SERVICE_CATEGORIES.find((c) => c.id === selectedCategoryId) || null
     : null;
@@ -2852,6 +3145,7 @@ export default function App() {
         upcomingCount={upcomingCount}
         actionRequiredCount={actionRequiredCount}
         newOffersCount={newOffersCount}
+        workerActionCount={workerActionCount}
         isPartner={isPartnerForNav}
         onOpenPartnerJobs={isPartnerForNav ? enterWorkerRoute : undefined}
       />
@@ -3129,6 +3423,7 @@ export default function App() {
         upcomingCount={upcomingCount}
         actionRequiredCount={actionRequiredCount}
         newOffersCount={newOffersCount}
+        workerActionCount={workerActionCount}
       />
 
       {user && bookingModal.isOpen && (
@@ -3212,6 +3507,11 @@ export default function App() {
       )}
 
       <OfflineIndicator language={language} />
+      <FloatingToastBanner
+        toast={customerToast}
+        onDismiss={dismissCustomerToast}
+        language={language}
+      />
       {globalAlertPopup}
       {queryErrorToastNode}
     </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -104,6 +104,12 @@ import {
   compareWorkerConfirmedUpcomingJobs,
   parseTimeMs,
 } from '../../utils/bookingSorting';
+import { FloatingToastBanner, FloatingToastPayload } from '../FloatingToastBanner';
+import { hasSeenToastEvent, markToastEventSeen } from '../../utils/oneTimeToast';
+import {
+  doesServiceJobNeedStartOtp,
+  getActiveConfirmedServiceJobs,
+} from '../../utils/workerJobsUi';
 
 export type PartnerTabMode = 'new_tasks' | 'my_bids' | 'my_jobs' | 'completed';
 
@@ -113,7 +119,10 @@ export interface PartnerPanelCounts {
   acceptedJobs: number;
   activeConfirmedCount: number;
   completedConfirmedCount: number;
+  confirmedNeedsStartOtpCount?: number;
+  activeConfirmedJobs?: ServiceJobRequest[];
   pendingVerificationCount?: number;
+  unreadChatCount?: number;
   activeConfirmedPayoutRs: number;
   completedConfirmedPayoutRs: number;
   completedConfirmedFeeRs: number;
@@ -130,8 +139,11 @@ interface PartnerBiddingJobsPanelProps {
   language: LanguageMode;
   activeTab: PartnerTabMode;
   statusFilter?: 'Active' | 'Completed';
+  activeFixedCount?: number;
+  focusConfirmedJob?: { jobId: string; nonce: number } | null;
   onCountsChange?: (counts: PartnerPanelCounts) => void;
   onOpenMyJobs?: () => void;
+  onOpenNewTasks?: () => void;
   onExitToCustomerApp?: () => void;
   isFirestoreApproved?: boolean;
   onRefreshApproval?: () => Promise<boolean>;
@@ -144,8 +156,11 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   language,
   activeTab,
   statusFilter,
+  activeFixedCount = 0,
+  focusConfirmedJob = null,
   onCountsChange,
   onOpenMyJobs,
+  onOpenNewTasks,
   onExitToCustomerApp,
   isFirestoreApproved = true,
   onRefreshApproval,
@@ -191,7 +206,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [pendingBeforePreviewByJob, setPendingBeforePreviewByJob] = useState<Record<string, string>>({});
   const [pendingAfterPreviewByJob, setPendingAfterPreviewByJob] = useState<Record<string, string>>({});
   const [checkingApproval, setCheckingApproval] = useState(false);
-  const [toastAlert, setToastAlert] = useState<string | null>(null);
+  const [floatingToast, setFloatingToast] = useState<FloatingToastPayload | null>(null);
+  const [highlightedConfirmedJobId, setHighlightedConfirmedJobId] = useState<string | null>(null);
   const [newlyConfirmedCount, setNewlyConfirmedCount] = useState(0);
   const [carWashAcceptErrorByJob, setCarWashAcceptErrorByJob] = useState<Record<string, string>>({});
   const [carWashAcceptingId, setCarWashAcceptingId] = useState<string | null>(null);
@@ -202,6 +218,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const [expandedJobIds, setExpandedJobIds] = useState<Record<string, boolean>>({});
   const pushedDetailKeysRef = useRef<Set<string>>(new Set());
   const previewUrlsRef = useRef<string[]>([]);
+  const dismissFloatingToast = useCallback(() => setFloatingToast(null), []);
 
   useEffect(() => {
     setLocalSpecialtyOverride(null);
@@ -227,6 +244,27 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
   const onCountsChangeRef = useRef(onCountsChange);
   onCountsChangeRef.current = onCountsChange;
   const [timeTick, setTimeTick] = useState(0);
+
+  // Focus & expand a confirmed job when clicked from the top action banner
+  useEffect(() => {
+    if (!focusConfirmedJob?.jobId || activeTab !== 'my_jobs') return;
+    const targetId = focusConfirmedJob.jobId;
+    setExpandedJobIds((prev) => ({ ...prev, [`conf-${targetId}`]: true }));
+    setHighlightedConfirmedJobId(targetId);
+    const scrollTimer = window.setTimeout(() => {
+      const el = document.getElementById(`partner-confirmed-job-${targetId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }, 90);
+    const highlightTimer = window.setTimeout(() => {
+      setHighlightedConfirmedJobId((curr) => (curr === targetId ? null : curr));
+    }, 2800);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(highlightTimer);
+    };
+  }, [focusConfirmedJob, activeTab]);
 
   // Clean up local object URL previews on unmount
   useEffect(() => {
@@ -535,13 +573,76 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     }
   }, [activeTab, newlyConfirmedCount]);
 
-  // Notify partner only when Admin verifies escrow payment (held_in_escrow / escrow_confirmed)
+  // One-time toast when offer is accepted (awaiting customer advance)
+  useEffect(() => {
+    if (!partnerUid || pendingVerificationJobsList.length === 0) return;
+    const unseen = pendingVerificationJobsList.filter(
+      (j) => !hasSeenToastEvent(partnerUid, `w:offer_accepted:${j.jobId}`)
+    );
+    if (unseen.length === 0) return;
+    markToastEventSeen(
+      partnerUid,
+      pendingVerificationJobsList.map((j) => `w:offer_accepted:${j.jobId}`)
+    );
+    const latest = unseen[0];
+    setFloatingToast({
+      id: `w:offer_accepted:${latest.jobId}`,
+      tone: 'gold',
+      title: isUr ? 'Offer Qabool Ho Gayi' : 'Offer Accepted',
+      message: isUr
+        ? `${latest.referenceCode} par customer ne offer accept kar li — advance payment verify ho rahi hai.`
+        : `Customer accepted your offer on ${latest.referenceCode}. Awaiting advance verification.`,
+      actionLabel: isUr ? 'Dekhein' : 'View',
+      onAction: onOpenMyJobs,
+    });
+  }, [partnerUid, pendingVerificationJobsList, isUr, onOpenMyJobs]);
+
+  // Notify partner once when Admin verifies escrow payment (held_in_escrow / escrow_confirmed)
   useEffect(() => {
     const confirmedNow = myAcceptedJobsList.filter(
       (j) =>
         j.escrowStatus === 'held_in_escrow' ||
         j.status === 'escrow_confirmed'
     );
+    const activeConfirmedNow = confirmedNow.filter((j) => !isCompletedServiceJob(j.status));
+    const unseenActiveConfirmed = activeConfirmedNow.filter(
+      (j) => !hasSeenToastEvent(partnerUid, `w:confirmed:${j.jobId}`)
+    );
+
+    // Mark completed ones silently so old historical jobs never pop a toast
+    const completedConfirmedKeys = confirmedNow
+      .filter((j) => isCompletedServiceJob(j.status))
+      .map((j) => `w:confirmed:${j.jobId}`);
+    if (completedConfirmedKeys.length > 0) {
+      markToastEventSeen(partnerUid, completedConfirmedKeys);
+    }
+
+    if (unseenActiveConfirmed.length > 0 && partnerUid) {
+      markToastEventSeen(
+        partnerUid,
+        activeConfirmedNow.map((j) => `w:confirmed:${j.jobId}`)
+      );
+      const latest = unseenActiveConfirmed[0];
+      const latestAmt = latest.agreedAmount || latest.partnerRate || latest.baseBidAmount || 0;
+      const latestAdv = computeHandymanEscrowAdvance(latestAmt);
+      const msg =
+        latestAmt > 0
+          ? isUr
+            ? `${latest.referenceCode} confirm ho gayi! Rs. ${latestAdv.advance20Online} advance verify, Rs. ${latestAdv.remaining80AfterWork} cash kaam ke baad.`
+            : `${latest.referenceCode} confirmed! Rs. ${latestAdv.advance20Online} advance verified; Rs. ${latestAdv.remaining80AfterWork} cash to collect.`
+          : isUr
+          ? `${latest.referenceCode} confirm ho gayi!`
+          : `${latest.referenceCode} confirmed!`;
+      setFloatingToast({
+        id: `w:confirmed:${latest.jobId}`,
+        tone: 'emerald',
+        title: isUr ? 'Booking Confirm' : 'Booking Confirmed',
+        message: msg,
+        actionLabel: isUr ? 'Dekhein' : 'View',
+        onAction: onOpenMyJobs,
+      });
+    }
+
     if (!confirmedSeededRef.current) {
       if (myAcceptedJobsList.length > 0 || allPartnerJobs.length > 0 || acceptedJobs.length > 0) {
         confirmedSeededRef.current = true;
@@ -555,30 +656,54 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     );
     if (newlyConfirmed.length > 0) {
       newlyConfirmed.forEach((j) => knownConfirmedIdsRef.current.add(j.jobId));
-      const latest = newlyConfirmed[0];
-      const latestAmt = latest.agreedAmount || latest.partnerRate || latest.baseBidAmount || 0;
-      const latestAdv = computeHandymanEscrowAdvance(latestAmt);
-      const msg =
-        latestAmt > 0
-          ? isUr
-            ? `🎉 ${latest.referenceCode} Confirm Ho Gayi! Rs. ${latestAdv.advance20Online} advance mil gaya, baqi Rs. ${latestAdv.remaining80AfterWork} kaam ke baad.`
-            : `🎉 ${latest.referenceCode} Confirmed! Rs. ${latestAdv.advance20Online} advance received; remaining Rs. ${latestAdv.remaining80AfterWork} payable after work.`
-          : isUr
-          ? `🎉 ${latest.referenceCode} Confirm Ho Gayi!`
-          : `🎉 ${latest.referenceCode} Confirmed!`;
-      setToastAlert(msg);
       if (activeTab !== 'my_jobs') {
         setNewlyConfirmedCount((c) => c + newlyConfirmed.length);
       }
-      void triggerFreeWorkerAppAlert({ job: latest, isReminder: false, isUr });
+      void triggerFreeWorkerAppAlert({ job: newlyConfirmed[0], isReminder: false, isUr });
     }
-  }, [myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, activeTab, isUr]);
+  }, [partnerUid, myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, activeTab, isUr, onOpenMyJobs]);
 
-  // Notify partner when customer releases payment (status === 'released')
+  // Notify partner once when customer releases payment (status === 'released')
   useEffect(() => {
     const releasedNow = myAcceptedJobsList.filter(
       (j) => j.status === 'released' || j.escrowStatus === 'released'
     );
+    const recentCutoffMs = Date.now() - 24 * 60 * 60 * 1000;
+    const recentUnseenReleased = releasedNow.filter((j) => {
+      const key = `w:released:${j.jobId}`;
+      if (hasSeenToastEvent(partnerUid, key)) return false;
+      const ts = parseTimeMs(j.releasedAt || j.updatedAt || j.createdAt);
+      return ts === 0 || ts >= recentCutoffMs;
+    });
+    // Mark older released jobs silently seen
+    const oldReleasedKeys = releasedNow
+      .filter((j) => {
+        const ts = parseTimeMs(j.releasedAt || j.updatedAt || j.createdAt);
+        return ts > 0 && ts < recentCutoffMs;
+      })
+      .map((j) => `w:released:${j.jobId}`);
+    if (oldReleasedKeys.length > 0) {
+      markToastEventSeen(partnerUid, oldReleasedKeys);
+    }
+
+    if (recentUnseenReleased.length > 0 && partnerUid) {
+      markToastEventSeen(
+        partnerUid,
+        releasedNow.map((j) => `w:released:${j.jobId}`)
+      );
+      const latest = recentUnseenReleased[0];
+      const latestAmt = latest.agreedAmount || latest.partnerRate || latest.baseBidAmount || 0;
+      const latestSplit = computeServiceCommissionSplit(latestAmt);
+      setFloatingToast({
+        id: `w:released:${latest.jobId}`,
+        tone: 'emerald',
+        title: isUr ? 'Payment Clear' : 'Payment Cleared',
+        message: isUr
+          ? `${latest.referenceCode} — Customer se cash lein: ${formatPKR(latestSplit.partnerPayout)}`
+          : `${latest.referenceCode} — Collect cash: ${formatPKR(latestSplit.partnerPayout)}`,
+      });
+    }
+
     if (!releasedSeededRef.current) {
       if (myAcceptedJobsList.length > 0 || allPartnerJobs.length > 0 || acceptedJobs.length > 0) {
         releasedSeededRef.current = true;
@@ -593,20 +718,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       const latest = newlyReleased[0];
       const latestAmt = latest.agreedAmount || latest.partnerRate || latest.baseBidAmount || 0;
       const latestSplit = computeServiceCommissionSplit(latestAmt);
-      setToastAlert(
-        isUr
-          ? `Payment Clear Ho Gaya — ${latest.referenceCode} | Cash Customer Se Lena Hai: ${formatPKR(latestSplit.partnerPayout)}`
-          : `Payment Cleared — ${latest.referenceCode} | Collect Cash from Customer: ${formatPKR(latestSplit.partnerPayout)}`
-      );
       void triggerFreeWorkerPaymentReleasedAlert({
         job: latest,
         partnerCashRs: latestSplit.partnerPayout,
         isUr,
       });
     }
-  }, [myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, isUr]);
+  }, [partnerUid, myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, isUr]);
 
-  // Notify partner when an accepted job is cancelled (e.g. advance timer ended after rejection)
+  // Notify partner once when an accepted job is cancelled (e.g. advance timer ended after rejection)
   useEffect(() => {
     const cancelledNow = myAcceptedJobsList.filter((j) => j.status === 'cancelled');
     if (!cancelledSeededRef.current) {
@@ -621,14 +741,21 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     if (newlyCancelled.length > 0) {
       newlyCancelled.forEach((j) => knownCancelledIdsRef.current.add(j.jobId));
       const latest = newlyCancelled[0];
-      setToastAlert(
-        isUr
-          ? `Booking ${latest.referenceCode} cancel ho gayi kyun ke advance payment timer khatam ho gaya.`
-          : `Booking ${latest.referenceCode} was cancelled because the advance payment timer ended.`
-      );
+      const cancelKey = `w:cancelled:${latest.jobId}`;
+      if (!hasSeenToastEvent(partnerUid, cancelKey)) {
+        markToastEventSeen(partnerUid, cancelKey);
+        setFloatingToast({
+          id: cancelKey,
+          tone: 'gold',
+          title: isUr ? 'Booking Cancel' : 'Booking Cancelled',
+          message: isUr
+            ? `${latest.referenceCode} cancel ho gayi kyun ke advance payment timer khatam ho gaya.`
+            : `${latest.referenceCode} was cancelled because the advance payment timer ended.`,
+        });
+      }
       void triggerFreeWorkerJobCancelledAlert({ job: latest, isUr });
     }
-  }, [myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, isUr]);
+  }, [partnerUid, myAcceptedJobsList, allPartnerJobs.length, acceptedJobs.length, isUr]);
 
   useEffect(() => {
     setErrorMsg('');
@@ -777,7 +904,34 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     }
   }, [activeTab, openJobs]);
 
-  // Zero-cost notification evaluator + 5-min reminder + 15-min far-area escalation
+  // One-time notification when customer sends a new unread chat message
+  useEffect(() => {
+    if (!partnerUid || !isVerified) return;
+    const allKnownJobs = [...openJobs, ...myAcceptedJobsList, ...rateSentJobs];
+    for (const [jobId, summary] of Object.entries(chatUnreadByJob)) {
+      if (summary.unreadCount > 0 && summary.totalMessagesCount > 0) {
+        const msgKey = `w:msg:${jobId}:${summary.totalMessagesCount}`;
+        if (!hasSeenToastEvent(partnerUid, msgKey)) {
+          markToastEventSeen(partnerUid, msgKey);
+          const matchedJob = allKnownJobs.find((j) => j.jobId === jobId);
+          const refLabel = matchedJob?.referenceCode || jobId;
+          setFloatingToast({
+            id: msgKey,
+            tone: 'sky',
+            title: isUr ? 'Customer Ka Paigham' : 'New Message',
+            message: isUr
+              ? `${refLabel} par customer ne naya message bheja hai.`
+              : `New customer message on ${refLabel}.`,
+            actionLabel: matchedJob ? (isUr ? 'Chat Kholen' : 'Open Chat') : undefined,
+            onAction: matchedJob ? () => setChatJob(matchedJob) : undefined,
+          });
+          break;
+        }
+      }
+    }
+  }, [partnerUid, isVerified, chatUnreadByJob, openJobs, myAcceptedJobsList, rateSentJobs, isUr]);
+
+  // Zero-cost notification evaluator + one-time floating toast for new category jobs + background audio reminder
   useEffect(() => {
     if (!isVerified) return;
 
@@ -817,30 +971,38 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
       if (newAlertJobs.length > 0) {
         newAlertJobs.sort((a, b) => sortNewestFirst(a.job, b.job));
-        const { job, isEscalatedFar } = newAlertJobs[0];
-        const snippet = (job.issueTitle || job.issueDescription || 'Naya kaam').slice(0, 48);
-        const areaLabel = formatAreaOptionLabel(job.lahoreArea, language);
-        const refPrefix = job.referenceCode ? `${job.referenceCode} · ` : '';
-        const banner = isUr
-          ? isEscalatedFar
-            ? `Door area ka kaam 15 min se khaali hai: ${refPrefix}${areaLabel}, ${snippet}`
-            : `Naya kaam aaya hai: ${refPrefix}${areaLabel}, ${snippet}`
-          : isEscalatedFar
-          ? `Unbid task (15m+): ${refPrefix}${areaLabel} — ${snippet}`
-          : `New task (${job.referenceCode || 'Job'}) in ${areaLabel}: ${snippet}`;
-        setToastAlert(banner);
-        void triggerFreeWorkerAppAlert({ job, isReminder: false, isUr });
+        const unseenNewJobs = newAlertJobs.filter(
+          ({ job }) => !hasSeenToastEvent(partnerUid, `w:new_job:${job.jobId}`)
+        );
+        markToastEventSeen(
+          partnerUid,
+          openJobs.map((j) => `w:new_job:${j.jobId}`)
+        );
+        if (unseenNewJobs.length > 0) {
+          const { job, isEscalatedFar } = unseenNewJobs[0];
+          const snippet = (job.issueTitle || job.issueDescription || 'New task').slice(0, 48);
+          const areaLabel = formatAreaOptionLabel(job.lahoreArea, language);
+          const refPrefix = job.referenceCode ? `${job.referenceCode} · ` : '';
+          const msg = isUr
+            ? isEscalatedFar
+              ? `Door area ka kaam 15 min se khaali hai: ${refPrefix}${areaLabel}, ${snippet}`
+              : `Naya kaam aaya hai: ${refPrefix}${areaLabel}, ${snippet}`
+            : isEscalatedFar
+            ? `Unbid task (15m+): ${refPrefix}${areaLabel} — ${snippet}`
+            : `New job (${job.referenceCode || 'Job'}) in ${areaLabel}: ${snippet}`;
+          setFloatingToast({
+            id: `w:new_job:${job.jobId}`,
+            tone: 'gold',
+            title: isUr ? 'Naya Kaam' : 'New Job in Category',
+            message: msg,
+            actionLabel: isUr ? 'Dekhein' : 'View',
+            onAction: onOpenNewTasks,
+          });
+          void triggerFreeWorkerAppAlert({ job, isReminder: false, isUr });
+        }
       } else if (reminderAlertJobs.length > 0) {
         reminderAlertJobs.sort(sortNewestFirst);
         const job = reminderAlertJobs[0];
-        const snippet = (job.issueTitle || job.issueDescription || 'Kaam').slice(0, 44);
-        const areaLabel = formatAreaOptionLabel(job.lahoreArea, language);
-        const refPrefix = job.referenceCode ? `${job.referenceCode} · ` : '';
-        setToastAlert(
-          isUr
-            ? `Yaad-Dihani (5 min): ${refPrefix}${areaLabel}, ${snippet}`
-            : `Reminder (5m): ${refPrefix}${areaLabel} — ${snippet}`
-        );
         void triggerFreeWorkerAppAlert({ job, isReminder: true, isUr });
       }
     };
@@ -851,7 +1013,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       evaluateAlerts();
     }, 30000);
     return () => window.clearInterval(timer);
-  }, [openJobs, isVerified, effectiveSpecialty, workerProfile?.area, isUr]);
+  }, [openJobs, isVerified, effectiveSpecialty, workerProfile?.area, isUr, partnerUid, language, onOpenNewTasks]);
 
   // Unlock private address & customer phone ONLY for the assigned partner AFTER payment is verified
   useEffect(() => {
@@ -1007,12 +1169,14 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       } catch {
         // Non-blocking: partnerSendRate already wrote the existing rate fields
       }
-      setToastAlert(
-        isUr
+      setFloatingToast({
+        id: `w:carwash_accept:${job.jobId}:${Date.now()}`,
+        tone: 'emerald',
+        title: isUr ? 'Kaam Qabool' : 'Job Accepted',
+        message: isUr
           ? `Car Wash kaam accept ho gaya — Rs. ${fixedPrice.toLocaleString('en-PK')}. Customer 20% advance jama karega.`
-          : `Car Wash job accepted at Rs. ${fixedPrice.toLocaleString('en-PK')}. Waiting for customer's 20% advance.`
-      );
-      window.setTimeout(() => setToastAlert(null), 5000);
+          : `Car Wash job accepted at Rs. ${fixedPrice.toLocaleString('en-PK')}. Waiting for customer's 20% advance.`,
+      });
     } catch (err) {
       const raw = extractFirestoreErrorMessage(err) || (err instanceof Error ? err.message : '');
       const isConflict =
@@ -1188,6 +1352,25 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     [trulyConfirmedJobsList]
   );
 
+  const activeConfirmedJobsList = useMemo(
+    () => getActiveConfirmedServiceJobs(trulyConfirmedJobsList),
+    [trulyConfirmedJobsList]
+  );
+
+  const confirmedNeedsStartOtpCount = useMemo(
+    () => activeConfirmedJobsList.filter((j) => doesServiceJobNeedStartOtp(j)).length,
+    [activeConfirmedJobsList]
+  );
+
+  const unreadChatCount = useMemo(
+    () =>
+      Object.values(chatUnreadByJob).reduce(
+        (sum, summary) => sum + (summary?.unreadCount || 0),
+        0
+      ),
+    [chatUnreadByJob]
+  );
+
   useEffect(() => {
     onCountsChangeRef.current?.({
       newTasks: sortedOpenJobs.length,
@@ -1195,14 +1378,17 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
       acceptedJobs: trulyConfirmedJobsList.length,
       activeConfirmedCount: confirmedSummary.activeCount,
       completedConfirmedCount: confirmedSummary.completedCount,
+      confirmedNeedsStartOtpCount,
+      activeConfirmedJobs: activeConfirmedJobsList,
       pendingVerificationCount: pendingVerificationJobsList.length,
+      unreadChatCount,
       activeConfirmedPayoutRs: confirmedSummary.activePayout,
       completedConfirmedPayoutRs: confirmedSummary.completedPayout,
       completedConfirmedFeeRs: confirmedSummary.completedFee,
       newlyConfirmedCount,
       isLoading: isPendingLoading,
       isAcceptedLoading,
-      alertBanner: toastAlert,
+      alertBanner: floatingToast?.message || null,
       releasedJobs: releasedJobsList,
     });
   }, [
@@ -1211,10 +1397,13 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
     trulyConfirmedJobsList.length,
     pendingVerificationJobsList.length,
     confirmedSummary,
+    confirmedNeedsStartOtpCount,
+    activeConfirmedJobsList,
+    unreadChatCount,
     newlyConfirmedCount,
     isPendingLoading,
     isAcceptedLoading,
-    toastAlert,
+    floatingToast?.message,
     releasedJobsList,
   ]);
 
@@ -1958,12 +2147,18 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
               (job.status || '').toLowerCase() === 'completed';
 
             const isExpanded = Boolean(expandedJobIds[`conf-${job.jobId}`]);
+            const isHighlighted = highlightedConfirmedJobId === job.jobId;
             const hasDetails = Boolean(job.issueDescription || canViewPrivateContact || job.photos.length > 0 || job.voiceNoteUrl);
 
             return (
               <article
                 key={`confirmed-${job.jobId}`}
-                className="rounded-2xl bg-[#0B0D13] border border-emerald-500/45 p-3.5 sm:p-4 space-y-2.5 shadow-[0_6px_18px_rgba(16,185,129,0.06)]"
+                id={`partner-confirmed-job-${job.jobId}`}
+                className={`rounded-2xl bg-[#0B0D13] p-3.5 sm:p-4 space-y-2.5 transition-all ${
+                  isHighlighted
+                    ? 'border-2 border-[#D4AF37] ring-2 ring-emerald-400/50 shadow-[0_0_28px_rgba(212,175,55,0.28)]'
+                    : 'border border-emerald-500/45 shadow-[0_6px_18px_rgba(16,185,129,0.06)]'
+                }`}
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -2377,22 +2572,11 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
   return (
     <section className="space-y-6">
-      {toastAlert && (
-        <div className="rounded-xl bg-[#1A1608] border border-[#D4AF37]/60 px-4 py-3 flex items-center justify-between gap-3 text-xs text-[#F4E4B0] font-semibold">
-          <span className="inline-flex items-center gap-2 min-w-0">
-            <Bell className="w-4 h-4 text-[#D4AF37] shrink-0" />
-            <span className="truncate">{toastAlert}</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setToastAlert(null)}
-            className="text-slate-400 hover:text-white cursor-pointer shrink-0"
-            aria-label={isUr ? 'Band karein' : 'Dismiss alert'}
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      )}
+      <FloatingToastBanner
+        toast={floatingToast}
+        onDismiss={dismissFloatingToast}
+        language={language}
+      />
 
       {!isFirestoreApproved && (
         <div
@@ -2530,52 +2714,54 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
               renderJobsLoadingState(isUr ? 'Jobs load ho rahe hain...' : 'Loading jobs...')
             ) : (
               <>
-                <div className="grid grid-cols-2 gap-2" role="tablist" aria-label={isUr ? 'Naye kaam ke hissay' : 'New jobs tabs'}>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={newTasksSubTab === 'my_jobs'}
-                    onClick={() => setNewTasksSubTab('my_jobs')}
-                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                      newTasksSubTab === 'my_jobs'
-                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
-                        : 'bg-[#131620] border-[#D4AF37]/30 text-[#F4E4B0] hover:border-[#D4AF37]/60'
-                    }`}
-                  >
-                    <span>{isUr ? 'Mere Kaam' : 'My Jobs'}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
+                {(sortedOtherOpenJobs.length > 0 || newTasksSubTab === 'other_jobs') && (
+                  <div className="grid grid-cols-2 gap-2" role="tablist" aria-label={isUr ? 'Naye kaam ke hissay' : 'New jobs tabs'}>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={newTasksSubTab === 'my_jobs'}
+                      onClick={() => setNewTasksSubTab('my_jobs')}
+                      className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                         newTasksSubTab === 'my_jobs'
-                          ? 'bg-[#09090B]/15 text-[#09090B]'
-                          : 'bg-[#D4AF37]/20 text-[#F4E4B0]'
+                          ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                          : 'bg-[#131620] border-[#D4AF37]/30 text-[#F4E4B0] hover:border-[#D4AF37]/60'
                       }`}
                     >
-                      {sortedOpenJobs.length}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={newTasksSubTab === 'other_jobs'}
-                    onClick={() => setNewTasksSubTab('other_jobs')}
-                    className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
-                      newTasksSubTab === 'other_jobs'
-                        ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
-                        : 'bg-[#131620] border-[#D4AF37]/30 text-[#F4E4B0] hover:border-[#D4AF37]/60'
-                    }`}
-                  >
-                    <span>{isUr ? 'Doosre Kaam' : 'Other Jobs'}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
+                      <span>{isUr ? 'Mere Kaam' : 'My Jobs'}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
+                          newTasksSubTab === 'my_jobs'
+                            ? 'bg-[#09090B]/15 text-[#09090B]'
+                            : 'bg-[#D4AF37]/20 text-[#F4E4B0]'
+                        }`}
+                      >
+                        {sortedOpenJobs.length}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={newTasksSubTab === 'other_jobs'}
+                      onClick={() => setNewTasksSubTab('other_jobs')}
+                      className={`min-h-[44px] px-3 py-2 rounded-xl border text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 cursor-pointer transition-colors ${
                         newTasksSubTab === 'other_jobs'
-                          ? 'bg-[#09090B]/15 text-[#09090B]'
-                          : 'bg-white/10 text-slate-200'
+                          ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                          : 'bg-[#131620] border-[#D4AF37]/30 text-[#F4E4B0] hover:border-[#D4AF37]/60'
                       }`}
                     >
-                      {sortedOtherOpenJobs.length}
-                    </span>
-                  </button>
-                </div>
+                      <span>{isUr ? 'Doosre Kaam' : 'Other Jobs'}</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[11px] font-extrabold tabular-nums ${
+                          newTasksSubTab === 'other_jobs'
+                            ? 'bg-[#09090B]/15 text-[#09090B]'
+                            : 'bg-white/10 text-slate-200'
+                        }`}
+                      >
+                        {sortedOtherOpenJobs.length}
+                      </span>
+                    </button>
+                  </div>
+                )}
 
                 {newTasksSubTab === 'other_jobs' ? (
                   sortedOtherOpenJobs.length === 0 ? (
@@ -2736,13 +2922,38 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                     </div>
                   )
                 ) : sortedOpenJobs.length === 0 ? (
-                  jobsLoadError ? null : (
-                    <div className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-8 text-center text-sm text-slate-400">
-                      {isUr
-                        ? 'Aapki skills mein abhi koi pending kaam nahi hai. Doosre Kaam tab bhi dekh sakte hain.'
-                        : 'No pending bookings in your skills right now. You can also check the Other Jobs tab.'}
-                    </div>
-                  )
+                  jobsLoadError ? null : (() => {
+                    const totalConfirmedForCta = confirmedSummary.activeCount + activeFixedCount;
+                    return (
+                      <div
+                        data-testid="worker-pending-empty-state"
+                        className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/25 p-7 sm:p-8 text-center space-y-4"
+                      >
+                        <p className="text-sm sm:text-base font-semibold text-slate-300">
+                          {isUr
+                            ? 'Abhi koi naya pending kaam nahi hai.'
+                            : 'No pending jobs available right now.'}
+                        </p>
+                        {totalConfirmedForCta > 0 && onOpenMyJobs && (
+                          <div>
+                            <button
+                              type="button"
+                              onClick={onOpenMyJobs}
+                              data-testid="view-confirmed-jobs-cta"
+                              className="min-h-[42px] px-5 py-2 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer shadow-md transition-opacity"
+                            >
+                              <CheckCircle2 className="w-4 h-4 text-[#09090B]" />
+                              <span>
+                                {isUr
+                                  ? `Confirm Kaam Dekhein (${totalConfirmedForCta})`
+                                  : `View Confirmed Jobs (${totalConfirmedForCta})`}
+                              </span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {sortedOpenJobs.map((job) => {
@@ -2977,157 +3188,6 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
             )}
           </div>
 
-          {unifiedRateSentCards.length > 0 && (
-            <section className="space-y-3 pt-4 border-t border-white/10">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-xl font-bold text-white">
-                  {isUr ? 'Rate Sent — Customer Ka Intezar' : 'Rate Sent — Awaiting Customer'}
-                </h2>
-                <span className="px-3 py-1 rounded-full bg-[#131620] border border-[#D4AF37]/40 text-xs font-extrabold text-[#F4E4B0] tabular-nums">
-                  {unifiedRateSentCards.length} {isUr ? 'Rate Bheja Gaya' : 'Rate Sent'}
-                </span>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                {unifiedRateSentCards.map((card) => {
-                  const split = computeServiceCommissionSplit(card.offerAmount);
-                  const expandKey = `rs-${card.key}`;
-                  const isExpanded = Boolean(expandedJobIds[expandKey]);
-                  const hasDetails = Boolean(
-                    card.note || card.issueDescription || card.voiceNoteUrl || card.photos.length > 0
-                  );
-                  return (
-                    <article
-                      key={`ratesent-${card.key}`}
-                      data-testid="rate-sent-card"
-                      className="rounded-2xl bg-[#0B0D13] border border-[#D4AF37]/40 p-3.5 sm:p-4 space-y-2.5"
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
-                            <span className="text-[#E5C76B] tabular-nums">{card.referenceCode}</span>
-                            <span className="text-slate-600">·</span>
-                            <span className="text-[#D4AF37]">{card.categoryLabel}</span>
-                            <span className="px-2 py-0.5 rounded-full bg-[#D4AF37]/15 border border-[#D4AF37]/50 text-[#F4E4B0] text-[10px] font-extrabold">
-                              {isUr ? 'Rate Bheja Gaya' : 'Rate Sent'}
-                            </span>
-                          </div>
-                          <h3 className="text-sm sm:text-base font-bold text-white mt-0.5 truncate">
-                            {card.title}
-                          </h3>
-                          <p className="text-[11px] text-slate-400 mt-0.5 tabular-nums">
-                            {card.areaLabel}
-                            {card.preferredDate || card.preferredTime
-                              ? ` · ${[
-                                  card.preferredDate
-                                    ? formatPreferredDateDisplay(card.preferredDate, language)
-                                    : '',
-                                  card.preferredTime
-                                    ? formatPreferredTimeDisplay(card.preferredTime, language)
-                                    : '',
-                                ]
-                                  .filter(Boolean)
-                                  .join(' · ')}`
-                              : ''}
-                          </p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <span className="block text-sm sm:text-base font-extrabold text-[#F4E4B0] tabular-nums">
-                            {formatPKR(card.offerAmount)}
-                          </span>
-                          <span className="block text-[10px] font-semibold text-emerald-300 tabular-nums">
-                            {isUr ? '80% hissa:' : '80% payout:'} {formatPKR(split.partnerPayout)}
-                          </span>
-                        </div>
-                      </div>
-                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-white/10">
-                        <div className="flex items-center gap-2">
-                          {card.job && (
-                            <button
-                              type="button"
-                              onClick={() => setChatJob(card.job!)}
-                              className="min-h-[34px] px-3.5 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#E5C76B] hover:opacity-95 text-[#09090B] text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer"
-                            >
-                              <MessageCircle className="w-3.5 h-3.5 text-black" />
-                              <span>{isUr ? 'Chat' : 'Chat'}</span>
-                            </button>
-                          )}
-                        </div>
-                        {hasDetails && (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedJobIds((prev) => ({
-                                ...prev,
-                                [expandKey]: !prev[expandKey],
-                              }))
-                            }
-                            className="min-h-[34px] px-3 rounded-xl bg-[#131620] border border-white/15 hover:border-[#D4AF37]/40 text-[11px] font-bold text-[#F4E4B0] inline-flex items-center gap-1 cursor-pointer ml-auto"
-                          >
-                            {isExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                            <span>
-                              {isExpanded
-                                ? isUr
-                                  ? 'Chhupayein'
-                                  : 'Hide Details'
-                                : isUr
-                                ? 'Tafseel Dekhein'
-                                : 'View Details'}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-                      {isExpanded && hasDetails && (
-                        <div className="rounded-xl bg-[#131620] border border-white/10 p-2.5 space-y-2 text-xs text-slate-300">
-                          {card.note && (
-                            <p className="text-[#F4E4B0]">&ldquo;{card.note}&rdquo;</p>
-                          )}
-                          {card.issueDescription && (
-                            <p className="text-slate-200">{card.issueDescription}</p>
-                          )}
-                          {card.voiceNoteUrl && (
-                            <div className="rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 p-2 flex items-center gap-2">
-                              <Mic className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
-                              <audio controls src={card.voiceNoteUrl} className="w-full h-7" />
-                            </div>
-                          )}
-                          {card.photos.length > 0 && (
-                            <div className="flex gap-2 overflow-x-auto pb-1">
-                              {card.photos.map((url, idx) => (
-                                <button
-                                  key={`${card.key}-rs-p-${idx}`}
-                                  type="button"
-                                  onClick={() =>
-                                    setLightbox({
-                                      url,
-                                      caption: `${card.referenceCode} · Photo ${idx + 1} / ${card.photos.length}`,
-                                    })
-                                  }
-                                  className="w-14 h-14 rounded-lg overflow-hidden border border-[#D4AF37]/30 shrink-0 cursor-pointer"
-                                >
-                                  <img
-                                    src={url}
-                                    alt={`Task ${idx + 1}`}
-                                    referrerPolicy="no-referrer"
-                                    className="w-full h-full object-cover"
-                                  />
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* Payment Verification Pending Jobs (kept separate from Confirmed Jobs) */}
-          {renderPendingVerificationSection()}
-
-          {/* Separate Confirmed Jobs Section always visible on Partner Jobs page */}
-          {renderConfirmedSection()}
         </div>
       )}
 

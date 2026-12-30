@@ -35,6 +35,7 @@ interface NavigationProps {
   upcomingCount: number;
   actionRequiredCount?: number;
   newOffersCount?: number;
+  workerActionCount?: number;
   isPartner?: boolean;
   onOpenPartnerJobs?: () => void;
 }
@@ -55,6 +56,7 @@ export const TopBar: React.FC<NavigationProps> = ({
   upcomingCount,
   actionRequiredCount = 0,
   newOffersCount = 0,
+  workerActionCount = 0,
   isPartner = false,
   onOpenPartnerJobs,
 }) => {
@@ -201,6 +203,14 @@ export const TopBar: React.FC<NavigationProps> = ({
             >
               <Briefcase className="w-4 h-4 text-[#D4AF37] shrink-0" />
               <span>{isUr ? 'Kaam' : 'Jobs'}</span>
+              {workerActionCount > 0 && (
+                <span
+                  data-testid="topbar-worker-jobs-badge"
+                  className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-emerald-500 text-[#06130E] text-[10px] font-extrabold leading-none inline-flex items-center justify-center tabular-nums shadow-sm"
+                >
+                  {workerActionCount}
+                </span>
+              )}
             </button>
           )}
           <button
@@ -302,6 +312,7 @@ interface BottomTabBarProps {
   upcomingCount: number;
   actionRequiredCount?: number;
   newOffersCount?: number;
+  workerActionCount?: number;
 }
 
 export const BottomTabBar: React.FC<BottomTabBarProps> = ({
@@ -321,6 +332,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   upcomingCount,
   actionRequiredCount = 0,
   newOffersCount = 0,
+  workerActionCount = 0,
 }) => {
   const isUr = language === 'ur';
   const showPartnerJobs = Boolean((isPartner || isPartnerJobsActive) && (onOpenPartnerJobs || isPartnerJobsActive));
@@ -392,11 +404,27 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
           <button
             type="button"
             onClick={handleJobsClick}
-            className={`min-h-[48px] flex flex-col items-center justify-center cursor-pointer transition-colors ${
+            data-testid="bottomnav-worker-jobs-tab"
+            className={`min-h-[48px] relative flex flex-col items-center justify-center cursor-pointer transition-colors ${
               isJobsActive ? 'text-[#D4AF37]' : 'text-slate-300 hover:text-white'
             }`}
           >
-            <Briefcase className={`w-5 h-5 ${isJobsActive ? 'stroke-[2.25]' : ''}`} />
+            <div className="relative">
+              <Briefcase className={`w-5 h-5 ${isJobsActive ? 'stroke-[2.25]' : ''}`} />
+              {user && workerActionCount > 0 && (
+                <span
+                  data-testid="bottomnav-worker-jobs-badge"
+                  aria-label={
+                    isUr
+                      ? `${workerActionCount} confirm kaam`
+                      : `${workerActionCount} jobs needing action`
+                  }
+                  className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-emerald-500 text-[#06130E] text-[9px] font-extrabold leading-none flex items-center justify-center tabular-nums shadow"
+                >
+                  {workerActionCount}
+                </span>
+              )}
+            </div>
             <span className="text-[10.5px] mt-0.5 tracking-tight font-bold">
               {isUr ? 'Kaam' : 'Jobs'}
             </span>
