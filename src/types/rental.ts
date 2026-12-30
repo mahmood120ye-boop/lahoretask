@@ -318,10 +318,10 @@ export const RENTAL_DEPOSIT_REFUND_MIN_HOURS = 24;
 export const RENTAL_DEPOSIT_REFUND_MAX_HOURS = 48;
 export const RENTAL_CANCELLATION_FEE_PKR = 500;
 export const RENTAL_INITIAL_INVENTORY_LIMIT = 15;
-export const RENTAL_LAUNCH_BOOKINGS_PER_PARTNER_CAP = 0; // Deprecated: flat 15% rent / 85% partner applies from booking #1
-export const RENTAL_LAUNCH_COMMISSION_RATE = 0.15 as const; // Flat 15% Rent Platform Fee
-export const RENTAL_STANDARD_COMMISSION_RATE = 0.15 as const; // 15% Rent Platform Fee (85% Partner Payout)
-export const RENTAL_SALE_COMMISSION_RATE = 0.1 as const; // 10% Sale Platform Fee (90% Partner Payout)
+export const RENTAL_LAUNCH_BOOKINGS_PER_PARTNER_CAP = 0; // Deprecated: flat 20% rent / 80% partner applies from booking #1
+export const RENTAL_LAUNCH_COMMISSION_RATE = 0.2 as const; // Flat 20% Rent Platform Fee
+export const RENTAL_STANDARD_COMMISSION_RATE = 0.2 as const; // 20% Rent Platform Fee (80% Partner Payout)
+export const RENTAL_SALE_COMMISSION_RATE = 0.2 as const; // 20% Sale Platform Fee (80% Partner Payout)
 
 export const RENTAL_IN_APP_PAYMENT_METHODS: readonly RentalPaymentMethod[] = [
   'JazzCash',

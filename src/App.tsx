@@ -24,7 +24,12 @@ import {
 import { HomeView } from './components/HomeView';
 import { LoginScreen } from './components/LoginScreen';
 import { BottomTabBar, PublicPage, PublicSectionTarget, TopBar } from './components/Navigation';
-import { PrivacyPolicyView } from './components/PrivacyPolicyView';
+import {
+  getPolicyPathForSection,
+  getPolicySectionFromLocation,
+  PolicySectionId,
+  PrivacyPolicyView,
+} from './components/PrivacyPolicyView';
 import { ProfileView } from './components/ProfileView';
 import {
   ProviderAuthStep,
@@ -213,6 +218,7 @@ interface NavSnapshot {
   isBookingOpen: boolean;
   isAuthPromptOpen: boolean;
   isPrivacyOpen: boolean;
+  policySection?: PolicySectionId;
 }
 
 const ROOT_NAV_SNAPSHOT: NavSnapshot = {
@@ -225,6 +231,7 @@ const ROOT_NAV_SNAPSHOT: NavSnapshot = {
   isBookingOpen: false,
   isAuthPromptOpen: false,
   isPrivacyOpen: false,
+  policySection: 'privacy',
 };
 
 function isNavSnapshot(value: unknown): value is NavSnapshot {
@@ -240,7 +247,8 @@ function isSameNavSnapshot(a: NavSnapshot, b: NavSnapshot): boolean {
     (a.providerAuthStep || 'form') === (b.providerAuthStep || 'form') &&
     a.isBookingOpen === b.isBookingOpen &&
     a.isAuthPromptOpen === b.isAuthPromptOpen &&
-    Boolean(a.isPrivacyOpen) === Boolean(b.isPrivacyOpen)
+    Boolean(a.isPrivacyOpen) === Boolean(b.isPrivacyOpen) &&
+    (a.policySection || 'privacy') === (b.policySection || 'privacy')
   );
 }
 
@@ -249,7 +257,8 @@ function isSameBasePage(a: NavSnapshot, b: NavSnapshot): boolean {
     a.activeTab === b.activeTab &&
     a.publicPage === b.publicPage &&
     a.selectedCategoryId === b.selectedCategoryId &&
-    Boolean(a.isPrivacyOpen) === Boolean(b.isPrivacyOpen)
+    Boolean(a.isPrivacyOpen) === Boolean(b.isPrivacyOpen) &&
+    (a.policySection || 'privacy') === (b.policySection || 'privacy')
   );
 }
 
@@ -424,7 +433,12 @@ export default function App() {
       window.clearTimeout(hardTimer);
     };
   }, [authReady, isAuthTransitioning, user]);
-  const [isPrivacyOpen, setIsPrivacyOpen] = useState(false);
+  const [isPrivacyOpen, setIsPrivacyOpen] = useState<boolean>(() =>
+    Boolean(getPolicySectionFromLocation())
+  );
+  const [activePolicySection, setActivePolicySection] = useState<PolicySectionId>(
+    () => getPolicySectionFromLocation() || 'privacy'
+  );
   const [isAuthPromptOpen, setIsAuthPromptOpen] = useState(false);
   const [authPromptInitialMode, setAuthPromptInitialMode] = useState<
     'choice' | 'customer-login' | 'partner-login'
@@ -498,6 +512,7 @@ export default function App() {
     isBookingOpen: Boolean(user && bookingModal.isOpen),
     isAuthPromptOpen: Boolean(!user && isAuthPromptOpen),
     isPrivacyOpen,
+    policySection: activePolicySection,
   };
   currentSnapshotRef.current = currentSnapshot;
 
@@ -507,6 +522,11 @@ export default function App() {
       setIsAdminRoute(nextAdmin);
       setIsWorkerRoute(isHashWorker());
       setIsRentalPartnerRoute(isHashRentalPartner());
+      const policyFromUrl = getPolicySectionFromLocation();
+      if (policyFromUrl) {
+        setIsPrivacyOpen(true);
+        setActivePolicySection(policyFromUrl);
+      }
       if (nextAdmin) {
         const target = parseAdminHashTarget();
         if (target.orderId) {
@@ -585,7 +605,16 @@ export default function App() {
       setActiveTab(target.activeTab);
       setPublicPage(target.publicPage);
       setSelectedCategoryId(target.selectedCategoryId);
-      setIsPrivacyOpen(Boolean(target.isPrivacyOpen));
+      const urlPolicySection = getPolicySectionFromLocation();
+      if (urlPolicySection) {
+        setIsPrivacyOpen(true);
+        setActivePolicySection(urlPolicySection);
+      } else {
+        setIsPrivacyOpen(Boolean(target.isPrivacyOpen));
+        if (target.policySection) {
+          setActivePolicySection(target.policySection);
+        }
+      }
 
       setProviderAuthStep(target.providerAuthStep || 'form');
 
@@ -646,7 +675,11 @@ export default function App() {
       currentSnapshot.isAuthPromptOpen;
 
     lastSnapshotRef.current = currentSnapshot;
-    const targetUrl = window.location.pathname + window.location.search;
+    const targetUrl = currentSnapshot.isPrivacyOpen
+      ? getPolicyPathForSection(currentSnapshot.policySection || 'privacy')
+      : getPolicySectionFromLocation(window.location.pathname, '')
+      ? '/' + window.location.search
+      : window.location.pathname + window.location.search;
 
     if (
       prev.isProviderModalOpen &&
@@ -696,6 +729,7 @@ export default function App() {
     currentSnapshot.isBookingOpen,
     currentSnapshot.isAuthPromptOpen,
     currentSnapshot.isPrivacyOpen,
+    currentSnapshot.policySection,
   ]);
 
   const refreshActiveWorkers = () => {
@@ -1966,7 +2000,8 @@ export default function App() {
     setBookingModal({ isOpen: true, service, category, workerName: preferredWorkerName });
   };
 
-  const openPrivacyPolicy = () => {
+  const openPrivacyPolicy = (section: PolicySectionId = 'privacy') => {
+    setActivePolicySection(section);
     setIsPrivacyOpen(true);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1977,6 +2012,9 @@ export default function App() {
       return;
     }
     setIsPrivacyOpen(false);
+    if (getPolicySectionFromLocation()) {
+      window.history.replaceState(ROOT_NAV_SNAPSHOT, '', '/');
+    }
   };
 
   const handleNavigateSection = (section: PublicSectionTarget) => {
@@ -2245,7 +2283,7 @@ export default function App() {
     </div>
   );
 
-  if (isSessionCheckPending) {
+  if (isSessionCheckPending && !isPrivacyOpen) {
     return renderSessionLoadingScreen();
   }
 
@@ -2494,7 +2532,13 @@ export default function App() {
       if (isPrivacyOpen) {
         return (
           <div className="min-h-screen bg-[#06070A] text-white pb-24 md:pb-0">
-            <PrivacyPolicyView language={language} onBack={closePrivacyPolicy} />
+            <PrivacyPolicyView
+              language={language}
+              initialSection={activePolicySection}
+              onSelectSection={setActivePolicySection}
+              onChangeLanguage={handleChangeLanguage}
+              onBack={closePrivacyPolicy}
+            />
             {loginBottomNav}
           </div>
         );
@@ -2618,7 +2662,13 @@ export default function App() {
       if (isPrivacyOpen) {
         return (
           <div className="min-h-screen bg-[#06070A] text-white pb-24 md:pb-0">
-            <PrivacyPolicyView language={language} onBack={closePrivacyPolicy} />
+            <PrivacyPolicyView
+              language={language}
+              initialSection={activePolicySection}
+              onSelectSection={setActivePolicySection}
+              onChangeLanguage={handleChangeLanguage}
+              onBack={closePrivacyPolicy}
+            />
             {loginBottomNav}
           </div>
         );
@@ -2669,7 +2719,13 @@ export default function App() {
     if (isPrivacyOpen) {
       return (
         <div className="min-h-screen bg-[#06070A] text-white pb-24 md:pb-0">
-          <PrivacyPolicyView language={language} onBack={closePrivacyPolicy} />
+          <PrivacyPolicyView
+            language={language}
+            initialSection={activePolicySection}
+            onSelectSection={setActivePolicySection}
+            onChangeLanguage={handleChangeLanguage}
+            onBack={closePrivacyPolicy}
+          />
           {loginBottomNav}
         </div>
       );
@@ -2798,7 +2854,13 @@ export default function App() {
 
       <main className="flex-1 pb-24 md:pb-12">
         {isPrivacyOpen ? (
-          <PrivacyPolicyView language={language} onBack={closePrivacyPolicy} />
+          <PrivacyPolicyView
+            language={language}
+            initialSection={activePolicySection}
+            onSelectSection={setActivePolicySection}
+            onChangeLanguage={handleChangeLanguage}
+            onBack={closePrivacyPolicy}
+          />
         ) : (
           <>
             {effectiveTab === 'home' && (
@@ -3013,10 +3075,24 @@ export default function App() {
             </button>
             <button
               type="button"
-              onClick={openPrivacyPolicy}
+              onClick={() => openPrivacyPolicy('privacy')}
               className="hover:text-[#E5C76B] cursor-pointer transition-colors"
             >
               {language === 'ur' ? 'Raazdari Policy' : 'Privacy Policy'}
+            </button>
+            <button
+              type="button"
+              onClick={() => openPrivacyPolicy('terms')}
+              className="hover:text-[#E5C76B] cursor-pointer transition-colors"
+            >
+              Terms
+            </button>
+            <button
+              type="button"
+              onClick={() => openPrivacyPolicy('refund')}
+              className="hover:text-[#E5C76B] cursor-pointer transition-colors"
+            >
+              Refund
             </button>
             <button
               type="button"

@@ -209,8 +209,8 @@ export const PartnerRegistrationPanel: React.FC<PartnerRegistrationPanelProps> =
           </div>
           <span className="px-3 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-xs font-extrabold text-emerald-200 tabular-nums shrink-0">
             {isUr
-              ? 'Rent: 85% Payout · Sale: 90% Payout'
-              : 'Rent: 85% Payout · Sale: 90% Payout'}
+              ? 'Rent: 80% Payout · Sale: 80% Payout'
+              : 'Rent: 80% Payout · Sale: 80% Payout'}
           </span>
         </div>
       ) : isRejected ? (
@@ -281,12 +281,12 @@ export const PartnerRegistrationPanel: React.FC<PartnerRegistrationPanelProps> =
               {isUr ? 'Wedding Rent Commission' : 'Wedding Rent Commission'}
             </span>
             <span className="mt-1 block text-base font-extrabold text-emerald-400">
-              {isUr ? '15% Fee · 85% Payout' : '15% Fee · 85% Payout'}
+              {isUr ? '20% Fee · 80% Payout' : '20% Fee · 80% Payout'}
             </span>
             <span className="mt-0.5 block text-[11px] text-slate-400">
               {isUr
-                ? 'Pehli booking se flat 85% Partner Payout'
-                : 'Flat 85% Partner Payout from booking #1'}
+                ? 'Pehli booking se flat 80% Partner Payout'
+                : 'Flat 80% Partner Payout from booking #1'}
             </span>
           </div>
 
@@ -295,7 +295,7 @@ export const PartnerRegistrationPanel: React.FC<PartnerRegistrationPanelProps> =
               {isUr ? 'Wedding Sale Commission' : 'Wedding Sale Commission'}
             </span>
             <span className="mt-1 block text-base font-extrabold text-[#F4E4B0]">
-              {isUr ? '10% Fee · 90% Payout' : '10% Fee · 90% Payout'}
+              {isUr ? '20% Fee · 80% Payout' : '20% Fee · 80% Payout'}
             </span>
             <span className="mt-0.5 block text-[11px] text-slate-400">
               {isUr
@@ -564,8 +564,8 @@ export const PartnerRegistrationPanel: React.FC<PartnerRegistrationPanelProps> =
           />
           <span className="text-xs text-slate-200 leading-relaxed">
             {isUr
-              ? 'Main qubool karta/karti hoon ke Wedding Rent par 15% Platform Fee (85% Partner Payout), Sale par 10% Platform Fee (90% Partner Payout), aur Refundable Deposit par 0% Commission (100% customer refund) lagu hoga. Delivery 100% Partner ki hai, aur 6h Inspection + Dispatch/Pickup Video + No Face/Shop/Number rules ki mukammal pabandi karunga.'
-              : 'I accept the LahoreTask Rental Terms: 15% Rent Platform Fee (85% Partner Payout), 10% Sale Platform Fee (90% Partner Payout), 0% Commission on Refundable Deposit (100% refundable to customer), 100% Delivery to Partner, 6h Inspection auto-approval window, mandatory Dispatch/Self-Pickup verification videos, and strictly No Face / No Shop Board / No Phone Number on listings.'}
+              ? 'Main qubool karta/karti hoon ke Wedding Rent par 20% Platform Fee (80% Partner Payout), Sale par 20% Platform Fee (80% Partner Payout), aur Refundable Deposit par 0% Commission (100% customer refund) lagu hoga. Delivery 100% Partner ki hai, aur 6h Inspection + Dispatch/Pickup Video + No Face/Shop/Number rules ki mukammal pabandi karunga.'
+              : 'I accept the LahoreTask Rental Terms: 20% Rent Platform Fee (80% Partner Payout), 20% Sale Platform Fee (80% Partner Payout), 0% Commission on Refundable Deposit (100% refundable to customer), 100% Delivery to Partner, 6h Inspection auto-approval window, mandatory Dispatch/Self-Pickup verification videos, and strictly No Face / No Shop Board / No Phone Number on listings.'}
           </span>
         </label>
 

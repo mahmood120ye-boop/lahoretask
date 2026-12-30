@@ -4,11 +4,11 @@
 export const SERVICE_PLATFORM_FEE_RATE = 0.2 as const; // 20% Platform Fee
 export const SERVICE_PARTNER_PAYOUT_RATE = 0.8 as const; // 80% Partner Payout
 
-export const WEDDING_RENT_PLATFORM_FEE_RATE = 0.15 as const; // 15% Rent Fee
-export const WEDDING_RENT_PARTNER_PAYOUT_RATE = 0.85 as const; // 85% Owner/Partner Payout
+export const WEDDING_RENT_PLATFORM_FEE_RATE = 0.2 as const; // 20% Rent Fee
+export const WEDDING_RENT_PARTNER_PAYOUT_RATE = 0.8 as const; // 80% Owner/Partner Payout
 
-export const WEDDING_SALE_PLATFORM_FEE_RATE = 0.1 as const; // 10% Sale Fee
-export const WEDDING_SALE_PARTNER_PAYOUT_RATE = 0.9 as const; // 90% Owner/Partner Payout
+export const WEDDING_SALE_PLATFORM_FEE_RATE = 0.2 as const; // 20% Sale Fee
+export const WEDDING_SALE_PARTNER_PAYOUT_RATE = 0.8 as const; // 80% Owner/Partner Payout
 
 export const DEPOSIT_COMMISSION_RATE = 0 as const; // 0% Commission — 100% Refundable
 
@@ -46,8 +46,8 @@ export function computeServiceCommissionSplit(amount: number): CommissionSplit {
 
 /**
  * Wedding Dress & Jewellery Rental:
- * - Rent: 15% Platform Fee | 85% Partner Payout
- * - Sale: 10% Platform Fee | 90% Partner Payout
+ * - Rent: 20% Platform Fee | 80% Partner Payout
+ * - Sale: 20% Platform Fee | 80% Partner Payout
  * - Deposit: 0% Commission (100% refundable to customer)
  */
 export function computeWeddingCommissionSplit(

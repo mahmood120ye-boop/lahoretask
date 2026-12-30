@@ -37,6 +37,7 @@ import {
 import { ServiceJobRequest } from '../types/jobs';
 import { CarWashPackageView } from './CarWashPackageView';
 import { HandymanFolderView, PendingHandymanJobDraft } from './HandymanFolderView';
+import { PolicySectionId } from './PrivacyPolicyView';
 import { PublicPage } from './Navigation';
 import { ResilientImage } from './ResilientImage';
 import { VerifiedBadge } from './VerifiedBadge';
@@ -57,7 +58,7 @@ interface HomeViewProps {
   ) => void;
   onOpenProviderRegistration: () => void;
   onOpenPartnerLogin?: () => void;
-  onOpenPrivacyPolicy: () => void;
+  onOpenPrivacyPolicy: (section?: PolicySectionId) => void;
   onRequireSignIn?: (draft?: PendingHandymanJobDraft) => void;
   restoredHandymanDraft?: PendingHandymanJobDraft | null;
   onClearRestoredHandymanDraft?: () => void;
@@ -643,7 +644,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <button
             type="button"
-            onClick={onOpenPrivacyPolicy}
+            onClick={() => onOpenPrivacyPolicy('privacy')}
             className="w-full text-left rounded-xl bg-[#131620] hover:bg-[#191D29] border border-white/15 hover:border-[#D4AF37] p-4 transition-colors flex items-center justify-between gap-4 cursor-pointer"
           >
             <div className="min-w-0">
@@ -756,7 +757,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
           <button
             type="button"
-            onClick={onOpenPrivacyPolicy}
+            onClick={() => onOpenPrivacyPolicy('privacy')}
             className="w-full text-left rounded-xl bg-[#131620] hover:bg-[#191D29] border border-white/15 hover:border-[#D4AF37] p-4 transition-colors flex items-center justify-between gap-4 cursor-pointer"
           >
             <div className="min-w-0">
@@ -1084,10 +1085,24 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={onOpenPrivacyPolicy}
+            onClick={() => onOpenPrivacyPolicy('privacy')}
             className="hover:text-white underline underline-offset-4 cursor-pointer"
           >
             {isUr ? 'Raazdari Policy' : 'Privacy Policy'}
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenPrivacyPolicy('terms')}
+            className="hover:text-white underline underline-offset-4 cursor-pointer"
+          >
+            Terms
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenPrivacyPolicy('refund')}
+            className="hover:text-white underline underline-offset-4 cursor-pointer"
+          >
+            Refund
           </button>
         </div>
       </div>

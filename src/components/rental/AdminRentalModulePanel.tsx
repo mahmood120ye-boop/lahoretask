@@ -231,9 +231,9 @@ export const AdminRentalModulePanel: React.FC<AdminRentalModulePanelProps> = ({
         setConfig(cfg);
         setLaunchPct(String(Math.round((cfg.launchRentCommissionRate ?? 0.2) * 100)));
         setStandardPct(
-          String(Math.round((cfg.standardRentCommissionRate ?? 0.3) * 100))
+          String(Math.round((cfg.standardRentCommissionRate ?? 0.2) * 100))
         );
-        setSalePct(String(Math.round((cfg.saleCommissionRate ?? 0.15) * 100)));
+        setSalePct(String(Math.round((cfg.saleCommissionRate ?? 0.2) * 100)));
         setCancelFeeInput(String(cfg.cancellationFeePkr ?? 500));
         const fallback =
           cfg.maxItemsPerSubCategory || RENTAL_INITIAL_INVENTORY_LIMIT;
@@ -752,7 +752,7 @@ export const AdminRentalModulePanel: React.FC<AdminRentalModulePanelProps> = ({
                     ? order.salePrice
                     : order.rentAmount;
                 const commPreview = Math.round(
-                  commissionBase * (order.commissionRate || 0.3)
+                  commissionBase * (order.commissionRate || 0.2)
                 );
                 const customerRefundPreview = Math.max(
                   0,
@@ -1073,7 +1073,7 @@ export const AdminRentalModulePanel: React.FC<AdminRentalModulePanelProps> = ({
                                   'Non-return past 72h return deadline converted to sold_no_return by Admin.'
                                 );
                                 setFeedback(
-                                  `${order.referenceCode} converted to sold_no_return with 10% Sale Commission (90% Partner Payout).`
+                                  `${order.referenceCode} converted to sold_no_return with 20% Sale Commission (80% Partner Payout).`
                                 );
                               } catch (err) {
                                 setErrorMsg(
@@ -1087,7 +1087,7 @@ export const AdminRentalModulePanel: React.FC<AdminRentalModulePanelProps> = ({
                             }}
                             className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-purple-700 hover:bg-purple-600 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                           >
-                            Convert to sold_no_return (No Refund · 10% Sale Fee)
+                            Convert to sold_no_return (No Refund · 20% Sale Fee)
                           </button>
                         </div>
                       )}
@@ -1418,7 +1418,7 @@ export const AdminRentalModulePanel: React.FC<AdminRentalModulePanelProps> = ({
                           {p.payoutAccount}
                         </p>
                         <p className="text-xs text-[#F4E4B0] mt-0.5">
-                          Payout: 85% Rent (15% Fee) · 90% Sale (10% Fee) · 0% on Deposit
+                          Payout: 80% Rent (20% Fee) · 80% Sale (20% Fee) · 0% on Deposit
                         </p>
                       </div>
                     </div>
@@ -2045,7 +2045,7 @@ export const AdminRentalModulePanel: React.FC<AdminRentalModulePanelProps> = ({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">
-                    Wedding Rent Fee (Default 15%)
+                    Wedding Rent Fee (Default 20%)
                   </label>
                   <input
                     type="number"
@@ -2209,7 +2209,7 @@ export const AdminRentalModulePanel: React.FC<AdminRentalModulePanelProps> = ({
             </h3>
             {auditLogs.length === 0 ? (
               <p className="text-xs text-slate-400">
-                No commission overrides logged yet. Default rates active: 15% Wedding Rent (85% Payout) / 10% Wedding Sale (90% Payout) / 0% on Refundable Deposit / Rs. 500 Cancellation Fee.
+                No commission overrides logged yet. Default rates active: 20% Wedding Rent (80% Payout) / 20% Wedding Sale (80% Payout) / 0% on Refundable Deposit / Rs. 500 Cancellation Fee.
               </p>
             ) : (
               <div className="overflow-x-auto">

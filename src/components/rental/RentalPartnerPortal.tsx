@@ -169,8 +169,8 @@ export const RentalPartnerPortal: React.FC<RentalPartnerPortalProps> = ({
               id: 'earnings' as const,
               icon: Wallet,
               label: isUr
-                ? 'Kamai (85% Rent / 90% Sale)'
-                : 'Earnings (85% / 90%)',
+                ? 'Kamai (80% Payout)'
+                : 'Earnings (80% Payout)',
             },
             {
               id: 'registration' as const,

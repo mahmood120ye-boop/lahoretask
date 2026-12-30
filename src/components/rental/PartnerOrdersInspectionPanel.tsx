@@ -316,8 +316,8 @@ export const PartnerOrdersInspectionPanel: React.FC<
       await partnerConvertOverdueToSoldNoReturn(order, partner);
       setInfoMsg(
         isUr
-          ? 'Order sold_no_return (10% Sale Fee · 90% Payout) mein tabdeel ho gaya.'
-          : 'Overdue order converted to sold_no_return (10% Sale Fee · 90% Payout).'
+          ? 'Order sold_no_return (20% Sale Fee · 80% Payout) mein tabdeel ho gaya.'
+          : 'Overdue order converted to sold_no_return (20% Sale Fee · 80% Payout).'
       );
     } catch (err) {
       setErrorMsg(
@@ -766,8 +766,8 @@ export const PartnerOrdersInspectionPanel: React.FC<
                         className="min-h-[40px] px-3.5 py-2 rounded-xl bg-red-600/20 border border-red-500/45 text-xs font-extrabold text-red-200 cursor-pointer"
                       >
                         {isUr
-                          ? 'Convert to sold_no_return (10% Sale Fee)'
-                          : 'Convert to sold_no_return (10% Sale Fee)'}
+                          ? 'Convert to sold_no_return (20% Sale Fee)'
+                          : 'Convert to sold_no_return (20% Sale Fee)'}
                       </button>
                     )}
                   </div>

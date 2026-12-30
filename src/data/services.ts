@@ -51,7 +51,7 @@ export const LAHORE_AREA_OPTIONS = [
   'Kot Lakhpat',
 ] as const;
 
-export const ADMIN_CONTACT_EMAIL = 'Lahoretask@gmail.com';
+export const ADMIN_CONTACT_EMAIL = 'lahoretask@gmail.com';
 export const ADMIN_CONTACT_PHONE = '0325-9883600';
 export const ADMIN_CONTACT_TEL = 'tel:03259883600';
 export const ADMIN_WALLET_NUMBER = '03259883600';

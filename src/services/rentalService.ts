@@ -446,11 +446,11 @@ export async function createRentalEscrowOrder(
   const standardRate =
     isV2Policy && typeof liveCfg.standardRentCommissionRate === 'number'
       ? liveCfg.standardRentCommissionRate
-      : RENTAL_STANDARD_COMMISSION_RATE; // 0.15 (15% Fee / 85% Partner Payout)
+      : RENTAL_STANDARD_COMMISSION_RATE; // 0.20 (20% Fee / 80% Partner Payout)
   const saleRate =
     isV2Policy && typeof liveCfg.saleCommissionRate === 'number'
       ? liveCfg.saleCommissionRate
-      : RENTAL_SALE_COMMISSION_RATE; // 0.10 (10% Fee / 90% Partner Payout)
+      : RENTAL_SALE_COMMISSION_RATE; // 0.20 (20% Fee / 80% Partner Payout)
   const liveCancellationFee =
     typeof liveCfg.cancellationFeePkr === 'number'
       ? liveCfg.cancellationFeePkr
@@ -495,7 +495,7 @@ export async function createRentalEscrowOrder(
     lateFeePerDay: item.lateFeePerDay,
     cancellationFee: liveCancellationFee,
     nonReturnBecomesSaleClause:
-      'If item is not returned after 72 hours, the order converts to sold_no_return (10% Sale Commission / 90% Partner Payout applies, no deposit refund).',
+      'If item is not returned after 72 hours, the order converts to sold_no_return (20% Sale Commission / 80% Partner Payout applies, no deposit refund).',
     ...(item.subCategory === 'bridal_jewellery'
       ? { jewelleryImitationClause: JEWELLERY_MANDATORY_DISCLAIMER_TEXT }
       : {}),

@@ -85,14 +85,14 @@ export const PartnerEarningsPanel: React.FC<PartnerEarningsPanelProps> = ({
               </h2>
               <p className="text-xs text-slate-300 mt-0.5">
                 {isUr
-                  ? 'Har Rent order par flat 85% Partner Payout (15% fee), Sale par 90% Partner Payout (10% fee), aur Refundable Deposit par 0% commission.'
-                  : 'Flat 85% Partner Payout on Rent (15% fee), 90% Partner Payout on Sale (10% fee), and 0% commission on Refundable Deposit.'}
+                  ? 'Har Rent order par flat 80% Partner Payout (20% fee), Sale par 80% Partner Payout (20% fee), aur Refundable Deposit par 0% commission.'
+                  : 'Flat 80% Partner Payout on Rent (20% fee), 80% Partner Payout on Sale (20% fee), and 0% commission on Refundable Deposit.'}
               </p>
             </div>
           </div>
 
           <span className="px-3.5 py-1.5 rounded-xl text-xs font-extrabold tabular-nums shrink-0 bg-emerald-500/20 border border-emerald-400/45 text-emerald-300">
-            {totalOrdersCount} {isUr ? 'Orders' : 'Orders'} · 85% Rent / 90% Sale
+            {totalOrdersCount} {isUr ? 'Orders' : 'Orders'} · 80% Rent / 80% Sale
           </span>
         </div>
       </section>
@@ -149,8 +149,8 @@ export const PartnerEarningsPanel: React.FC<PartnerEarningsPanelProps> = ({
         <ShieldCheck className="w-4 h-4 text-[#D4AF37] shrink-0" />
         <span>
           {isUr
-            ? 'Usul: Refundable Deposit par 0% Commission (100% customer refund). Delivery Charges 100% Partner ke hain. Wedding Rent: 15% Fee / 85% Payout · Sale: 10% Fee / 90% Payout.'
-            : 'Rule: 0% Commission on Refundable Deposit (100% returned to customer). 100% Delivery Fee goes to Partner. Wedding Rent = 15% Fee / 85% Payout · Sale = 10% Fee / 90% Payout.'}
+            ? 'Usul: Refundable Deposit par 0% Commission (100% customer refund). Delivery Charges 100% Partner ke hain. Wedding Rent: 20% Fee / 80% Payout · Sale: 20% Fee / 80% Payout.'
+            : 'Rule: 0% Commission on Refundable Deposit (100% returned to customer). 100% Delivery Fee goes to Partner. Wedding Rent = 20% Fee / 80% Payout · Sale = 20% Fee / 80% Payout.'}
         </span>
       </div>
 

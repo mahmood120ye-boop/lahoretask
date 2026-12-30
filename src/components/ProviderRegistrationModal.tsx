@@ -1235,7 +1235,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
             </p>
             <p className="text-xs font-semibold text-slate-300">
               {selectedSkills.length === 1 && selectedSkills[0] === 'Wedding Rental'
-                ? 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
+                ? 'Rent: 80% Payout | Sale: 80% Payout | 0% commission on Deposit'
                 : 'Customer 20% advance deta hai, 80% naqad kaam ke baad.'}
             </p>
           </div>
@@ -1300,8 +1300,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
               </p>
               <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
                 Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain. Wedding:{' '}
-                <span className="text-[#F4E4B0] font-bold">85% Rent</span> (15% fee) /{' '}
-                <span className="text-[#F4E4B0] font-bold">90% Sale</span> (10% fee). Deposit:{' '}
+                <span className="text-[#F4E4B0] font-bold">80% Rent</span> (20% fee) /{' '}
+                <span className="text-[#F4E4B0] font-bold">80% Sale</span> (20% fee). Deposit:{' '}
                 <span className="text-emerald-400 font-bold">0% commission</span>.
               </p>
             </div>
@@ -1629,7 +1629,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     <Wallet className="w-4 h-4 text-[#D4AF37] shrink-0" />
                     <span className="font-normal">
                       {selectedSkills.length === 1 && selectedSkills[0] === 'Wedding Rental'
-                        ? 'Rent: 85% Payout | Sale: 90% Payout | 0% commission on Deposit'
+                        ? 'Rent: 80% Payout | Sale: 80% Payout | 0% commission on Deposit'
                         : 'Customer 20% advance company ko deta hai. Kaam mukammal hone ke baad baqi 80% naqad seedha customer se aap wasool karte hain.'}
                     </span>
                   </div>
