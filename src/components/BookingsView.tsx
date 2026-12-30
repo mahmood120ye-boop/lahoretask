@@ -9,6 +9,8 @@ import {
   ChevronUp,
   Clock,
   CreditCard,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Lock,
@@ -271,6 +273,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
   const [bidsByJob, setBidsByJob] = useState<Record<string, ServiceJobBid[]>>({});
   const [quotesByJob, setQuotesByJob] = useState<Record<string, ServiceJobRevisedQuote[]>>({});
   const [otpsByJob, setOtpsByJob] = useState<Record<string, ServiceJobOtpSecrets>>({});
+  const [revealedOtpByKey, setRevealedOtpByKey] = useState<Record<string, boolean>>({});
   const [escrowDetailsByJob, setEscrowDetailsByJob] = useState<
     Record<string, ServiceJobEscrowDetails>
   >({});
@@ -1935,7 +1938,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                       </div>
                     )}
 
-                    {otps && job.status !== 'released' && job.status !== 'cancelled' && (
+                    {otps && job.status !== 'released' && job.status !== 'cancelled' && (() => {
+                      const startOtpKey = `${job.jobId}:start`;
+                      const completeOtpKey = `${job.jobId}:complete`;
+                      const isStartRevealed = Boolean(revealedOtpByKey[startOtpKey]);
+                      const isCompleteRevealed = Boolean(revealedOtpByKey[completeOtpKey]);
+                      return (
                       <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 space-y-2.5">
                         <div className="grid grid-cols-2 gap-3">
                           <div>
@@ -1943,9 +1951,44 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               <KeyRound className="w-3.5 h-3.5 text-[#D4AF37]" />
                               {isUr ? 'Kaam Shuru OTP' : 'Start Work OTP'}
                             </span>
-                            <p className="text-xl font-extrabold text-[#F4E4B0] tracking-widest tabular-nums mt-0.5">
-                              {otps.startOtp}
-                            </p>
+                            <button
+                              type="button"
+                              aria-pressed={isStartRevealed}
+                              aria-label={
+                                isStartRevealed
+                                  ? isUr
+                                    ? 'Start OTP chhupayein'
+                                    : 'Hide Start Work OTP'
+                                  : isUr
+                                  ? 'Start OTP dekhein'
+                                  : 'Tap to reveal Start Work OTP'
+                              }
+                              onClick={() =>
+                                setRevealedOtpByKey((prev) => ({
+                                  ...prev,
+                                  [startOtpKey]: !prev[startOtpKey],
+                                }))
+                              }
+                              className="mt-1 inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 hover:border-[#D4AF37]/65 text-left cursor-pointer transition-colors"
+                            >
+                              <span className="text-lg sm:text-xl font-extrabold text-[#F4E4B0] tracking-widest tabular-nums">
+                                {isStartRevealed ? otps.startOtp : '••••'}
+                              </span>
+                              {isStartRevealed ? (
+                                <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                              )}
+                            </button>
+                            <span className="text-[10px] text-slate-400 block mt-0.5">
+                              {isStartRevealed
+                                ? isUr
+                                  ? 'Chhupane ke liye tap karein'
+                                  : 'Tap to hide'
+                                : isUr
+                                ? 'Dekhne ke liye tap karein'
+                                : 'Tap to view'}
+                            </span>
                             {job.startOtpVerifiedAt ? (
                               <span className="text-[10px] text-emerald-300 font-semibold block">
                                 {isUr ? 'Tasdeeq Shuda — Kaam Shuru' : 'Verified — Work Started'}
@@ -1961,9 +2004,44 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                               {isUr ? 'Kaam Mukammal OTP' : 'Complete Work OTP'}
                             </span>
-                            <p className="text-xl font-extrabold text-emerald-400 tracking-widest tabular-nums mt-0.5">
-                              {otps.completeOtp}
-                            </p>
+                            <button
+                              type="button"
+                              aria-pressed={isCompleteRevealed}
+                              aria-label={
+                                isCompleteRevealed
+                                  ? isUr
+                                    ? 'Completion OTP chhupayein'
+                                    : 'Hide Complete Work OTP'
+                                  : isUr
+                                  ? 'Completion OTP dekhein'
+                                  : 'Tap to reveal Complete Work OTP'
+                              }
+                              onClick={() =>
+                                setRevealedOtpByKey((prev) => ({
+                                  ...prev,
+                                  [completeOtpKey]: !prev[completeOtpKey],
+                                }))
+                              }
+                              className="mt-1 inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0B0D13] border border-emerald-500/35 hover:border-emerald-400/70 text-left cursor-pointer transition-colors"
+                            >
+                              <span className="text-lg sm:text-xl font-extrabold text-emerald-400 tracking-widest tabular-nums">
+                                {isCompleteRevealed ? otps.completeOtp : '••••'}
+                              </span>
+                              {isCompleteRevealed ? (
+                                <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              )}
+                            </button>
+                            <span className="text-[10px] text-slate-400 block mt-0.5">
+                              {isCompleteRevealed
+                                ? isUr
+                                  ? 'Chhupane ke liye tap karein'
+                                  : 'Tap to hide'
+                                : isUr
+                                ? 'Dekhne ke liye tap karein'
+                                : 'Tap to view'}
+                            </span>
                             {job.completeOtpVerifiedAt ? (
                               <span className="text-[10px] text-emerald-300 font-semibold block">
                                 {isUr ? 'Tasdeeq Shuda' : 'Verified'}
@@ -1995,7 +2073,8 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                           </div>
                         )}
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {quotes.map((q) => (
                       <div
@@ -2770,7 +2849,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
         <span>{isUr ? 'Home Par Jayein' : 'Back to Home'}</span>
       </button>
 
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 mb-6">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 mb-6">
         <div>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
             {isUr ? 'Aap Ki Bookings' : 'Booking History'}
@@ -2784,7 +2863,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
 
         {/* Filter Tabs */}
         <div
-          className="inline-flex items-center gap-1 p-1 bg-[#131620] border border-[#D4AF37]/20 rounded-xl overflow-x-auto"
+          className="grid grid-cols-4 gap-1 p-1 w-full lg:w-auto lg:min-w-[440px] bg-[#131620] border border-[#D4AF37]/20 rounded-xl"
           role="tablist"
           aria-label={isUr ? 'Status ke mutabiq bookings chunein' : 'Filter bookings by status'}
         >
@@ -2802,7 +2881,7 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                   hasUserSelectedFilterRef.current = true;
                   setFilter(tab);
                 }}
-                className={`min-h-[42px] px-3.5 py-2 rounded-lg text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer transition-colors tabular-nums inline-flex items-center gap-1.5 ${
+                className={`min-h-[38px] px-1 sm:px-2.5 py-1.5 rounded-lg text-[10px] sm:text-xs font-semibold tracking-tight leading-tight min-w-0 cursor-pointer transition-colors tabular-nums inline-flex items-center justify-center gap-0.5 sm:gap-1 text-center ${
                   active
                     ? 'bg-[#D4AF37] text-[#06070A] shadow-sm'
                     : isActionNeededWithItems
@@ -2810,12 +2889,12 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
                     : 'text-slate-300 hover:text-[#E5C76B]'
                 }`}
               >
-                <span>{getTabLabel(tab)}</span>
+                <span className="truncate">{getTabLabel(tab)}</span>
                 <span
                   className={
                     isActionNeededWithItems && !active
-                      ? 'px-1.5 py-0.5 rounded-full bg-emerald-600 text-white text-[11px] font-extrabold leading-none'
-                      : ''
+                      ? 'px-1 py-0.5 rounded-full bg-emerald-600 text-white text-[9px] sm:text-[10px] font-extrabold leading-none shrink-0'
+                      : 'shrink-0'
                   }
                 >
                   {isActionNeededWithItems && !active ? counts[tab] : `(${counts[tab]})`}

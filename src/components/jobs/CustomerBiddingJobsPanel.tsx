@@ -5,6 +5,8 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
   Lock,
@@ -139,6 +141,7 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
   const [disputeByJob, setDisputeByJob] = useState<Record<string, string>>({});
   const [showDisputeJobId, setShowDisputeJobId] = useState<string | null>(null);
   const [ratingByJob, setRatingByJob] = useState<Record<string, number>>({});
+  const [revealedOtpByKey, setRevealedOtpByKey] = useState<Record<string, boolean>>({});
   const [reviewByJob, setReviewByJob] = useState<Record<string, string>>({});
   const [ratingToast, setRatingToast] = useState<string>('');
 
@@ -1338,7 +1341,12 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                     )}
 
                     {/* Customer 4-Digit In-App OTPs */}
-                    {otps && job.status !== 'released' && job.status !== 'cancelled' && (
+                    {otps && job.status !== 'released' && job.status !== 'cancelled' && (() => {
+                      const startOtpKey = `${job.jobId}:start`;
+                      const completeOtpKey = `${job.jobId}:complete`;
+                      const isStartRevealed = Boolean(revealedOtpByKey[startOtpKey]);
+                      const isCompleteRevealed = Boolean(revealedOtpByKey[completeOtpKey]);
+                      return (
                       <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/30 p-3.5 space-y-2.5">
                         <div className="grid grid-cols-2 gap-3">
                           <div>
@@ -1346,9 +1354,44 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                               <KeyRound className="w-3.5 h-3.5 text-[#D4AF37]" />
                               {isUr ? 'Kaam Shuru OTP' : 'Start Job OTP'}
                             </span>
-                            <p className="text-xl font-extrabold text-[#F4E4B0] tracking-widest tabular-nums mt-0.5">
-                              {otps.startOtp}
-                            </p>
+                            <button
+                              type="button"
+                              aria-pressed={isStartRevealed}
+                              aria-label={
+                                isStartRevealed
+                                  ? isUr
+                                    ? 'Start OTP chhupayein'
+                                    : 'Hide Start Job OTP'
+                                  : isUr
+                                  ? 'Start OTP dekhein'
+                                  : 'Tap to reveal Start Job OTP'
+                              }
+                              onClick={() =>
+                                setRevealedOtpByKey((prev) => ({
+                                  ...prev,
+                                  [startOtpKey]: !prev[startOtpKey],
+                                }))
+                              }
+                              className="mt-1 inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0B0D13] border border-[#D4AF37]/30 hover:border-[#D4AF37]/65 text-left cursor-pointer transition-colors"
+                            >
+                              <span className="text-lg sm:text-xl font-extrabold text-[#F4E4B0] tracking-widest tabular-nums">
+                                {isStartRevealed ? otps.startOtp : '••••'}
+                              </span>
+                              {isStartRevealed ? (
+                                <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5 text-[#D4AF37] shrink-0" />
+                              )}
+                            </button>
+                            <span className="text-[10px] text-slate-400 block mt-0.5">
+                              {isStartRevealed
+                                ? isUr
+                                  ? 'Chhupane ke liye tap karein'
+                                  : 'Tap to hide'
+                                : isUr
+                                ? 'Dekhne ke liye tap karein'
+                                : 'Tap to view'}
+                            </span>
                             {job.startOtpVerifiedAt ? (
                               <span className="text-[10px] text-emerald-300 font-semibold block">
                                 {isUr ? 'Verified — Kaam Shuru' : 'Verified — Job Started'}
@@ -1364,9 +1407,44 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                               {isUr ? 'Kaam Mukammal OTP' : 'Complete Job OTP'}
                             </span>
-                            <p className="text-xl font-extrabold text-emerald-400 tracking-widest tabular-nums mt-0.5">
-                              {otps.completeOtp}
-                            </p>
+                            <button
+                              type="button"
+                              aria-pressed={isCompleteRevealed}
+                              aria-label={
+                                isCompleteRevealed
+                                  ? isUr
+                                    ? 'Completion OTP chhupayein'
+                                    : 'Hide Complete Job OTP'
+                                  : isUr
+                                  ? 'Completion OTP dekhein'
+                                  : 'Tap to reveal Complete Job OTP'
+                              }
+                              onClick={() =>
+                                setRevealedOtpByKey((prev) => ({
+                                  ...prev,
+                                  [completeOtpKey]: !prev[completeOtpKey],
+                                }))
+                              }
+                              className="mt-1 inline-flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#0B0D13] border border-emerald-500/35 hover:border-emerald-400/70 text-left cursor-pointer transition-colors"
+                            >
+                              <span className="text-lg sm:text-xl font-extrabold text-emerald-400 tracking-widest tabular-nums">
+                                {isCompleteRevealed ? otps.completeOtp : '••••'}
+                              </span>
+                              {isCompleteRevealed ? (
+                                <EyeOff className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              ) : (
+                                <Eye className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                              )}
+                            </button>
+                            <span className="text-[10px] text-slate-400 block mt-0.5">
+                              {isCompleteRevealed
+                                ? isUr
+                                  ? 'Chhupane ke liye tap karein'
+                                  : 'Tap to hide'
+                                : isUr
+                                ? 'Dekhne ke liye tap karein'
+                                : 'Tap to view'}
+                            </span>
                             {job.completeOtpVerifiedAt ? (
                               <span className="text-[10px] text-emerald-300 font-semibold block">
                                 {isUr ? 'Tasdeeq Shuda' : 'Verified'}
@@ -1398,7 +1476,8 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
                           </div>
                         )}
                       </div>
-                    )}
+                      );
+                    })()}
 
                     {/* Pending Revised Quotes */}
                     {quotes.map((q) => (

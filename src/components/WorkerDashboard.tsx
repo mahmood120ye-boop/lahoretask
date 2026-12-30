@@ -862,61 +862,72 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
 
         {/* Top-Level Partner Navigation: Pending / Rate Sent / Confirmed / Completed */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-          <div className="grid grid-cols-4 gap-1 sm:gap-1.5 w-full sm:flex-1 p-1 bg-[#131620] border border-[#D4AF37]/25 rounded-xl">
+          <div
+            className="grid grid-cols-4 gap-1 w-full sm:flex-1 p-1 bg-[#131620] border border-[#D4AF37]/25 rounded-xl"
+            role="tablist"
+            aria-label={isUr ? 'Worker jobs tabs' : 'Worker jobs tabs'}
+          >
             <button
               type="button"
+              role="tab"
+              aria-selected={partnerTab === 'new_tasks'}
               onClick={() => selectPartnerTab('new_tasks')}
               data-testid="worker-tab-pending"
-              className={`relative min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
+              className={`min-h-[38px] px-1 sm:px-2 py-1.5 rounded-lg text-[10px] sm:text-xs font-bold tracking-tight leading-tight min-w-0 cursor-pointer transition-colors flex items-center justify-center gap-0.5 sm:gap-1 text-center tabular-nums ${
                 partnerTab === 'new_tasks'
                   ? 'bg-[#D4AF37] text-[#06070A]'
                   : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>{isUr ? 'Naye Kaam' : 'Pending'}</span>
+              <span className="truncate">{isUr ? 'Naye Kaam' : 'Pending'}</span>
               {tabCounts.isLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
+                <Loader2 className="w-3 h-3 animate-spin opacity-80 shrink-0" />
               ) : (
-                <span className="text-sm sm:text-base font-extrabold tabular-nums">
-                  {tabCounts.newTasks}
-                </span>
-              )}
-              {!tabCounts.isLoading && tabCounts.newTasks > 0 && partnerTab !== 'new_tasks' && (
-                <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-amber-500 text-[#09090B] text-[9px] font-extrabold leading-none tabular-nums shadow">
-                  {tabCounts.newTasks}
+                <span
+                  className={
+                    tabCounts.newTasks > 0 && partnerTab !== 'new_tasks'
+                      ? 'px-1 py-0.5 rounded-full bg-amber-500 text-[#09090B] text-[9px] sm:text-[10px] font-extrabold leading-none shrink-0'
+                      : 'font-extrabold shrink-0'
+                  }
+                >
+                  {tabCounts.newTasks > 0 && partnerTab !== 'new_tasks'
+                    ? tabCounts.newTasks
+                    : `(${tabCounts.newTasks})`}
                 </span>
               )}
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={partnerTab === 'my_bids'}
               onClick={() => selectPartnerTab('my_bids')}
               data-testid="worker-tab-rate-sent"
-              className={`min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
+              className={`min-h-[38px] px-1 sm:px-2 py-1.5 rounded-lg text-[10px] sm:text-xs font-bold tracking-tight leading-tight min-w-0 cursor-pointer transition-colors flex items-center justify-center gap-0.5 sm:gap-1 text-center tabular-nums ${
                 partnerTab === 'my_bids'
                   ? 'bg-[#D4AF37] text-[#06070A]'
                   : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>{isUr ? 'Rate Sent' : 'Rate Sent'}</span>
+              <span className="truncate">{isUr ? 'Rate Sent' : 'Rate Sent'}</span>
               {tabCounts.isLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
+                <Loader2 className="w-3 h-3 animate-spin opacity-80 shrink-0" />
               ) : (
-                <span className="text-sm sm:text-base font-extrabold tabular-nums">
-                  {tabCounts.myBids}
-                </span>
+                <span className="font-extrabold shrink-0">({tabCounts.myBids})</span>
               )}
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={partnerTab === 'my_jobs'}
               onClick={() => selectPartnerTab('my_jobs')}
               data-testid="worker-tab-confirmed"
-              className={`relative min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
+              className={`min-h-[38px] px-1 sm:px-2 py-1.5 rounded-lg text-[10px] sm:text-xs font-bold tracking-tight leading-tight min-w-0 cursor-pointer transition-colors flex items-center justify-center gap-0.5 sm:gap-1 text-center tabular-nums ${
                 partnerTab === 'my_jobs'
                   ? 'bg-[#D4AF37] text-[#06070A]'
                   : 'bg-[#0B0D13] text-slate-300 border border-white/10 hover:text-[#F4E4B0]'
               }`}
             >
-              <span>
+              <span className="truncate">
                 {inProgressTotalCount > 0
                   ? isUr
                     ? 'Jaari / Confirm'
@@ -926,47 +937,33 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   : 'Confirmed'}
               </span>
               {tabCounts.isAcceptedLoading || isLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
+                <Loader2 className="w-3 h-3 animate-spin opacity-80 shrink-0" />
               ) : (
-                <>
-                  <span className="text-sm sm:text-base font-extrabold tabular-nums">
-                    {unifiedActiveCount}
-                  </span>
-                  {inProgressTotalCount > 0 && (
-                    <span
-                      className={`text-[9px] font-bold leading-none tabular-nums ${
-                        partnerTab === 'my_jobs' ? 'text-[#06070A]/80' : 'text-emerald-300'
-                      }`}
-                    >
-                      {inProgressTotalCount} {isUr ? 'Jaari' : 'In Prog'} · {confirmedOnlyTotalCount}{' '}
-                      {isUr ? 'Conf' : 'Conf'}
-                    </span>
-                  )}
-                </>
+                <span className="font-extrabold shrink-0">({unifiedActiveCount})</span>
               )}
               {tabCounts.newlyConfirmedCount > 0 && (
-                <span className="absolute -top-1.5 -right-1 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-extrabold leading-none tabular-nums shadow">
+                <span className="px-1 py-0.5 rounded-full bg-red-500 text-white text-[9px] font-extrabold leading-none shrink-0">
                   +{tabCounts.newlyConfirmedCount}
                 </span>
               )}
             </button>
             <button
               type="button"
+              role="tab"
+              aria-selected={partnerTab === 'completed'}
               onClick={() => selectPartnerTab('completed')}
               data-testid="partner-completed-tab"
-              className={`min-h-[58px] px-1 sm:px-2.5 py-2 rounded-lg text-[11px] sm:text-sm font-bold cursor-pointer transition-colors flex flex-col items-center justify-center gap-0.5 text-center leading-tight ${
+              className={`min-h-[38px] px-1 sm:px-2 py-1.5 rounded-lg text-[10px] sm:text-xs font-bold tracking-tight leading-tight min-w-0 cursor-pointer transition-colors flex items-center justify-center gap-0.5 sm:gap-1 text-center tabular-nums ${
                 partnerTab === 'completed'
                   ? 'bg-emerald-500 text-[#06130E]'
                   : 'bg-[#0B0D13] text-emerald-300 border border-emerald-500/35 hover:border-emerald-400'
               }`}
             >
-              <span>{isUr ? 'Mukammal' : 'Completed'}</span>
+              <span className="truncate">{isUr ? 'Mukammal' : 'Completed'}</span>
               {tabCounts.isAcceptedLoading || isLoading ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin opacity-80 shrink-0" />
+                <Loader2 className="w-3 h-3 animate-spin opacity-80 shrink-0" />
               ) : (
-                <span className="text-sm sm:text-base font-extrabold tabular-nums">
-                  {unifiedCompletedCount}
-                </span>
+                <span className="font-extrabold shrink-0">({unifiedCompletedCount})</span>
               )}
             </button>
           </div>
@@ -1281,59 +1278,90 @@ export const WorkerDashboard: React.FC<WorkerDashboardProps> = ({
                   )}
 
                   {/* Live Progress Action Controls */}
-                  <div className="pt-3 border-t border-[#D4AF37]/15">
-                    <span className="block text-xs font-semibold text-slate-400 mb-2">
-                      {isUr ? 'Kaam Ki Halat Update Karein' : 'Update Job Status'}
-                    </span>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                      {PROGRESS_STEPS.map((step) => {
-                        const isCurrent = currentProgress === step.value;
-                        const isJobFinished =
-                          job.status === 'Completed' || currentProgress === 'Job Completed';
-                        const isDisabled =
-                          updatingId === job.id ||
-                          isCurrent ||
-                          (isJobFinished && step.value !== 'Job Completed');
+                  {(() => {
+                    const isJobCancelled = job.status === 'Cancelled';
+                    const isJobCompletedFinal =
+                      job.status === 'Completed' || currentProgress === 'Job Completed';
+                    const isJobFinished = isJobCancelled || isJobCompletedFinal;
 
-                        return (
-                          <button
-                            key={step.value}
-                            type="button"
-                            disabled={isDisabled}
-                            onClick={() => void handleProgressClick(job.id, step.value)}
-                            className={`min-h-[46px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:cursor-default ${
-                              isCurrent
-                                ? step.value === 'Job Completed'
-                                  ? 'bg-emerald-700 text-white border border-emerald-500'
-                                  : 'bg-[#D4AF37] text-[#06070A] border border-[#D4AF37]'
-                                : isJobFinished
-                                ? 'bg-[#131620] text-slate-600 border border-[#D4AF37]/10'
-                                : 'bg-[#131620] border border-[#D4AF37]/30 text-white hover:border-[#D4AF37]'
+                    if (isJobFinished) {
+                      return (
+                        <div className="pt-3 border-t border-[#D4AF37]/15">
+                          <div
+                            className={`min-h-[46px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 w-full sm:w-auto ${
+                              isJobCancelled
+                                ? 'bg-red-950/60 text-red-200 border border-red-500/50'
+                                : 'bg-emerald-700 text-white border border-emerald-500'
                             }`}
                           >
-                            {updatingId === job.id && !isCurrent ? (
-                              <Loader2 className="w-4 h-4 animate-spin" />
-                            ) : step.value === 'On the Way' ? (
-                              <Truck className="w-4 h-4" />
-                            ) : step.value === 'Started Work' ? (
-                              <Wrench className="w-4 h-4" />
+                            {isJobCancelled ? (
+                              <Clock className="w-4 h-4 shrink-0" />
                             ) : (
-                              <CheckCircle2 className="w-4 h-4" />
+                              <CheckCircle2 className="w-4 h-4 shrink-0" />
                             )}
                             <span>
-                              {updatingId === job.id && !isCurrent
+                              {isJobCancelled
                                 ? isUr
-                                  ? 'Update Ho Raha Hai...'
-                                  : 'Updating...'
+                                  ? 'Mansookh'
+                                  : 'Cancelled'
                                 : isUr
-                                ? step.labelUr
-                                : step.labelEn}
+                                ? 'Kaam Mukammal'
+                                : 'Job Completed'}
                             </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <div className="pt-3 border-t border-[#D4AF37]/15">
+                        <span className="block text-xs font-semibold text-slate-400 mb-2">
+                          {isUr ? 'Kaam Ki Halat Update Karein' : 'Update Job Status'}
+                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          {PROGRESS_STEPS.map((step) => {
+                            const isCurrent = currentProgress === step.value;
+                            const isDisabled = updatingId === job.id || isCurrent;
+
+                            return (
+                              <button
+                                key={step.value}
+                                type="button"
+                                disabled={isDisabled}
+                                onClick={() => void handleProgressClick(job.id, step.value)}
+                                className={`min-h-[46px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:cursor-default ${
+                                  isCurrent
+                                    ? step.value === 'Job Completed'
+                                      ? 'bg-emerald-700 text-white border border-emerald-500'
+                                      : 'bg-[#D4AF37] text-[#06070A] border border-[#D4AF37]'
+                                    : 'bg-[#131620] border border-[#D4AF37]/30 text-white hover:border-[#D4AF37]'
+                                }`}
+                              >
+                                {updatingId === job.id && !isCurrent ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : step.value === 'On the Way' ? (
+                                  <Truck className="w-4 h-4" />
+                                ) : step.value === 'Started Work' ? (
+                                  <Wrench className="w-4 h-4" />
+                                ) : (
+                                  <CheckCircle2 className="w-4 h-4" />
+                                )}
+                                <span>
+                                  {updatingId === job.id && !isCurrent
+                                    ? isUr
+                                      ? 'Update Ho Raha Hai...'
+                                      : 'Updating...'
+                                    : isUr
+                                    ? step.labelUr
+                                    : step.labelEn}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })()}
                 </article>
               );
             })}

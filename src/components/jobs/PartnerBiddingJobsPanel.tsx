@@ -2283,17 +2283,32 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       <span className="text-slate-300">{categoryLabel}</span>
                       <span
                         className={`px-2 py-0.5 rounded-full border text-[10px] font-extrabold ${
-                          isEscrowConfirmed
+                          normConfStatus === 'cancelled'
+                            ? 'bg-red-950/80 border-red-500/50 text-red-200'
+                            : isEscrowConfirmed
                             ? 'bg-emerald-950/90 border-emerald-500/50 text-emerald-300'
                             : 'bg-amber-950/80 border-amber-400/50 text-amber-200'
                         }`}
                       >
                         {formatJobDisplayStatusLabel(
                           {
-                            status: isJobCompleted ? 'completed' : job.status,
+                            status:
+                              normConfStatus === 'cancelled'
+                                ? 'cancelled'
+                                : isJobCompleted
+                                ? 'completed'
+                                : job.status,
                             isEscrowActive: isEscrowConfirmed,
-                            isOfferAcceptedAwaitingPayment: !isEscrowConfirmed && !isAwaitingVerification && !isJobCompleted && job.status !== 'in_progress',
-                            isAwaitingVerification,
+                            isOfferAcceptedAwaitingPayment:
+                              !isEscrowConfirmed &&
+                              !isAwaitingVerification &&
+                              !isJobCompleted &&
+                              normConfStatus !== 'cancelled' &&
+                              job.status !== 'in_progress',
+                            isAwaitingVerification:
+                              !isJobCompleted &&
+                              normConfStatus !== 'cancelled' &&
+                              isAwaitingVerification,
                           },
                           language
                         )}
@@ -2324,7 +2339,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   </div>
                 </div>
 
-                {isAwaitingVerification && (
+                {!isJobCompleted && normConfStatus !== 'cancelled' && isAwaitingVerification && (
                   <div className="rounded-xl bg-amber-950/45 border border-amber-400/50 px-3 py-2 flex items-center gap-2 text-xs font-bold text-amber-200">
                     <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                     <span>{getPartnerAwaitingVerificationLabel(language)}</span>
@@ -3596,29 +3611,42 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                   normStatus === 'completed' ||
                   job.escrowStatus === 'released';
 
-                const statusBadgeLabel = isAwaitingVerification
-                  ? formatJobDisplayStatusLabel({ isAwaitingVerification: true }, language)
-                  : isOfferAcceptedAwaitingPay
-                  ? formatJobDisplayStatusLabel({ isOfferAcceptedAwaitingPayment: true }, language)
-                  : job.status === SERVICE_JOB_STATUS.ESCROW_CONFIRMED
-                  ? isUr
-                    ? '20% Advance Mehfooz · Kaam Shuru Karein'
-                    : '20% Advance Confirmed · Ready to Start'
-                  : job.status === SERVICE_JOB_STATUS.IN_PROGRESS
-                  ? formatJobDisplayStatusLabel({ status: 'in_progress' }, language)
-                  : job.status === SERVICE_JOB_STATUS.COMPLETED_AWAITING_RELEASE
-                  ? isUr
-                    ? 'Kaam Mukammal · Release Ka Intezar'
-                    : 'Work Completed · Awaiting Customer Release'
-                  : job.status === SERVICE_JOB_STATUS.RELEASED
-                  ? isUr
-                    ? 'Mukammal Aur Paid'
-                    : 'Completed & Released'
-                  : job.status === SERVICE_JOB_STATUS.DISPUTED
-                  ? formatJobDisplayStatusLabel({ status: 'disputed' }, language)
-                  : isEscrowConfirmed
-                  ? formatJobDisplayStatusLabel({ status: 'escrow_confirmed', isEscrowActive: true }, language)
-                  : formatJobDisplayStatusLabel({ isOfferAcceptedAwaitingPayment: true }, language);
+                const isJobFinalized =
+                  normStatus === 'released' ||
+                  normStatus === 'completed' ||
+                  normStatus === 'cancelled' ||
+                  job.escrowStatus === 'released';
+
+                const statusBadgeLabel =
+                  normStatus === 'cancelled'
+                    ? isUr
+                      ? 'Mansookh'
+                      : 'Cancelled'
+                    : job.status === SERVICE_JOB_STATUS.RELEASED ||
+                      normStatus === 'completed' ||
+                      job.escrowStatus === 'released'
+                    ? isUr
+                      ? 'Mukammal Aur Paid'
+                      : 'Completed & Released'
+                    : job.status === SERVICE_JOB_STATUS.COMPLETED_AWAITING_RELEASE
+                    ? isUr
+                      ? 'Kaam Mukammal · Release Ka Intezar'
+                      : 'Work Completed · Awaiting Customer Release'
+                    : isAwaitingVerification
+                    ? formatJobDisplayStatusLabel({ isAwaitingVerification: true }, language)
+                    : isOfferAcceptedAwaitingPay
+                    ? formatJobDisplayStatusLabel({ isOfferAcceptedAwaitingPayment: true }, language)
+                    : job.status === SERVICE_JOB_STATUS.ESCROW_CONFIRMED
+                    ? isUr
+                      ? '20% Advance Mehfooz · Kaam Shuru Karein'
+                      : '20% Advance Confirmed · Ready to Start'
+                    : job.status === SERVICE_JOB_STATUS.IN_PROGRESS
+                    ? formatJobDisplayStatusLabel({ status: 'in_progress' }, language)
+                    : job.status === SERVICE_JOB_STATUS.DISPUTED
+                    ? formatJobDisplayStatusLabel({ status: 'disputed' }, language)
+                    : isEscrowConfirmed
+                    ? formatJobDisplayStatusLabel({ status: 'escrow_confirmed', isEscrowActive: true }, language)
+                    : formatJobDisplayStatusLabel({ isOfferAcceptedAwaitingPayment: true }, language);
 
                 const isExpanded = Boolean(expandedJobIds[`my-${job.jobId}`]);
                 const isHighlighted = highlightedConfirmedJobId === job.jobId;
@@ -3708,7 +3736,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       </div>
                     </div>
 
-                    {isAwaitingVerification && (
+                    {!isJobCompleted && normStatus !== 'cancelled' && isAwaitingVerification && (
                       <div className="rounded-xl bg-amber-950/45 border border-amber-400/50 px-3 py-2 flex items-center gap-2 text-xs font-bold text-amber-200">
                         <Clock className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                         <span>{getPartnerAwaitingVerificationLabel(language)}</span>
@@ -3953,7 +3981,15 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <span className="text-emerald-300 font-bold flex items-center gap-1.5">
                                 <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                                <span>{isUr ? '20% Advance Confirmed · Rabta Khul Gaya' : '20% Advance Paid · Contact Unlocked'}</span>
+                                <span>
+                                  {isJobFinalized
+                                    ? isUr
+                                      ? 'Customer Rabta'
+                                      : 'Customer Contact'
+                                    : isUr
+                                    ? '20% Advance Confirmed · Rabta Khul Gaya'
+                                    : '20% Advance Paid · Contact Unlocked'}
+                                </span>
                               </span>
                               {privatePhone && (
                                 <a
@@ -4294,8 +4330,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
                       );
                     })()}
 
-                    {/* Checklist shown ticked once completed (without Complete Job button) */}
-                    {isJobCompleted && (
+                    {/* Checklist shown ticked while awaiting customer release; hidden once finalized */}
+                    {normStatus === 'completed_awaiting_release' && (
                       <div className="rounded-xl bg-[#131620] border border-emerald-500/35 p-3">
                         {renderCompletionChecklist(job)}
                       </div>
