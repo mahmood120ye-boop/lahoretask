@@ -375,160 +375,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
     );
   }
 
-  // 2. Separate Workers Page
+  // 2. Separate Workers Page (Partner Assignment Message)
   if (activePublicPage === 'workers') {
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 py-5 sm:py-8 space-y-6">
+      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-16 sm:py-24 text-center space-y-6">
+        <div className="w-16 h-16 mx-auto rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shadow-[0_0_24px_rgba(212,175,55,0.2)]">
+          <ShieldCheck className="w-8 h-8" />
+        </div>
+        <div className="space-y-3">
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
+            {isUr ? 'Partner Assignment' : 'Partner Assignment'}
+          </h1>
+          <p className="text-base sm:text-lg text-[#F4E4B0] font-medium max-w-lg mx-auto leading-relaxed">
+            {isUr
+              ? 'Booking ke baad aap ko partner assign hota hai.'
+              : 'Partners are assigned after you book a service.'}
+          </p>
+        </div>
         <div>
           <button
             type="button"
             onClick={() => onChangePublicPage('home')}
-            className="inline-flex items-center gap-2 min-h-[44px] text-sm font-semibold text-slate-300 hover:text-[#D4AF37] cursor-pointer transition-colors"
+            className="min-h-[44px] px-6 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors shadow-[0_0_20px_rgba(212,175,55,0.25)]"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>{isUr ? 'Home Par Wapis Jayein' : 'Back to Home'}</span>
+            <span>{isUr ? 'Ghar Par Wapis Jayein' : 'Back to Home'}</span>
           </button>
-        </div>
-
-        <div>
-          <p className="text-xs font-bold tracking-wider uppercase text-[#D4AF37] mb-1">
-            {isUr ? 'Verified Partners' : 'Verified Partners'}
-          </p>
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            {isUr ? 'Hamare Verified Partners' : 'Verified Partners Ready Today'}
-          </h1>
-          <p className="mt-1 text-sm text-slate-300">{serviceAreasText}</p>
-        </div>
-
-        {comingSoonNoticeCatId && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="rounded-xl bg-[#131620] border border-[#D4AF37]/45 px-4 py-3 flex items-center justify-between gap-3 text-sm text-[#F4E4B0]"
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Clock className="w-4 h-4 text-[#D4AF37] shrink-0" />
-              <span className="font-semibold">{comingSoonMessageText}</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setComingSoonNoticeCatId(null)}
-              className="text-xs font-bold text-slate-300 hover:text-white cursor-pointer shrink-0"
-            >
-              {isUr ? 'Theek Hai' : 'OK'}
-            </button>
-          </div>
-        )}
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-          {workerCards.map((worker) => {
-            const isWorkerComingSoon = isComingSoonCategory(worker.category.id);
-            return (
-              <article
-                key={worker.id}
-                className={`bg-[#0B0D13] rounded-2xl border p-5 flex flex-col justify-between gap-4 transition-colors ${
-                  isWorkerComingSoon
-                    ? 'border-white/15 opacity-90'
-                    : 'border-[#D4AF37]/30 hover:border-[#D4AF37]'
-                }`}
-              >
-                <div className="space-y-4">
-                  <div className="flex items-center gap-3.5">
-                    <ResilientImage
-                      src={worker.photo}
-                      alt={worker.name}
-                      className="w-14 h-14 rounded-xl object-cover border-2 border-[#D4AF37] shrink-0"
-                    />
-                    <div className="min-w-0">
-                      <h2 className="font-display text-lg font-bold text-white truncate">
-                        {worker.name}
-                      </h2>
-                      <p className="text-xs text-[#D4AF37] font-semibold truncate">
-                        {worker.specialtyLabel}
-                      </p>
-                      {worker.area && (
-                        <p className="text-[11px] text-slate-300 truncate mt-0.5 flex items-center gap-1">
-                          <MapPin className="w-3 h-3 text-[#D4AF37] shrink-0" />
-                          <span>{worker.area}</span>
-                        </p>
-                      )}
-                      <div className="mt-1 flex items-center gap-2 flex-wrap">
-                        <span className="inline-flex items-center gap-1 text-xs font-bold text-[#F4E4B0] tabular-nums">
-                          <Star className="w-3.5 h-3.5 fill-[#D4AF37] text-[#D4AF37]" />
-                          <span>{worker.stars}</span>
-                        </span>
-                        {worker.verified && <VerifiedBadge language={language} />}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl bg-[#131620] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-2">
-                    <span className="text-xs text-slate-300">
-                      {isWorkerComingSoon
-                        ? comingSoonBadgeText
-                        : worker.category.id !== 'courier'
-                        ? isUr
-                          ? 'Chat & Offer Rate'
-                          : 'Chat & Offer Rate'
-                        : isUr
-                        ? 'Wazan + Fasla Rate'
-                        : 'Weight & Distance Rate'}
-                    </span>
-                    {!isWorkerComingSoon && (
-                      <span className="text-base font-bold text-[#F4E4B0] tabular-nums">
-                        {isUr
-                          ? `${formatPKR(worker.category.startingPrice)} Se Shuru`
-                          : `From ${formatPKR(worker.category.startingPrice)}`}
-                      </span>
-                    )}
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  aria-disabled={isWorkerComingSoon || undefined}
-                  onClick={() => {
-                    if (isWorkerComingSoon) {
-                      showComingSoonNotice(worker.category.id);
-                      return;
-                    }
-                    if (worker.category.id !== 'courier') {
-                      onChangePublicPage('home');
-                      onSelectCategory(worker.category.id);
-                      return;
-                    }
-                    onBookService(
-                      worker.category.subServices[0],
-                      worker.category,
-                      worker.preselectWorkerName
-                    );
-                  }}
-                  className={`w-full min-h-[44px] px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-all ${
-                    isWorkerComingSoon
-                      ? 'bg-[#1A1F2E] border border-[#D4AF37]/35 text-[#F4E4B0]/90 cursor-pointer'
-                      : 'bg-[#D4AF37] hover:bg-[#E5C76B] active:scale-[0.98] text-[#09090B] cursor-pointer'
-                  }`}
-                >
-                  <span>
-                    {isWorkerComingSoon
-                      ? comingSoonBadgeText
-                      : worker.category.id !== 'courier'
-                      ? isUr
-                        ? 'Chat & Rate Lagwayein'
-                        : 'Get Rate in Chat'
-                      : isUr
-                      ? 'Abhi Courier Book Karo'
-                      : 'Book Courier Now'}
-                  </span>
-                  {isWorkerComingSoon ? (
-                    <Clock className="w-4 h-4 text-[#D4AF37]" />
-                  ) : (
-                    <ArrowRight className="w-4 h-4" />
-                  )}
-                </button>
-              </article>
-            );
-          })}
         </div>
       </div>
     );
@@ -1062,13 +934,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           <span>{serviceAreasText}</span>
         </span>
         <div className="flex items-center gap-4 font-semibold text-[#F4E4B0]">
-          <button
-            type="button"
-            onClick={() => onChangePublicPage('workers')}
-            className="hover:text-white underline underline-offset-4 cursor-pointer"
-          >
-            {isUr ? 'Partner' : 'Partners'}
-          </button>
+
           <button
             type="button"
             onClick={() => onChangePublicPage('about')}

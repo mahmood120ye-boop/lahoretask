@@ -174,13 +174,7 @@ export const TopBar: React.FC<NavigationProps> = ({
           >
             {isUr ? 'Khidmat' : 'Services'}
           </button>
-          <button
-            type="button"
-            onClick={() => onNavigateSection('workers-section')}
-            className={navBtnClass(activeTab === 'home' && activePublicPage === 'workers')}
-          >
-            {isUr ? 'Partner' : 'Partners'}
-          </button>
+
           <button
             type="button"
             onClick={() => onNavigateSection('about-section')}

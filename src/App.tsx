@@ -3379,13 +3379,7 @@ export default function App() {
             >
               {language === 'ur' ? 'Khidmat aur Qimatein' : 'Services & Prices'}
             </button>
-            <button
-              type="button"
-              onClick={() => handleNavigateSection('workers-section')}
-              className="hover:text-[#E5C76B] cursor-pointer transition-colors"
-            >
-              {language === 'ur' ? 'Partner' : 'Partners'}
-            </button>
+
             <button
               type="button"
               onClick={() => handleNavigateSection('about-section')}
