@@ -128,11 +128,8 @@ function isValidStrictPkPhone(raw: string): boolean {
 }
 
 function isValidTransactionId(raw: string): boolean {
-  const trimmed = raw.trim();
-  if (trimmed.length < 8 || trimmed.length > 60) return false;
-  if (!/^[a-zA-Z0-9\s-]+$/.test(trimmed)) return false;
-  const alnumCount = trimmed.replace(/[^a-zA-Z0-9]/g, '').length;
-  return alnumCount >= 8;
+  const clean = raw.replace(/\s+/g, '').trim().toUpperCase();
+  return /^[A-Z0-9]{6,30}$/.test(clean) && !/^([A-Z0-9])\1+$/.test(clean);
 }
 
 function buildUpcomingDays(count = 7, lang: LanguageMode = 'en') {
@@ -1569,8 +1566,9 @@ export const BookingSheet: React.FC<BookingSheetProps> = ({
               remainingAmount={remaining70Amount}
               transactionId={transactionId}
               onTransactionIdChange={(val) => {
-                setTransactionId(val);
-                if (fieldErrors.transactionId && isValidTransactionId(val)) {
+                const cleanTid = val.replace(/\s+/g, '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 30);
+                setTransactionId(cleanTid);
+                if (fieldErrors.transactionId && isValidTransactionId(cleanTid)) {
                   setFieldErrors((prev) => ({ ...prev, transactionId: undefined }));
                 }
               }}

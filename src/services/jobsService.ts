@@ -2709,9 +2709,17 @@ export async function customerAcceptPartnerRate(
  * - Persists payment method, TXN ID, and dynamic 20% advance / 80% remaining amounts
  * - Posts pending-verification system message in chat
  */
+export function normalizeTransactionIdInput(raw: string): string {
+  return String(raw || '')
+    .replace(/\s+/g, '')
+    .replace(/[^a-zA-Z0-9]/g, '')
+    .toUpperCase()
+    .slice(0, 30);
+}
+
 export function isValidNumericTransactionId(tid: string): boolean {
-  const clean = tid.trim();
-  return /^\d{10,13}$/.test(clean) && !/^(\d)\1+$/.test(clean);
+  const clean = String(tid || '').replace(/\s+/g, '').trim().toUpperCase();
+  return /^[A-Z0-9]{6,30}$/.test(clean) && !/^([A-Z0-9])\1+$/.test(clean);
 }
 
 async function assertTransactionIdNotUsed(
@@ -2788,7 +2796,7 @@ export async function customerSubmitEscrowPayment(input: {
   ) {
     throw new Error('Payment Verification Pending — TXN ID already submitted.');
   }
-  const cleanTid = input.transactionId.trim();
+  const cleanTid = input.transactionId.replace(/\s+/g, '').trim().toUpperCase();
   if (!isValidNumericTransactionId(cleanTid)) {
     throw new Error(INVALID_TID_ERROR_EN);
   }
@@ -3427,7 +3435,7 @@ export async function customerPayJobEscrow(input: {
   ) {
     throw new Error('Payment Verification Pending — TXN ID already submitted.');
   }
-  const cleanTid = input.transactionId.trim();
+  const cleanTid = input.transactionId.replace(/\s+/g, '').trim().toUpperCase();
   if (!isValidNumericTransactionId(cleanTid)) {
     throw new Error(INVALID_TID_ERROR_EN);
   }
@@ -4948,7 +4956,10 @@ export async function adminVerifyJobEscrowPayment(job: ServiceJobRequest): Promi
   }
 
   // Best-effort update global TID registry so missing rules on legacy DB never block Admin Verify
-  const cleanVerifyTid = String(job.escrowTransactionId || '').trim();
+  const cleanVerifyTid = String(job.escrowTransactionId || '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toUpperCase();
   if (isValidNumericTransactionId(cleanVerifyTid)) {
     try {
       const tidRef = doc(db, 'used_transaction_ids', cleanVerifyTid);
@@ -5016,7 +5027,10 @@ export async function adminRejectJobEscrowPayment(
   }
 
   // Best-effort keep rejected TID locked in used_transaction_ids so missing rules never block Admin Reject
-  const cleanRejectedTid = String(job.escrowTransactionId || '').trim();
+  const cleanRejectedTid = String(job.escrowTransactionId || '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toUpperCase();
   if (isValidNumericTransactionId(cleanRejectedTid)) {
     try {
       const tidRef = doc(db, 'used_transaction_ids', cleanRejectedTid);

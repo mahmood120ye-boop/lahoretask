@@ -13,6 +13,7 @@ import {
 } from '../data/services';
 import { LanguageMode } from '../types';
 import { getEscrowBreakdownLabels } from '../utils/i18n';
+import { normalizeTransactionIdInput } from '../services/jobsService';
 
 async function copyTextSafely(text: string): Promise<boolean> {
   try {
@@ -445,17 +446,15 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
             <input
               id={txnInputId}
               type="text"
-              inputMode="numeric"
-              pattern="[0-9]*"
+              inputMode="text"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
               required
-              maxLength={selectedMethod !== undefined ? 13 : 20}
+              maxLength={30}
               value={transactionId}
               onChange={(e) =>
-                onTransactionIdChange(
-                  selectedMethod !== undefined
-                    ? e.target.value.replace(/\D/g, '').slice(0, 13)
-                    : e.target.value
-                )
+                onTransactionIdChange(normalizeTransactionIdInput(e.target.value))
               }
               onBlur={onTransactionIdBlur}
               placeholder={

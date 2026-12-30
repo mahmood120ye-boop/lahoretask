@@ -11,6 +11,7 @@ import {
   isJobEscrowConfirmed,
   isJobPaymentRejected,
   isValidNumericTransactionId,
+  normalizeTransactionIdInput,
   REJECTED_PAYMENT_BANNER_EN,
   REJECTED_PAYMENT_BANNER_UR,
   sanitizeCustomerPaymentError,
@@ -73,7 +74,7 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
     isJobAdvanceAwaitingVerification(job) || submittedInSession;
   const isRejected = isJobPaymentRejected(job) && !submittedInSession;
   const rejectionReason = isRejected ? extractPaymentRejectionReason(job) : '';
-  const isTidValid = isValidNumericTransactionId(transactionId.trim());
+  const isTidValid = isValidNumericTransactionId(normalizeTransactionIdInput(transactionId));
   const canSubmit = Boolean(paymentMethod) && isTidValid && !submitting && !isAwaitingVerification;
   const advanceState: 'pending' | 'submitted' | 'confirmed' = isConfirmed
     ? 'confirmed'
@@ -102,7 +103,7 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
       );
       return;
     }
-    const cleanTid = transactionId.trim();
+    const cleanTid = normalizeTransactionIdInput(transactionId);
     if (!isValidNumericTransactionId(cleanTid)) {
       setTxnError(isUr ? INVALID_TID_ERROR_UR : INVALID_TID_ERROR_EN);
       return;
@@ -282,15 +283,16 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
                 remainingAmount={breakdown.remaining80AfterWork}
                 transactionId={transactionId}
                 onTransactionIdChange={(val) => {
-                  const digitsOnly = val.replace(/\D/g, '').slice(0, 13);
-                  setTransactionId(digitsOnly);
-                  if (txnError && isValidNumericTransactionId(digitsOnly)) setTxnError('');
+                  const cleanTid = normalizeTransactionIdInput(val);
+                  setTransactionId(cleanTid);
+                  if (txnError && isValidNumericTransactionId(cleanTid)) setTxnError('');
                   if (submitError) setSubmitError('');
                 }}
                 onTransactionIdBlur={() => {
+                  const cleanTid = normalizeTransactionIdInput(transactionId);
                   if (
-                    transactionId.trim().length > 0 &&
-                    !isValidNumericTransactionId(transactionId.trim())
+                    cleanTid.length > 0 &&
+                    !isValidNumericTransactionId(cleanTid)
                   ) {
                     setTxnError(isUr ? INVALID_TID_ERROR_UR : INVALID_TID_ERROR_EN);
                   }

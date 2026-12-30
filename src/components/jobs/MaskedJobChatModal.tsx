@@ -35,6 +35,7 @@ import {
   isJobOfferAcceptedAwaitingPayment,
   isJobPaymentRejected,
   isValidNumericTransactionId,
+  normalizeTransactionIdInput,
   REJECTED_PAYMENT_BANNER_EN,
   REJECTED_PAYMENT_BANNER_UR,
   sanitizeCustomerPaymentError,
@@ -473,7 +474,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
       );
       return;
     }
-    const cleanTid = inlineTid.trim();
+    const cleanTid = normalizeTransactionIdInput(inlineTid);
     if (!isValidNumericTransactionId(cleanTid)) {
       setErrorMsg(isUr ? INVALID_TID_ERROR_UR : INVALID_TID_ERROR_EN);
       return;
@@ -1219,12 +1220,14 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                       </div>
                                       <input
                                         type="text"
-                                        inputMode="numeric"
-                                        pattern="[0-9]*"
-                                        maxLength={13}
+                                        inputMode="text"
+                                        autoCapitalize="characters"
+                                        autoCorrect="off"
+                                        spellCheck={false}
+                                        maxLength={30}
                                         value={inlineTid}
                                         onChange={(e) =>
-                                          setInlineTid(e.target.value.replace(/\D/g, '').slice(0, 13))
+                                          setInlineTid(normalizeTransactionIdInput(e.target.value))
                                         }
                                         placeholder={
                                           isUr
@@ -1239,7 +1242,7 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                           payingInline ||
                                           isAwaitingVerification ||
                                           !inlinePayMethod ||
-                                          !isValidNumericTransactionId(inlineTid.trim())
+                                          !isValidNumericTransactionId(normalizeTransactionIdInput(inlineTid))
                                         }
                                         onClick={() => void handleInlineInstantPay()}
                                         className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:bg-slate-700 disabled:text-slate-300 disabled:opacity-80 disabled:cursor-not-allowed text-white font-extrabold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
