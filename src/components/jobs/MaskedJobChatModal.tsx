@@ -30,6 +30,7 @@ import {
   isJobEscrowConfirmed,
   isJobEscrowUnpaid,
   isJobOfferAcceptedAwaitingPayment,
+  isValidNumericTransactionId,
   sendJobChatMessage,
   sendJobChatOffer,
   setChatLastReadTime,
@@ -454,11 +455,11 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
   const handleInlineInstantPay = async () => {
     if (payingInline || isAwaitingVerification) return;
     const cleanTid = inlineTid.trim();
-    if (cleanTid.length < 4) {
+    if (!isValidNumericTransactionId(cleanTid)) {
       setErrorMsg(
         isUr
-          ? 'Barah-e-karam valid Transaction ID (kam az kam 4 huroof) darj karein.'
-          : 'Please enter a valid JazzCash / EasyPaisa Transaction ID (at least 4 characters).'
+          ? 'Sahi Transaction ID likhein'
+          : 'Please enter a valid numeric Transaction ID (at least 10 digits).'
       );
       return;
     }
@@ -752,20 +753,12 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                   if (isEscrowConfirmed) {
                     if (isUr) {
                       displaySysText =
-                        currentUserRole === 'customer'
-                          ? sysAmt > 0
-                            ? `Aap ne offer accept kar liya hai. Rs. ${sysAdv.advance20Online} advance mil gaya, baqi Rs. ${sysAdv.remaining80AfterWork} kaam ke baad.`
-                            : 'Aap ne offer accept kar liya hai.'
-                          : sysAmt > 0
+                        sysAmt > 0
                           ? `Booking Confirm Ho Gayi! Rs. ${sysAdv.advance20Online} advance mil gaya, baqi Rs. ${sysAdv.remaining80AfterWork} kaam ke baad.`
                           : 'Booking Confirm Ho Gayi!';
                     } else {
                       displaySysText =
-                        currentUserRole === 'customer'
-                          ? sysAmt > 0
-                            ? `You accepted the offer. Rs. ${sysAdv.advance20Online} advance received; remaining Rs. ${sysAdv.remaining80AfterWork} payable after work.`
-                            : 'You accepted the offer.'
-                          : sysAmt > 0
+                        sysAmt > 0
                           ? `Booking Confirmed! Rs. ${sysAdv.advance20Online} advance received; remaining Rs. ${sysAdv.remaining80AfterWork} payable after work.`
                           : 'Booking Confirmed!';
                     }
@@ -1177,7 +1170,9 @@ export const MaskedJobChatModal: React.FC<MaskedJobChatModalProps> = ({
                                       </div>
                                       <input
                                         type="text"
-                                        maxLength={60}
+                                        inputMode="numeric"
+                                        pattern="[0-9]*"
+                                        maxLength={20}
                                         value={inlineTid}
                                         onChange={(e) => setInlineTid(e.target.value)}
                                         placeholder={

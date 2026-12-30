@@ -2622,6 +2622,11 @@ export async function customerAcceptPartnerRate(
  * - Persists payment method, TXN ID, and dynamic 20% advance / 80% remaining amounts
  * - Posts pending-verification system message in chat
  */
+export function isValidNumericTransactionId(tid: string): boolean {
+  const clean = tid.trim();
+  return /^\d{10,20}$/.test(clean);
+}
+
 export async function customerSubmitEscrowPayment(input: {
   job: ServiceJobRequest;
   paymentMethod: 'JazzCash' | 'EasyPaisa';
@@ -2637,8 +2642,8 @@ export async function customerSubmitEscrowPayment(input: {
     throw new Error('Payment Verification Pending — TXN ID already submitted.');
   }
   const cleanTid = input.transactionId.trim();
-  if (cleanTid.length < 4) {
-    throw new Error('Please enter a valid JazzCash / EasyPaisa Transaction ID.');
+  if (!isValidNumericTransactionId(cleanTid)) {
+    throw new Error('Sahi Transaction ID likhein (sirf numbers, kam az kam 10 digits).');
   }
   const amount =
     input.job.agreedAmount || input.job.partnerRate || input.job.baseBidAmount || 0;
@@ -3186,8 +3191,8 @@ export async function customerPayJobEscrow(input: {
     throw new Error('Payment Verification Pending — TXN ID already submitted.');
   }
   const cleanTid = input.transactionId.trim();
-  if (cleanTid.length < 4) {
-    throw new Error('Please enter a valid JazzCash / EasyPaisa Transaction ID.');
+  if (!isValidNumericTransactionId(cleanTid)) {
+    throw new Error('Sahi Transaction ID likhein (sirf numbers, kam az kam 10 digits).');
   }
   const cleanAddr = input.fullAddress.trim();
   if (cleanAddr.length < 8) {

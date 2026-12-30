@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BarChart3,
@@ -1589,16 +1589,47 @@ export const AdminPaymentsMobileView: React.FC<{
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [escrowDetailsByJob, setEscrowDetailsByJob] = useState<
+    Record<string, ServiceJobEscrowDetails>
+  >({});
+  const fetchedEscrowIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     const timer = window.setInterval(() => setNowMs(Date.now()), 30000);
     return () => window.clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const jobsToLoad = biddingJobs.filter(
+      (j) =>
+        (isBiddingJobPaymentWaiting(j) ||
+          j.escrowStatus === 'held_in_escrow' ||
+          j.escrowStatus === 'released') &&
+        !fetchedEscrowIdsRef.current.has(j.jobId)
+    );
+    if (jobsToLoad.length === 0) return;
+    jobsToLoad.forEach((j) => {
+      fetchedEscrowIdsRef.current.add(j.jobId);
+      void fetchEscrowDetails(j.jobId).then((details) => {
+        if (!cancelled && details) {
+          setEscrowDetailsByJob((prev) =>
+            prev[j.jobId] ? prev : { ...prev, [j.jobId]: details }
+          );
+        }
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [biddingJobs]);
+
   type PaymentCardItem = {
     id: string;
     kind: 'fixed' | 'bidding';
     customerName: string;
+    customerPhone: string;
+    partnerName: string;
     refCode: string;
     amount: number;
     method: string;
@@ -1615,6 +1646,8 @@ export const AdminPaymentsMobileView: React.FC<{
         id: `fixed-${b.id}`,
         kind: 'fixed',
         customerName: b.customerName || 'Customer',
+        customerPhone: (b.customerPhone || '').trim(),
+        partnerName: (b.assignedWorker || b.workerName || '').trim(),
         refCode: b.referenceCode || b.id.slice(0, 8),
         amount: Number(b.advanceAmount ?? Math.round((Number(b.price) || 0) * 0.2)) || Number(b.price) || 0,
         method:
@@ -1631,10 +1664,18 @@ export const AdminPaymentsMobileView: React.FC<{
       .map((j) => {
         const agreed = Number(j.agreedAmount || j.partnerRate || j.baseBidAmount || 0) || 0;
         const adv = Number(j.escrowAdvanceAmount || Math.round(agreed * 0.2)) || agreed;
+        const escrowPhone = (
+          escrowDetailsByJob[j.jobId]?.customerPhone ||
+          j.customerPhone ||
+          j.phone ||
+          ''
+        ).trim();
         return {
           id: `bidding-${j.jobId}`,
           kind: 'bidding',
           customerName: j.customerName || j.customerFullName || j.customerFirstName || 'Customer',
+          customerPhone: escrowPhone,
+          partnerName: (j.acceptedPartnerName || j.workerName || j.partnerName || '').trim(),
           refCode: j.referenceCode || j.jobId.slice(0, 8),
           amount: adv,
           method: j.paymentMethod || 'JazzCash / EasyPaisa',
@@ -1645,7 +1686,7 @@ export const AdminPaymentsMobileView: React.FC<{
       });
 
     return [...fixedList, ...biddingList].sort((a, b) => (Date.parse(b.submittedAt) || 0) - (Date.parse(a.submittedAt) || 0));
-  }, [bookings, biddingJobs]);
+  }, [bookings, biddingJobs, escrowDetailsByJob]);
 
   const verifiedHistory = useMemo<PaymentCardItem[]>(() => {
     const fixedPaid: PaymentCardItem[] = bookings
@@ -1654,6 +1695,8 @@ export const AdminPaymentsMobileView: React.FC<{
         id: `paid-fixed-${b.id}`,
         kind: 'fixed',
         customerName: b.customerName || 'Customer',
+        customerPhone: (b.customerPhone || '').trim(),
+        partnerName: (b.assignedWorker || b.workerName || '').trim(),
         refCode: b.referenceCode || b.id.slice(0, 8),
         amount:
           b.status === 'Completed'
@@ -1672,10 +1715,18 @@ export const AdminPaymentsMobileView: React.FC<{
       .filter((j) => j.escrowStatus === 'held_in_escrow' || j.escrowStatus === 'released')
       .map((j) => {
         const agreed = Number(j.agreedAmount || j.partnerRate || j.baseBidAmount || 0) || 0;
+        const escrowPhone = (
+          escrowDetailsByJob[j.jobId]?.customerPhone ||
+          j.customerPhone ||
+          j.phone ||
+          ''
+        ).trim();
         return {
           id: `paid-bidding-${j.jobId}`,
           kind: 'bidding',
           customerName: j.customerName || j.customerFullName || j.customerFirstName || 'Customer',
+          customerPhone: escrowPhone,
+          partnerName: (j.acceptedPartnerName || j.workerName || j.partnerName || '').trim(),
           refCode: j.referenceCode || j.jobId.slice(0, 8),
           amount:
             j.escrowStatus === 'released'
@@ -1691,7 +1742,7 @@ export const AdminPaymentsMobileView: React.FC<{
     return [...fixedPaid, ...biddingPaid].sort(
       (a, b) => (Date.parse(b.submittedAt) || 0) - (Date.parse(a.submittedAt) || 0)
     );
-  }, [bookings, biddingJobs]);
+  }, [bookings, biddingJobs, escrowDetailsByJob]);
 
   const handleCopyTxn = async (item: PaymentCardItem) => {
     if (!item.txnId) return;
@@ -1747,9 +1798,12 @@ export const AdminPaymentsMobileView: React.FC<{
                 }`}
               >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
+                  <div className="min-w-0 space-y-0.5">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="text-base sm:text-lg font-bold text-white truncate">
+                        <span className="text-xs font-semibold text-slate-400 mr-1.5">
+                          {isUr ? 'Customer:' : 'Customer:'}
+                        </span>
                         {item.customerName}
                       </p>
                       {isOverdue30m && (
@@ -1758,7 +1812,23 @@ export const AdminPaymentsMobileView: React.FC<{
                         </span>
                       )}
                     </div>
-                    <p className="font-mono text-sm font-extrabold text-[#F4E4B0] tabular-nums mt-0.5">
+                    <p className="text-xs sm:text-sm text-sky-300 font-semibold tabular-nums">
+                      {isUr ? 'Phone:' : 'Phone:'}{' '}
+                      {item.customerPhone ? (
+                        <a href={`tel:${item.customerPhone}`} className="hover:underline">
+                          {item.customerPhone}
+                        </a>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </p>
+                    <p className="text-xs sm:text-sm text-emerald-300 font-semibold truncate">
+                      <span className="text-slate-400 font-medium">
+                        {isUr ? 'Partner:' : 'Partner:'}{' '}
+                      </span>
+                      {item.partnerName || (isUr ? 'Assign nahi hua' : 'Not assigned')}
+                    </p>
+                    <p className="font-mono text-sm font-extrabold text-[#F4E4B0] tabular-nums pt-0.5">
                       {item.refCode}
                     </p>
                   </div>
@@ -1900,8 +1970,29 @@ export const AdminPaymentsMobileView: React.FC<{
                 key={item.id}
                 className="p-4 rounded-2xl bg-[#0D1018] border border-emerald-500/30 flex items-center justify-between gap-3"
               >
-                <div className="min-w-0">
-                  <p className="text-base font-bold text-white truncate">{item.customerName}</p>
+                <div className="min-w-0 space-y-0.5">
+                  <p className="text-base font-bold text-white truncate">
+                    <span className="text-xs font-semibold text-slate-400 mr-1.5">
+                      {isUr ? 'Customer:' : 'Customer:'}
+                    </span>
+                    {item.customerName}
+                  </p>
+                  <p className="text-xs text-sky-300 font-semibold tabular-nums truncate">
+                    {isUr ? 'Phone:' : 'Phone:'}{' '}
+                    {item.customerPhone ? (
+                      <a href={`tel:${item.customerPhone}`} className="hover:underline">
+                        {item.customerPhone}
+                      </a>
+                    ) : (
+                      <span className="text-slate-500">—</span>
+                    )}
+                  </p>
+                  <p className="text-xs text-emerald-300 font-semibold truncate">
+                    <span className="text-slate-400 font-medium">
+                      {isUr ? 'Partner:' : 'Partner:'}{' '}
+                    </span>
+                    {item.partnerName || (isUr ? 'Assign nahi hua' : 'Not assigned')}
+                  </p>
                   <p className="text-xs text-slate-400 font-mono truncate">
                     {item.refCode} · {item.method}
                     {item.txnId ? ` · TXN: ${item.txnId}` : ''}

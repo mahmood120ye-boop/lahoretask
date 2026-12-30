@@ -746,6 +746,8 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
 
     const evaluateAlerts = () => {
       const nowMs = Date.now();
+      const newAlertJobs: Array<{ job: ServiceJobRequest; isEscalatedFar: boolean }> = [];
+      const reminderAlertJobs: ServiceJobRequest[] = [];
       openJobs.forEach((job) => {
         const alreadyAlertedAt = alertedAtByJobRef.current.get(job.jobId);
         if (!alreadyAlertedAt) {
@@ -757,17 +759,7 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           );
           if (decision.shouldAlertNow) {
             alertedAtByJobRef.current.set(job.jobId, nowMs);
-            const snippet = (job.issueTitle || job.issueDescription || 'Naya kaam').slice(0, 48);
-            const areaLabel = formatAreaOptionLabel(job.lahoreArea, language);
-            const banner = isUr
-              ? decision.isEscalatedFar
-                ? `Door area ka kaam 15 min se khaali hai: ${areaLabel}, ${snippet}`
-                : `Naya kaam aaya hai, ${areaLabel}, ${snippet}`
-              : decision.isEscalatedFar
-              ? `Unbid task (15m+): ${areaLabel} — ${snippet}`
-              : `New task in ${areaLabel}: ${snippet}`;
-            setToastAlert(banner);
-            void triggerFreeWorkerAppAlert({ job, isReminder: false, isUr });
+            newAlertJobs.push({ job, isEscalatedFar: decision.isEscalatedFar });
           }
         } else if (
           isTaskDueFor5MinReminder(
@@ -779,16 +771,41 @@ export const PartnerBiddingJobsPanel: React.FC<PartnerBiddingJobsPanelProps> = (
           )
         ) {
           remindedJobIdsRef.current.add(job.jobId);
-          const snippet = (job.issueTitle || job.issueDescription || 'Kaam').slice(0, 44);
-          const areaLabel = formatAreaOptionLabel(job.lahoreArea, language);
-          setToastAlert(
-            isUr
-              ? `Yaad-Dihani (5 min): ${areaLabel}, ${snippet}`
-              : `Reminder (5m): ${areaLabel} — ${snippet}`
-          );
-          void triggerFreeWorkerAppAlert({ job, isReminder: true, isUr });
+          reminderAlertJobs.push(job);
         }
       });
+
+      const sortNewestFirst = (a: ServiceJobRequest, b: ServiceJobRequest) =>
+        (Date.parse(b.createdAt || '') || 0) - (Date.parse(a.createdAt || '') || 0);
+
+      if (newAlertJobs.length > 0) {
+        newAlertJobs.sort((a, b) => sortNewestFirst(a.job, b.job));
+        const { job, isEscalatedFar } = newAlertJobs[0];
+        const snippet = (job.issueTitle || job.issueDescription || 'Naya kaam').slice(0, 48);
+        const areaLabel = formatAreaOptionLabel(job.lahoreArea, language);
+        const refPrefix = job.referenceCode ? `${job.referenceCode} · ` : '';
+        const banner = isUr
+          ? isEscalatedFar
+            ? `Door area ka kaam 15 min se khaali hai: ${refPrefix}${areaLabel}, ${snippet}`
+            : `Naya kaam aaya hai: ${refPrefix}${areaLabel}, ${snippet}`
+          : isEscalatedFar
+          ? `Unbid task (15m+): ${refPrefix}${areaLabel} — ${snippet}`
+          : `New task (${job.referenceCode || 'Job'}) in ${areaLabel}: ${snippet}`;
+        setToastAlert(banner);
+        void triggerFreeWorkerAppAlert({ job, isReminder: false, isUr });
+      } else if (reminderAlertJobs.length > 0) {
+        reminderAlertJobs.sort(sortNewestFirst);
+        const job = reminderAlertJobs[0];
+        const snippet = (job.issueTitle || job.issueDescription || 'Kaam').slice(0, 44);
+        const areaLabel = formatAreaOptionLabel(job.lahoreArea, language);
+        const refPrefix = job.referenceCode ? `${job.referenceCode} · ` : '';
+        setToastAlert(
+          isUr
+            ? `Yaad-Dihani (5 min): ${refPrefix}${areaLabel}, ${snippet}`
+            : `Reminder (5m): ${refPrefix}${areaLabel} — ${snippet}`
+        );
+        void triggerFreeWorkerAppAlert({ job, isReminder: true, isUr });
+      }
     };
 
     evaluateAlerts();

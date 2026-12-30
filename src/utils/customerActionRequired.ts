@@ -4,9 +4,11 @@ import {
   ServiceJobRequest,
 } from '../types/jobs';
 import {
+  computeHandymanEscrowAdvance,
   getJobCategoryDisplayName,
   isJobTimeExpired,
 } from './handymanAutoDetect';
+import { formatPKR } from '../data/services';
 import {
   isJobAdvanceAwaitingVerification,
   isJobEscrowConfirmed,
@@ -15,6 +17,7 @@ import {
 
 export type CustomerActionKind =
   | 'release_payment'
+  | 'booking_confirmed'
   | 'start_otp'
   | 'offers'
   | 'on_the_way'
@@ -180,6 +183,43 @@ export function getCustomerActionRequiredItems(params: {
           : 'Partner is ready to start — share your Start OTP.',
         buttonLabel: isUr ? 'Start OTP Dekhein' : 'View Start OTP',
         targetModal: 'otp',
+        dismissible: true,
+        sortTimestamp,
+      });
+      continue;
+    }
+
+    // Priority 2: Booking Confirmed after Admin verifies 20% advance payment
+    if (
+      isPaymentConfirmed &&
+      !isReleased &&
+      !job.startOtpVerifiedAt &&
+      jobProgressLower !== 'on the way' &&
+      !hasArrivedOrStartSignal
+    ) {
+      const totalAmt = job.agreedAmount || job.partnerRate || job.baseBidAmount || 0;
+      const advSplit = computeHandymanEscrowAdvance(totalAmt);
+      const cashAfterWork = formatPKR(advSplit.remaining80AfterWork);
+      const confirmedPartner = partnerName || (isUr ? 'Partner' : 'Partner');
+      items.push({
+        id: `job:${job.jobId}:booking_confirmed`,
+        kind: 'booking_confirmed',
+        priority: 2,
+        source: 'service_job',
+        targetId: job.jobId,
+        referenceCode: refCode,
+        serviceTitle: isUr
+          ? `${refCode}, ${confirmedPartner} confirm ho gaya hai`
+          : `${refCode}, ${partnerName ? `${partnerName} is confirmed` : 'booking confirmed'}`,
+        statusLine: isUr
+          ? totalAmt > 0
+            ? `Cash ${cashAfterWork} kaam ke baad dein.`
+            : 'Aap ki booking confirm ho gayi hai.'
+          : totalAmt > 0
+          ? `Pay cash ${cashAfterWork} after work.`
+          : 'Your booking is confirmed.',
+        buttonLabel: isUr ? 'Booking Dekhein' : 'View Booking',
+        targetModal: 'details',
         dismissible: true,
         sortTimestamp,
       });

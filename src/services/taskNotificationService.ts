@@ -96,9 +96,10 @@ export async function triggerFreeWorkerAppAlert(input: {
     : isUr
     ? `Naya kaam aaya hai`
     : `New Task Available`;
+  const refPrefix = job.referenceCode ? `${job.referenceCode} · ` : '';
   const body = isUr
-    ? `Naya kaam aaya hai, ${job.lahoreArea}, ${issueSnippet}`
-    : `${job.lahoreArea} — ${issueSnippet}`;
+    ? `Naya kaam aaya hai (${refPrefix}${job.lahoreArea}), ${issueSnippet}`
+    : `${refPrefix}${job.lahoreArea} — ${issueSnippet}`;
 
   // Play free local WebAudio chime (non-admin sound unlock safe)
   try {

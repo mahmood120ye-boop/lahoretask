@@ -309,6 +309,18 @@ export const AdminJobsMonitorPanel: React.FC<AdminJobsMonitorPanelProps> = ({
                         <ShieldCheck className="w-4 h-4 text-[#D4AF37] shrink-0" />
                         <span>20% Escrow Payment Awaiting Verification</span>
                       </p>
+                      <p className="text-white font-semibold tabular-nums">
+                        <span className="text-slate-400 font-normal">Customer: </span>
+                        {job.customerName || job.customerFullName || job.customerFirstName || 'Customer'}
+                        {' · '}
+                        <span className="text-sky-300">
+                          {escrowDetailsByJob[job.jobId]?.customerPhone || job.customerPhone || job.phone || '—'}
+                        </span>
+                      </p>
+                      <p className="text-emerald-300 font-semibold">
+                        <span className="text-slate-400 font-normal">Partner: </span>
+                        {job.acceptedPartnerName || job.workerName || job.partnerName || 'Not assigned'}
+                      </p>
                       <p className="text-slate-200 tabular-nums">
                         Method: <strong>{job.paymentMethod || 'JazzCash / EasyPaisa'}</strong> · TXN ID:{' '}
                         <strong className="text-[#F4E4B0]">{job.escrowTransactionId || '—'}</strong> · Amount:{' '}

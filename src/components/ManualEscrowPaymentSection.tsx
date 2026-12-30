@@ -431,8 +431,10 @@ export const ManualEscrowPaymentSection: React.FC<ManualEscrowPaymentSectionProp
             <input
               id={txnInputId}
               type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
               required
-              maxLength={60}
+              maxLength={20}
               value={transactionId}
               onChange={(e) => onTransactionIdChange(e.target.value)}
               onBlur={onTransactionIdBlur}

@@ -6,6 +6,7 @@ import {
   getJobEscrowBreakdownAmounts,
   isJobAdvanceAwaitingVerification,
   isJobEscrowConfirmed,
+  isValidNumericTransactionId,
 } from '../../services/jobsService';
 import { LanguageMode } from '../../types';
 import { ServiceJobRequest } from '../../types/jobs';
@@ -91,11 +92,11 @@ export const JobEscrowPaymentModal: React.FC<JobEscrowPaymentModalProps> = ({
       return;
     }
     const cleanTid = transactionId.trim();
-    if (cleanTid.length < 4) {
+    if (!isValidNumericTransactionId(cleanTid)) {
       setTxnError(
         isUr
-          ? 'Barah-e-karam apni valid Transaction ID (kam az kam 4 huroof) darj karein.'
-          : 'Please enter a valid Transaction ID (at least 4 characters).'
+          ? 'Sahi Transaction ID likhein'
+          : 'Please enter a valid numeric Transaction ID (at least 10 digits).'
       );
       return;
     }

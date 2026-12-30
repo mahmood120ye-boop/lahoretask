@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   ArrowRight,
+  CheckCircle2,
   KeyRound,
   MessageCircle,
   ShieldCheck,
@@ -42,6 +43,16 @@ export const CustomerActionRequiredCard: React.FC<CustomerActionRequiredCardProp
           btn: 'bg-emerald-500 hover:bg-emerald-400 text-[#06070A]',
           label: isUr ? 'Ahem Karwai' : 'Action Required',
           Icon: ShieldCheck,
+        };
+      case 'booking_confirmed':
+        return {
+          border: 'border-emerald-400/75',
+          bg: 'from-emerald-950/60 via-[#0F1716] to-[#0B0D13]',
+          iconWrap: 'bg-emerald-500/20 border-emerald-400/50 text-emerald-300',
+          badge: 'bg-emerald-500/20 text-emerald-200 border-emerald-400/40',
+          btn: 'bg-emerald-500 hover:bg-emerald-400 text-[#06070A]',
+          label: isUr ? 'BOOKING CONFIRM' : 'BOOKING CONFIRMED',
+          Icon: CheckCircle2,
         };
       case 'start_otp':
         return {
