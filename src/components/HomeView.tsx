@@ -447,6 +447,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   // 4. Separate Contact Page
   if (activePublicPage === 'contact') {
+    const mailSubject = 'LahoreTask Support Request';
+    const mailBody = isUr
+      ? 'Assalam-o-Alaikum, mujhe madad chahiye: '
+      : 'Assalam-o-Alaikum, I need help with: ';
+    const supportMailtoHref = `mailto:lahoretask@gmail.com?subject=${encodeURIComponent(
+      mailSubject
+    )}&body=${encodeURIComponent(mailBody)}`;
+
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 py-5 sm:py-8 space-y-6">
         <button
@@ -469,8 +477,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
               </p>
               <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
                 {isUr
-                  ? 'Madad chahiye? Seedha call ya email karein.'
-                  : 'Need help? Call or email our Lahore team.'}
+                  ? 'Madad chahiye? Hamein message ya email karein.'
+                  : 'Need help? Message or email our Lahore team.'}
               </h1>
             </div>
 
@@ -506,7 +514,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   if (formEl) {
                     formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
                   } else {
-                    window.location.href = `mailto:${ADMIN_CONTACT_EMAIL}`;
+                    window.location.href = supportMailtoHref;
                   }
                 }}
                 className="self-start min-h-[40px] px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
@@ -517,14 +525,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </div>
 
             <a
-              href={`mailto:${ADMIN_CONTACT_EMAIL}`}
+              href={supportMailtoHref}
               className="rounded-xl bg-[#131620] hover:bg-[#191D29] border border-white/15 hover:border-[#D4AF37] p-5 transition-colors block"
             >
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
                 <Mail className="w-4 h-4" />
                 <span>LahoreTask Email</span>
               </div>
-              <p className="mt-2 text-lg font-bold text-white truncate">{ADMIN_CONTACT_EMAIL}</p>
+              <p className="mt-2 text-lg font-bold text-white truncate">lahoretask@gmail.com</p>
               <p className="mt-1 text-xs text-slate-300">
                 {isUr ? 'Email bhejne ke liye dabain' : 'Tap to send email'}
               </p>
