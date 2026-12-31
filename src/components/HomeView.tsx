@@ -9,14 +9,12 @@ import {
   Lock,
   Mail,
   MapPin,
-  Phone,
+  MessageSquare,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react';
 import {
   ADMIN_CONTACT_EMAIL,
-  ADMIN_CONTACT_PHONE,
-  ADMIN_CONTACT_TEL,
   formatPKR,
   getServiceAreasLahore,
   HOME_HERO_BANNER_IMAGE,
@@ -447,7 +445,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     );
   }
 
-  // 4. Separate Contact Page (Real Admin Number 0325-9883600 ONLY here)
+  // 4. Separate Contact Page
   if (activePublicPage === 'contact') {
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 py-5 sm:py-8 space-y-6">
@@ -487,21 +485,36 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <a
-              href={ADMIN_CONTACT_TEL}
-              className="rounded-xl bg-[#131620] hover:bg-[#191D29] border border-[#D4AF37]/45 p-5 transition-colors block"
-            >
-              <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
-                <Phone className="w-4 h-4" />
-                <span>{isUr ? 'Admin Rabta Number' : 'Admin Helpline'}</span>
+            <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/45 p-5 flex flex-col justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
+                  <MessageSquare className="w-4 h-4 shrink-0" />
+                  <span>{isUr ? 'Hamein Message Bhejein' : 'Send Us a Message'}</span>
+                </div>
+                <p className="mt-2 text-sm text-slate-200 leading-relaxed">
+                  {isUr
+                    ? 'Booking ke baare mein koi sawal hai? Hamein message bhejein, hamari team aap se rabta karegi.'
+                    : 'Have a question about your booking? Send us a message and our team will contact you.'}
+                </p>
               </div>
-              <p className="mt-2 text-xl font-bold text-white tabular-nums">
-                {ADMIN_CONTACT_PHONE}
-              </p>
-              <p className="mt-1 text-xs text-slate-300">
-                {isUr ? 'Call karne ke liye dabain' : 'Tap to call'}
-              </p>
-            </a>
+              <button
+                type="button"
+                onClick={() => {
+                  const formEl =
+                    document.getElementById('contact-message-form') ||
+                    document.querySelector('#contact-section form');
+                  if (formEl) {
+                    formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                  } else {
+                    window.location.href = `mailto:${ADMIN_CONTACT_EMAIL}`;
+                  }
+                }}
+                className="self-start min-h-[40px] px-4 py-2 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-xs sm:text-sm font-bold inline-flex items-center gap-2 cursor-pointer transition-colors"
+              >
+                <span>{isUr ? 'Message Bhejein' : 'Send Message'}</span>
+                <ArrowRight className="w-4 h-4 shrink-0" />
+              </button>
+            </div>
 
             <a
               href={`mailto:${ADMIN_CONTACT_EMAIL}`}
@@ -509,7 +522,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             >
               <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-[#D4AF37]">
                 <Mail className="w-4 h-4" />
-                <span>{isUr ? 'Admin Email' : 'Admin Email'}</span>
+                <span>LahoreTask Email</span>
               </div>
               <p className="mt-2 text-lg font-bold text-white truncate">{ADMIN_CONTACT_EMAIL}</p>
               <p className="mt-1 text-xs text-slate-300">
