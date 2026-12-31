@@ -328,10 +328,11 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
         );
         setLocalHandymanJobsLoading(false);
       },
-      currentUser.phone
+      currentUser.phone,
+      currentUser.email
     );
     return () => unsub();
-  }, [currentUser?.id, currentUser?.phone, usesLiftedJobs]);
+  }, [currentUser?.id, currentUser?.phone, currentUser?.email, usesLiftedJobs]);
 
   const handymanJobs = usesLiftedJobs ? liftedHandymanJobs : localHandymanJobs;
   const handymanJobsLoading = usesLiftedJobs

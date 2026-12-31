@@ -877,21 +877,28 @@ export function subscribeUserBookings(
   uid: string,
   onData: (bookings: BookingRecord[]) => void,
   onFatalError: (err: Error) => void,
-  phone?: string
+  phone?: string,
+  email?: string
 ): () => void {
   const path = 'bookings';
   if (!auth.currentUser || !uid) {
     onData([]);
     return () => {};
   }
+  const currentFbUser = auth.currentUser;
   const normalizedPhone =
-    normalizePkPhoneToE164(phone) || getAuthenticatedCustomerPhone(auth.currentUser);
+    normalizePkPhoneToE164(phone) || getAuthenticatedCustomerPhone(currentFbUser);
+  const rawEmail = (email || currentFbUser.email || '').trim().toLowerCase();
+  const normalizedEmail = rawEmail && !isSyntheticTestEmail(rawEmail) ? rawEmail : '';
   const buckets = new Map<string, BookingRecord[]>();
   const emitMerged = () => {
     const byKey = new Map<string, BookingRecord>();
     buckets.forEach((items) => {
       items.forEach((item) => {
-        const dedupKey = item.referenceCode || item.id;
+        const dedupKey =
+          item.referenceCode && item.referenceCode !== 'GS-0000'
+            ? item.referenceCode
+            : item.id;
         if (!byKey.has(dedupKey)) {
           byKey.set(dedupKey, item);
         }
@@ -924,13 +931,6 @@ export function subscribeUserBookings(
           const code = (error as { code?: string })?.code || 'unknown';
           const message = error instanceof Error ? error.message : String(error);
           if (isOptional && code === 'permission-denied') {
-            console.warn('[FirestoreQuerySkipped]', {
-              collection: path,
-              query: `where('${key}', '==', ...), limit(50)`,
-              databaseId: firestoreDatabaseId,
-              uid,
-              code,
-            });
             return;
           }
           console.error('[FirestoreQueryError]', {
@@ -953,22 +953,53 @@ export function subscribeUserBookings(
     );
   };
 
-  // Only attach phone-based List queries when Firebase Auth carries a real token.phone_number claim.
-  // Regular authenticated accounts always resolve bookings via where('userId', '==', uid).
-  const currentFbUser = auth.currentUser;
-  const hasRealPhoneClaim = Boolean(
-    normalizedPhone && currentFbUser && currentFbUser.phoneNumber === normalizedPhone
-  );
-  if (hasRealPhoneClaim && normalizedPhone) {
-    attach('phone', query(collection(db, path), where('phone', '==', normalizedPhone), limit(50)), true);
+  // Match phone-based bookings permitted by firestore.rules:
+  // - real Firebase phone_number claim
+  // - synthetic @lahoretask.test accounts ('+' + digits and bare digits)
+  const phoneFilterValues = new Set<string>();
+  if (currentFbUser.phoneNumber) {
+    phoneFilterValues.add(currentFbUser.phoneNumber);
+  }
+  const syntheticPhone = extractPhoneFromSyntheticEmail(currentFbUser.email);
+  if (syntheticPhone) {
+    phoneFilterValues.add(syntheticPhone);
+    phoneFilterValues.add(syntheticPhone.replace(/^\+/, ''));
+  }
+  if (phoneFilterValues.size === 0 && normalizedPhone) {
+    getPkPhoneVariants(normalizedPhone).forEach((v) => phoneFilterValues.add(v));
+  }
+  phoneFilterValues.forEach((pv) => {
     attach(
-      'customerPhone',
-      query(collection(db, path), where('customerPhone', '==', normalizedPhone), limit(50)),
+      `phone:${pv}`,
+      query(collection(db, path), where('phone', '==', pv), limit(50)),
+      true
+    );
+    attach(
+      `customerPhone:${pv}`,
+      query(collection(db, path), where('customerPhone', '==', pv), limit(50)),
+      true
+    );
+  });
+  // Always query by authenticated Firebase Auth UID
+  attach('userId', query(collection(db, path), where('userId', '==', uid), limit(50)));
+  // Optional fallbacks for older booking records missing userId
+  attach(
+    'customerUid',
+    query(collection(db, path), where('customerUid', '==', uid), limit(50)),
+    true
+  );
+  if (normalizedEmail) {
+    attach(
+      'email',
+      query(collection(db, path), where('email', '==', normalizedEmail), limit(50)),
+      true
+    );
+    attach(
+      'customerEmail',
+      query(collection(db, path), where('customerEmail', '==', normalizedEmail), limit(50)),
       true
     );
   }
-  // Always query by authenticated Firebase Auth UID
-  attach('userId', query(collection(db, path), where('userId', '==', uid), limit(50)));
 
   return () => {
     unsubs.forEach((u) => u());

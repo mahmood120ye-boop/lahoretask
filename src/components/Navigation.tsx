@@ -327,7 +327,9 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
   workerActionCount = 0,
 }) => {
   const isUr = language === 'ur';
-  const showPartnerJobs = Boolean((isPartner || isPartnerJobsActive) && (onOpenPartnerJobs || isPartnerJobsActive));
+  const showPartnerJobs = Boolean(
+    user && (isPartnerJobsActive || (isPartner && onOpenPartnerJobs))
+  );
   const isHomeActive = !user
     ? !isLoginView && !isPartnerJobsActive
     : !isPartnerJobsActive && activeTab === 'home';
@@ -403,7 +405,7 @@ export const BottomTabBar: React.FC<BottomTabBarProps> = ({
           >
             <div className="relative">
               <Briefcase className={`w-5 h-5 ${isJobsActive ? 'stroke-[2.25]' : ''}`} />
-              {user && workerActionCount > 0 && (
+              {user && (isPartner || isPartnerJobsActive) && workerActionCount > 0 && (
                 <span
                   data-testid="bottomnav-worker-jobs-badge"
                   aria-label={

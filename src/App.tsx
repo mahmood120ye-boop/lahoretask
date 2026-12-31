@@ -148,7 +148,12 @@ import {
 } from './utils/customerActionRequired';
 import { isJobTimeExpired } from './utils/handymanAutoDetect';
 import { getStoredLanguage, saveStoredLanguage } from './utils/i18n';
-import { parseTimeMs } from './utils/bookingSorting';
+import {
+  classifyFixedBookingForCustomer,
+  classifyServiceJobForCustomer,
+  matchesCustomerBookingsFilterTab,
+  parseTimeMs,
+} from './utils/bookingSorting';
 import { hasSeenToastEvent, markToastEventSeen } from './utils/oneTimeToast';
 import { computeWorkerNavActionCount } from './utils/workerJobsUi';
 
@@ -1260,6 +1265,7 @@ export default function App() {
 
   const uid = user?.id;
   const userPhone = user?.phone || '';
+  const userEmail = user?.email || '';
   useEffect(() => {
     if (lastAuthUidRef.current !== (uid || null)) {
       lastAuthUidRef.current = uid || null;
@@ -1294,7 +1300,8 @@ export default function App() {
           `Could not load bookings: ${extractFirestoreErrorMessage(err)}`
         );
       },
-      normalizedPhone
+      normalizedPhone,
+      userEmail
     );
 
     const unsubscribeHandymanJobs = subscribeCustomerServiceJobs(
@@ -1338,7 +1345,8 @@ export default function App() {
         }
         setHandymanJobsLoading(false);
       },
-      normalizedPhone
+      normalizedPhone,
+      userEmail
     );
 
     return () => {
@@ -1348,7 +1356,7 @@ export default function App() {
       unsubscribeBookings();
       unsubscribeHandymanJobs();
     };
-  }, [authReady, uid, userPhone, isWorkerRoute, isAdmin, handymanJobsRetryKey]);
+  }, [authReady, uid, userPhone, userEmail, isWorkerRoute, isAdmin, handymanJobsRetryKey]);
 
   const openJobsKey = handymanJobs
     .filter((j) => {
@@ -1403,13 +1411,16 @@ export default function App() {
     let cancelled = false;
     const effectiveUid = auth.currentUser?.uid || uid;
     const normalizedPhone = getAuthenticatedCustomerPhone(auth.currentUser, userPhone);
-    void fetchCustomerServiceJobsFromServer(effectiveUid, normalizedPhone)
+    void fetchCustomerServiceJobsFromServer(effectiveUid, normalizedPhone, userEmail)
       .then((serverJobs) => {
         if (cancelled || serverJobs.length === 0) return;
         setHandymanJobs((prev) => {
           const byKey = new Map<string, ServiceJobRequest>();
           [...serverJobs, ...prev].forEach((j) => {
-            const dedupKey = j.referenceCode || j.jobId;
+            const dedupKey =
+              j.referenceCode && j.referenceCode !== 'LTJ-0000'
+                ? j.referenceCode
+                : j.jobId;
             const existing = byKey.get(dedupKey);
             if (!existing || (existing.photos.length === 0 && j.photos.length > 0)) {
               byKey.set(dedupKey, j);
@@ -1428,7 +1439,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [authReady, uid, userPhone, activeTab]);
+  }, [authReady, uid, userPhone, userEmail, activeTab]);
 
   const handleHandymanJobCreated = (verifiedJob: ServiceJobRequest) => {
     if (
@@ -2971,13 +2982,11 @@ export default function App() {
           onOpenSignIn={(tab) => handleOpenSignIn(tab)}
           onClearCategory={() => setSelectedCategoryId(null)}
           upcomingCount={
-            bookings.filter((b) => b.status === 'Upcoming').length +
-            handymanJobs.filter(
-              (j) =>
-                j.status !== 'released' &&
-                j.status !== 'cancelled' &&
-                j.status !== 'completed_awaiting_release' &&
-                !isJobTimeExpired(j)
+            bookings.filter((b) =>
+              matchesCustomerBookingsFilterTab(classifyFixedBookingForCustomer(b), 'Upcoming')
+            ).length +
+            handymanJobs.filter((j) =>
+              matchesCustomerBookingsFilterTab(classifyServiceJobForCustomer({ job: j }), 'Upcoming')
             ).length
           }
           workerActionCount={
@@ -3111,13 +3120,11 @@ export default function App() {
   }
 
   const upcomingCount =
-    bookings.filter((b) => b.status === 'Upcoming').length +
-    handymanJobs.filter(
-      (j) =>
-        j.status !== 'released' &&
-        j.status !== 'completed_awaiting_release' &&
-        j.status !== 'cancelled' &&
-        !isJobTimeExpired(j)
+    bookings.filter((b) =>
+      matchesCustomerBookingsFilterTab(classifyFixedBookingForCustomer(b), 'Upcoming')
+    ).length +
+    handymanJobs.filter((j) =>
+      matchesCustomerBookingsFilterTab(classifyServiceJobForCustomer({ job: j }), 'Upcoming')
     ).length;
   const actionRequiredItems = user
     ? getCustomerActionRequiredItems({
@@ -3161,8 +3168,10 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const isPartnerActiveOnCustomerShell =
+    Boolean(user) && isVerifiedWorkerDoc && getStoredActiveRole() === 'partner';
   const workerActionCount =
-    user && (isVerifiedWorkerDoc || isAdmin)
+    user && isPartnerActiveOnCustomerShell
       ? computeWorkerNavActionCount({
           partnerAcceptedJobs,
           workerBookings,
@@ -3210,8 +3219,8 @@ export default function App() {
         actionRequiredCount={actionRequiredCount}
         newOffersCount={newOffersCount}
         workerActionCount={workerActionCount}
-        isPartner={isPartnerForNav}
-        onOpenPartnerJobs={isPartnerForNav ? enterWorkerRoute : undefined}
+        isPartner={isPartnerActiveOnCustomerShell}
+        onOpenPartnerJobs={isPartnerActiveOnCustomerShell ? enterWorkerRoute : undefined}
       />
 
       <main className="flex-1 pb-24 md:pb-12">
@@ -3492,9 +3501,9 @@ export default function App() {
         activePublicPage={publicPage}
         user={user}
         language={language}
-        isPartner={isPartnerForNav}
+        isPartner={isPartnerActiveOnCustomerShell}
         isPartnerJobsActive={false}
-        onOpenPartnerJobs={isPartnerForNav ? enterWorkerRoute : undefined}
+        onOpenPartnerJobs={isPartnerActiveOnCustomerShell ? enterWorkerRoute : undefined}
         onSelectTab={(tab) => {
           setIsPrivacyOpen(false);
           setSelectedCategoryId(null);

@@ -53,6 +53,7 @@ import {
   SERVICE_PLATFORM_FEE_RATE,
 } from '../utils/commission';
 import {
+  extractPhoneFromSyntheticEmail,
   getAuthenticatedCustomerPhone,
   isSyntheticTestEmail,
   isVerifiedCustomerAuthUser,
@@ -1796,18 +1797,35 @@ export async function createServiceJobRequest(input: {
 
 export async function fetchCustomerServiceJobsFromServer(
   customerUid: string,
-  phone?: string
+  phone?: string,
+  email?: string
 ): Promise<ServiceJobRequest[]> {
   if (typeof auth.authStateReady === 'function') {
     await auth.authStateReady();
   }
   if (!firebaseProjectId || !auth.currentUser) return [];
-  const effectiveUid = auth.currentUser.uid || customerUid;
-  const normalizedPhone = getAuthenticatedCustomerPhone(auth.currentUser, phone);
+  const currentFbUser = auth.currentUser;
+  const effectiveUid = currentFbUser.uid || customerUid;
+  const normalizedPhone = getAuthenticatedCustomerPhone(currentFbUser, phone);
+  const rawEmail = (email || currentFbUser.email || '').trim().toLowerCase();
+  const normalizedEmail = rawEmail && !isSyntheticTestEmail(rawEmail) ? rawEmail : '';
+
+  const phoneFilterValues = new Set<string>();
+  if (currentFbUser.phoneNumber) {
+    phoneFilterValues.add(currentFbUser.phoneNumber);
+  }
+  const syntheticPhone = extractPhoneFromSyntheticEmail(currentFbUser.email);
+  if (syntheticPhone) {
+    phoneFilterValues.add(syntheticPhone);
+    phoneFilterValues.add(syntheticPhone.replace(/^\+/, ''));
+  }
+  if (normalizedPhone) {
+    getPkPhoneVariants(normalizedPhone).forEach((v) => phoneFilterValues.add(v));
+  }
 
   let idToken = '';
   try {
-    idToken = await auth.currentUser.getIdToken(false);
+    idToken = await currentFbUser.getIdToken(false);
   } catch {
     return [];
   }
@@ -1820,7 +1838,8 @@ export async function fetchCustomerServiceJobsFromServer(
     const runSingleFilter = async (
       fieldPath: string,
       value: string,
-      token: string
+      token: string,
+      isOptional = false
     ): Promise<ServiceJobRequest[]> => {
       try {
         const rows = await firestoreRestFetch<
@@ -1863,18 +1882,26 @@ export async function fetchCustomerServiceJobsFromServer(
               .map((row) => fromFirestoreRestDocument(row.document!, dbId))
           : [];
       } catch (err) {
-        if (!suppressErrors) {
+        if (!suppressErrors && !isOptional) {
           console.warn(`[LahoreTask][BookingsQuery] REST filter ${dbId}:${fieldPath} error:`, err);
         }
         return [];
       }
     };
 
-    const results = await Promise.all([
-      normalizedPhone ? runSingleFilter('phone', normalizedPhone, idToken) : Promise.resolve([]),
+    const queries: Promise<ServiceJobRequest[]>[] = [
       runSingleFilter('userId', effectiveUid, idToken),
       runSingleFilter('customerUid', effectiveUid, idToken),
-    ]);
+    ];
+    phoneFilterValues.forEach((pv) => {
+      queries.push(runSingleFilter('phone', pv, idToken, true));
+      queries.push(runSingleFilter('customerPhone', pv, idToken, true));
+    });
+    if (normalizedEmail) {
+      queries.push(runSingleFilter('email', normalizedEmail, idToken, true));
+      queries.push(runSingleFilter('customerEmail', normalizedEmail, idToken, true));
+    }
+    const results = await Promise.all(queries);
     return results.flat();
   };
 
@@ -1884,7 +1911,10 @@ export async function fetchCustomerServiceJobsFromServer(
 
   const byKey = new Map<string, ServiceJobRequest>();
   [...primaryList, ...legacyDefaultList].forEach((item) => {
-    const dedupKey = item.referenceCode || item.jobId;
+    const dedupKey =
+      item.referenceCode && item.referenceCode !== 'LTJ-0000'
+        ? item.referenceCode
+        : item.jobId;
     const existing = byKey.get(dedupKey);
     if (!existing || (existing.photos.length === 0 && item.photos.length > 0)) {
       byKey.set(dedupKey, item);
@@ -1897,14 +1927,18 @@ export function subscribeCustomerServiceJobs(
   customerUid: string,
   onData: (jobs: ServiceJobRequest[]) => void,
   onError?: (err: Error) => void,
-  phone?: string
+  phone?: string,
+  email?: string
 ): Unsubscribe {
-  const effectiveUid = auth.currentUser?.uid || customerUid;
-  const normalizedPhone = getAuthenticatedCustomerPhone(auth.currentUser, phone);
+  const currentFbUser = auth.currentUser;
+  const effectiveUid = currentFbUser?.uid || customerUid;
+  const normalizedPhone = getAuthenticatedCustomerPhone(currentFbUser, phone);
+  const rawEmail = (email || currentFbUser?.email || '').trim().toLowerCase();
+  const normalizedEmail = rawEmail && !isSyntheticTestEmail(rawEmail) ? rawEmail : '';
   console.info('[LahoreTask][BookingsQuery] Subscribing service_job_requests', {
     phone: normalizedPhone || null,
     effectiveUid,
-    authUid: auth.currentUser?.uid || null,
+    authUid: currentFbUser?.uid || null,
   });
 
   let disposed = false;
@@ -1917,7 +1951,10 @@ export function subscribeCustomerServiceJobs(
     const byKey = new Map<string, ServiceJobRequest>();
     bucketBySource.forEach((items) => {
       items.forEach((item) => {
-        const dedupKey = item.referenceCode || item.jobId;
+        const dedupKey =
+          item.referenceCode && item.referenceCode !== 'LTJ-0000'
+            ? item.referenceCode
+            : item.jobId;
         const existing = byKey.get(dedupKey);
         if (!existing) {
           byKey.set(dedupKey, item);
@@ -1943,7 +1980,7 @@ export function subscribeCustomerServiceJobs(
   };
 
   // Immediate server fetch on mount / page reload so confirmed bookings appear right away
-  void fetchCustomerServiceJobsFromServer(effectiveUid, normalizedPhone)
+  void fetchCustomerServiceJobsFromServer(effectiveUid, normalizedPhone, normalizedEmail)
     .then((serverList) => {
       if (disposed) return;
       restResolved = true;
@@ -1958,7 +1995,7 @@ export function subscribeCustomerServiceJobs(
     });
 
   const unsubs: Unsubscribe[] = [];
-  const attach = (sourceKey: string, q: ReturnType<typeof query>) => {
+  const attach = (sourceKey: string, q: ReturnType<typeof query>, isOptional = false) => {
     unsubs.push(
       onSnapshot(
         q,
@@ -1975,6 +2012,10 @@ export function subscribeCustomerServiceJobs(
           emitMerged();
         },
         (err) => {
+          const code = extractFirebaseErrorCode(err);
+          if (isOptional && code === 'permission-denied') {
+            return;
+          }
           console.error(`Firestore Error (subscribeCustomerServiceJobs:${sourceKey}):`, err);
           onError?.(err instanceof Error ? err : new Error(String(err)));
         }
@@ -1982,7 +2023,7 @@ export function subscribeCustomerServiceJobs(
     );
   };
 
-  // Secondary fallbacks: userId & customerUid
+  // Primary customer UID listeners
   attach(
     'userId',
     query(collection(db, 'service_job_requests'), where('userId', '==', effectiveUid))
@@ -1991,6 +2032,43 @@ export function subscribeCustomerServiceJobs(
     'customerUid',
     query(collection(db, 'service_job_requests'), where('customerUid', '==', effectiveUid))
   );
+
+  // Optional phone fallback listeners matching firestore.rules (real phone_number or @lahoretask.test)
+  const rulePhoneValues = new Set<string>();
+  if (currentFbUser?.phoneNumber) {
+    rulePhoneValues.add(currentFbUser.phoneNumber);
+  }
+  const syntheticPhone = extractPhoneFromSyntheticEmail(currentFbUser?.email);
+  if (syntheticPhone) {
+    rulePhoneValues.add(syntheticPhone);
+    rulePhoneValues.add(syntheticPhone.replace(/^\+/, ''));
+  }
+  rulePhoneValues.forEach((pv) => {
+    attach(
+      `phone:${pv}`,
+      query(collection(db, 'service_job_requests'), where('phone', '==', pv)),
+      true
+    );
+    attach(
+      `customerPhone:${pv}`,
+      query(collection(db, 'service_job_requests'), where('customerPhone', '==', pv)),
+      true
+    );
+  });
+
+  // Optional email fallback listeners for legacy documents missing uid
+  if (normalizedEmail) {
+    attach(
+      'email',
+      query(collection(db, 'service_job_requests'), where('email', '==', normalizedEmail)),
+      true
+    );
+    attach(
+      'customerEmail',
+      query(collection(db, 'service_job_requests'), where('customerEmail', '==', normalizedEmail)),
+      true
+    );
+  }
 
   return () => {
     disposed = true;

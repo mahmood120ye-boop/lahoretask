@@ -169,10 +169,11 @@ export const CustomerBiddingJobsPanel: React.FC<CustomerBiddingJobsPanelProps> =
             : `Error loading jobs: ${extractFirestoreErrorMessage(err)}`
         );
       },
-      currentUser.phone
+      currentUser.phone,
+      currentUser.email
     );
     return () => unsub();
-  }, [currentUser?.id, currentUser?.phone, isUr]);
+  }, [currentUser?.id, currentUser?.phone, currentUser?.email, isUr]);
 
   const fetchedOtpIdsRef = useRef<Set<string>>(new Set());
   const fetchedEscrowIdsRef = useRef<Set<string>>(new Set());

@@ -20,7 +20,10 @@ import { auth } from '../firebase';
 import { BookingRecord, LanguageMode, UserProfile, WorkerProfile } from '../types';
 import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
 import { isJobEscrowConfirmed } from '../services/jobsService';
-import { isServiceJobMarkedExpired } from '../utils/handymanAutoDetect';
+import {
+  isFixedBookingMarkedExpired,
+  isServiceJobMarkedExpired,
+} from '../utils/handymanAutoDetect';
 import { isCompletedServiceJob } from '../utils/workerMatching';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import { compressImageFileToBase64Jpeg } from '../utils/imageCompression';
@@ -244,9 +247,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   }, [focusAddressSignal]);
 
   const mapJobStatus = (job: ServiceJobRequest): 'Upcoming' | 'Completed' | 'Cancelled' | 'Expired' => {
-    if (job.status === 'released' || job.status === 'completed_awaiting_release') return 'Completed';
+    const st = String(job.status || '').trim().toLowerCase();
+    if (st === 'released' || st === 'completed_awaiting_release' || st === 'completed') {
+      return 'Completed';
+    }
     if (isServiceJobMarkedExpired(job)) return 'Expired';
-    if (job.status === 'cancelled') return 'Cancelled';
+    if (st === 'cancelled') return 'Cancelled';
     return 'Upcoming';
   };
   const dedupedPartnerConfirmedJobs = React.useMemo(() => {
@@ -272,7 +278,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const upcomingCount = isPartner
     ? partnerActiveCount
-    : bookings.filter((b) => b.status === 'Upcoming').length +
+    : bookings.filter((b) => b.status === 'Upcoming' && !isFixedBookingMarkedExpired(b)).length +
       handymanJobs.filter((j) => mapJobStatus(j) === 'Upcoming').length;
   const completedCount = isPartner
     ? partnerCompletedCount
