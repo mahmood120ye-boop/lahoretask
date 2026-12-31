@@ -13,11 +13,10 @@ import { BrandLogo } from './BrandLogo';
 export type PublicSectionTarget =
   | 'top'
   | 'service-categories-section'
-  | 'workers-section'
   | 'about-section'
   | 'contact-section';
 
-export type PublicPage = 'home' | 'workers' | 'about' | 'contact';
+export type PublicPage = 'home' | 'about' | 'contact';
 
 interface NavigationProps {
   activeTab: AppTab;
@@ -162,7 +161,7 @@ export const TopBar: React.FC<NavigationProps> = ({
           </div>
         </div>
 
-        {/* Line 2: All 8 Controls in ONE Single Horizontal Line (Fit Fully on Mobile, Scroll Backup) */}
+        {/* Line 2: Primary Navigation Controls in ONE Single Horizontal Line (Fit Fully on Mobile, Scroll Backup) */}
         <nav
           aria-label="Primary"
           className="border-t border-[#D4AF37]/20 -mx-2 px-2 sm:mx-0 sm:px-0 py-1.5 sm:py-2 flex items-center justify-between sm:justify-start flex-nowrap gap-[2px] sm:gap-1.5 lg:gap-3 overflow-x-auto no-scrollbar"
@@ -174,7 +173,6 @@ export const TopBar: React.FC<NavigationProps> = ({
           >
             {isUr ? 'Khidmat' : 'Services'}
           </button>
-
           <button
             type="button"
             onClick={() => onNavigateSection('about-section')}

@@ -12,22 +12,18 @@ import {
   Phone,
   ShieldCheck,
   Sparkles,
-  Star,
 } from 'lucide-react';
 import {
   ADMIN_CONTACT_EMAIL,
   ADMIN_CONTACT_PHONE,
   ADMIN_CONTACT_TEL,
-  DEFAULT_AVATAR,
   formatPKR,
   getServiceAreasLahore,
   HOME_HERO_BANNER_IMAGE,
   isComingSoonCategory,
   SERVICE_CATEGORIES,
 } from '../data/services';
-import { matchesCategorySpecialty } from '../services/firestoreService';
 import {
-  ActiveWorkerOption,
   CategoryId,
   LanguageMode,
   ServiceCategory,
@@ -40,14 +36,12 @@ import { HandymanFolderView, PendingHandymanJobDraft } from './HandymanFolderVie
 import { PolicySectionId } from './PrivacyPolicyView';
 import { PublicPage } from './Navigation';
 import { ResilientImage } from './ResilientImage';
-import { VerifiedBadge } from './VerifiedBadge';
 
 interface HomeViewProps {
   user: UserProfile | null;
   authReady?: boolean;
   language: LanguageMode;
   activePublicPage: PublicPage;
-  activeWorkers: ActiveWorkerOption[];
   selectedCategoryId: CategoryId | null;
   onSelectCategory: (id: CategoryId | null) => void;
   onChangePublicPage: (page: PublicPage) => void;
@@ -68,24 +62,11 @@ interface HomeViewProps {
   actionRequiredSlot?: React.ReactNode;
 }
 
-interface WorkerDisplayCard {
-  id: string;
-  name: string;
-  photo: string;
-  category: ServiceCategory;
-  specialtyLabel: string;
-  area?: string;
-  stars: string;
-  verified: boolean;
-  preselectWorkerName?: string;
-}
-
 export const HomeView: React.FC<HomeViewProps> = ({
   user,
   authReady = true,
   language,
   activePublicPage,
-  activeWorkers,
   selectedCategoryId,
   onSelectCategory,
   onChangePublicPage,
@@ -113,44 +94,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const showComingSoonNotice = React.useCallback((catId: CategoryId) => {
     setComingSoonNoticeCatId(catId);
   }, []);
-
-  const workerCards: WorkerDisplayCard[] = React.useMemo(() => {
-    const cards: WorkerDisplayCard[] = [];
-
-    activeWorkers.forEach((w) => {
-      if (!w.active) return;
-      const matchedCat =
-        SERVICE_CATEGORIES.find((c) => matchesCategorySpecialty(w.specialty, c.id)) ||
-        SERVICE_CATEGORIES[0];
-      cards.push({
-        id: w.uid,
-        name: w.name,
-        photo: w.photoUrl || DEFAULT_AVATAR,
-        category: matchedCat,
-        specialtyLabel: isUr ? matchedCat.romanTitle : matchedCat.name,
-        area: w.area,
-        stars: '4.9',
-        verified: w.verified !== false,
-        preselectWorkerName: w.name,
-      });
-    });
-
-    if (cards.length === 0) {
-      SERVICE_CATEGORIES.forEach((cat) => {
-        cards.push({
-          id: `team-${cat.id}`,
-          name: isUr ? `LahoreTask ${cat.romanTitle} Team` : `LahoreTask ${cat.name} Team`,
-          photo: cat.image,
-          category: cat,
-          specialtyLabel: isUr ? cat.romanTitle : cat.name,
-          stars: '4.9',
-          verified: true,
-        });
-      });
-    }
-
-    return cards;
-  }, [activeWorkers, isUr]);
 
   // UI-only Coming Soon guard for City Courier and Wedding Dress & Jewellery Rental
   if (activeCategory && isComingSoonCategory(activeCategory.id)) {
@@ -375,38 +318,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
     );
   }
 
-  // 2. Separate Workers Page (Partner Assignment Message)
-  if (activePublicPage === 'workers') {
-    return (
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 py-16 sm:py-24 text-center space-y-6">
-        <div className="w-16 h-16 mx-auto rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shadow-[0_0_24px_rgba(212,175,55,0.2)]">
-          <ShieldCheck className="w-8 h-8" />
-        </div>
-        <div className="space-y-3">
-          <h1 className="font-display text-2xl sm:text-3xl font-bold text-white">
-            {isUr ? 'Partner Assignment' : 'Partner Assignment'}
-          </h1>
-          <p className="text-base sm:text-lg text-[#F4E4B0] font-medium max-w-lg mx-auto leading-relaxed">
-            {isUr
-              ? 'Booking ke baad aap ko partner assign hota hai.'
-              : 'Partners are assigned after you book a service.'}
-          </p>
-        </div>
-        <div>
-          <button
-            type="button"
-            onClick={() => onChangePublicPage('home')}
-            className="min-h-[44px] px-6 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center gap-2 cursor-pointer transition-colors shadow-[0_0_20px_rgba(212,175,55,0.25)]"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>{isUr ? 'Ghar Par Wapis Jayein' : 'Back to Home'}</span>
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  // 3. Separate About Page (NO commission percentages or fake numbers shown to customer)
+  // 2. Separate About Page (NO commission percentages or fake numbers shown to customer)
   if (activePublicPage === 'about') {
     return (
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-10 py-5 sm:py-8 space-y-6">
@@ -927,14 +839,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
         </div>
       </section>
 
-      {/* Quick navigation strip to separate Workers, About, and Contact pages */}
+      {/* Quick navigation strip to separate About and Contact pages */}
       <div className="pt-1 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
         <span className="inline-flex items-center gap-1.5">
           <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
           <span>{serviceAreasText}</span>
         </span>
         <div className="flex items-center gap-4 font-semibold text-[#F4E4B0]">
-
           <button
             type="button"
             onClick={() => onChangePublicPage('about')}

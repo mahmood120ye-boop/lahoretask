@@ -167,6 +167,15 @@ function isHashRentalPartner(): boolean {
   return hash.startsWith('#rental-partner') || hash.startsWith('#/rental-partner');
 }
 
+function isLegacyPartnersLocation(): boolean {
+  if (typeof window === 'undefined') return false;
+  const hash = (window.location.hash || '').toLowerCase();
+  const pathname = (window.location.pathname || '').toLowerCase();
+  if (/^#\/?(partners|workers)(?:[/?#]|$)/.test(hash)) return true;
+  if (/^\/(partners|workers)(?:\/|$)/.test(pathname)) return true;
+  return false;
+}
+
 const ACTIVE_BOOKING_CATEGORY_SESSION_KEY = 'lahoretask_active_booking_category_v1';
 
 function readStoredActiveCategoryId(): CategoryId | null {
@@ -403,6 +412,9 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<AppTab>('home');
   const [publicPage, setPublicPage] = useState<PublicPage>('home');
+  const [showPartnersRedirectNotice, setShowPartnersRedirectNotice] = useState<boolean>(() =>
+    isLegacyPartnersLocation()
+  );
   const [addressEditSignal, setAddressEditSignal] = useState(0);
   const [selectedCategoryId, setSelectedCategoryId] = useState<CategoryId | null>(() => {
     if (isHashAdmin() || isHashWorker() || isHashRentalPartner()) return null;
@@ -529,7 +541,27 @@ export default function App() {
   currentSnapshotRef.current = currentSnapshot;
 
   useEffect(() => {
+    const redirectLegacyPartners = () => {
+      setIsAdminRoute(false);
+      setIsWorkerRoute(false);
+      setIsRentalPartnerRoute(false);
+      setIsPrivacyOpen(false);
+      setSelectedCategoryId(null);
+      setActiveTab('home');
+      setPublicPage('home');
+      setShowPartnersRedirectNotice(true);
+      window.history.replaceState(ROOT_NAV_SNAPSHOT, '', '/' + (window.location.search || ''));
+    };
+
+    if (isLegacyPartnersLocation()) {
+      redirectLegacyPartners();
+    }
+
     const onHashChange = () => {
+      if (isLegacyPartnersLocation()) {
+        redirectLegacyPartners();
+        return;
+      }
       const nextAdmin = isHashAdmin();
       setIsAdminRoute(nextAdmin);
       setIsWorkerRoute(isHashWorker());
@@ -560,6 +592,7 @@ export default function App() {
       !isHashAdmin() &&
       !isHashWorker() &&
       !isHashRentalPartner() &&
+      !isLegacyPartnersLocation() &&
       !isNavSnapshot(window.history.state)
     ) {
       window.history.replaceState(
@@ -578,6 +611,16 @@ export default function App() {
       setIsRentalPartnerRoute(nextRentalPartner);
 
       if (nextAdmin || nextWorker || nextRentalPartner) {
+        return;
+      }
+
+      if (isLegacyPartnersLocation()) {
+        setIsPrivacyOpen(false);
+        setSelectedCategoryId(null);
+        setActiveTab('home');
+        setPublicPage('home');
+        setShowPartnersRedirectNotice(true);
+        window.history.replaceState(ROOT_NAV_SNAPSHOT, '', '/' + (window.location.search || ''));
         return;
       }
 
@@ -2053,10 +2096,7 @@ export default function App() {
     setIsPrivacyOpen(false);
     setSelectedCategoryId(null);
     setActiveTab('home');
-    if (section === 'workers-section') {
-      refreshActiveWorkers();
-      setPublicPage('workers');
-    } else if (section === 'about-section') {
+    if (section === 'about-section') {
       setPublicPage('about');
     } else if (section === 'contact-section') {
       setPublicPage('contact');
@@ -3185,19 +3225,41 @@ export default function App() {
           />
         ) : (
           <>
+            {effectiveTab === 'home' && showPartnersRedirectNotice && (
+              <div
+                role="status"
+                aria-live="polite"
+                data-testid="partners-redirect-notice"
+                className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-10 pt-4"
+              >
+                <div className="rounded-xl bg-[#131620] border border-[#D4AF37]/45 px-4 py-2.5 flex items-center justify-between gap-3 text-xs sm:text-sm text-[#F4E4B0]">
+                  <span className="font-semibold">
+                    {language === 'ur'
+                      ? 'Booking ke baad aap ko partner assign hota hai.'
+                      : 'Partners are assigned after you book a service.'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowPartnersRedirectNotice(false)}
+                    aria-label={language === 'ur' ? 'Band karein' : 'Dismiss'}
+                    className="text-xs font-bold text-slate-300 hover:text-white cursor-pointer shrink-0"
+                  >
+                    {language === 'ur' ? 'Theek Hai' : 'OK'}
+                  </button>
+                </div>
+              </div>
+            )}
             {effectiveTab === 'home' && (
               <HomeView
                 user={user}
                 authReady={authReady}
                 language={language}
                 activePublicPage={publicPage}
-                activeWorkers={activeWorkers}
                 selectedCategoryId={selectedCategoryId}
                 onSelectCategory={setSelectedCategoryId}
                 onChangePublicPage={(page) => {
                   setIsPrivacyOpen(false);
                   setSelectedCategoryId(null);
-                  if (page === 'workers') refreshActiveWorkers();
                   setPublicPage(page);
                   window.scrollTo({ top: 0, behavior: 'smooth' });
                 }}
@@ -3379,7 +3441,6 @@ export default function App() {
             >
               {language === 'ur' ? 'Khidmat aur Qimatein' : 'Services & Prices'}
             </button>
-
             <button
               type="button"
               onClick={() => handleNavigateSection('about-section')}
