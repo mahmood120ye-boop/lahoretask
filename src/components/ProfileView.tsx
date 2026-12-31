@@ -504,6 +504,16 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   <Clock className="w-4 h-4 text-amber-400 shrink-0" />
                   <span>{isUr ? 'Tasdeeq Baqi Hai' : 'Pending Verification'}</span>
                 </div>
+                <div className="rounded-lg bg-[#0B0D13]/60 border border-amber-500/25 p-3 space-y-1">
+                  <p className="text-xs sm:text-sm font-bold text-amber-200">
+                    {isUr ? 'Application Mil Gayi Hai' : 'Application Received'}
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                    {isUr
+                      ? 'Aap ki partner application admin ke paas hai. Hum aap ki maloomat aur CNIC check karke manzoori denge. Approve hote hi aap ko khabar mil jayegi. Is mein aam tor par 24 ghante tak lag sakte hain.'
+                      : 'Your partner application is under review. Our admin team will verify your details and CNIC. You will be notified once approved. This usually takes up to 24 hours.'}
+                  </p>
+                </div>
                 <p className="text-sm text-slate-300 leading-relaxed">
                   {workerApplication.name} ·{' '}
                   {workerApplication.specialty || (isUr ? 'Partner' : 'Partner')}
