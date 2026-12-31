@@ -142,6 +142,7 @@ import {
 } from './utils/authSession';
 import {
   CustomerActionItem,
+  getCustomerActionBadgeCount,
   getCustomerActionRequiredItems,
   readDismissedActionIds,
   saveDismissedActionIds,
@@ -3135,7 +3136,13 @@ export default function App() {
         language,
       })
     : [];
-  const actionRequiredCount = actionRequiredItems.length;
+  const actionRequiredCount = user
+    ? getCustomerActionBadgeCount({
+        bookings,
+        handymanJobs,
+        pendingChatOffersByJob,
+      })
+    : 0;
   const newOffersCount = actionRequiredItems
     .filter((item) => item.kind === 'offers')
     .reduce((sum, item) => sum + (item.offerCount || 1), 0);

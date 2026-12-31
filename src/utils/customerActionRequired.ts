@@ -6,7 +6,9 @@ import {
 import {
   computeHandymanEscrowAdvance,
   getJobCategoryDisplayName,
+  isFixedBookingMarkedExpired,
   isJobTimeExpired,
+  isServiceJobMarkedExpired,
 } from './handymanAutoDetect';
 import { formatPKR } from '../data/services';
 import {
@@ -455,3 +457,169 @@ export function getCustomerActionRequiredItems(params: {
 
   return items;
 }
+
+/**
+ * Strict derived count for the Customer Bookings red badge.
+ * Deduplicates by referenceCode/ID across both service_job_requests and bookings.
+ * Counts a booking ONLY when real customer action is required:
+ * - Payment pending / pay now (accepted offer awaiting unpaid advance, or rejected payment)
+ * - New offer received (consistent with the Action Required card)
+ * - Start OTP to share (partner arrived / tapped Start Job / requested Start OTP, not yet verified)
+ * - Completion confirm pending (completed_awaiting_release or after-work photo uploaded)
+ * - Rating/review pending (completed/released with missing customerRating and feedbackSubmittedAt)
+ *
+ * Explicitly excludes: Confirmed (no action yet), Upcoming, On the Way, In Progress,
+ * Payment Verification Pending (TID already submitted), Completed (already rated),
+ * Cancelled, Disputed, and Expired bookings.
+ */
+export function getCustomerActionBadgeCount(params: {
+  bookings: BookingRecord[];
+  handymanJobs: ServiceJobRequest[];
+  pendingChatOffersByJob?: Record<string, number>;
+}): number {
+  const { bookings, handymanJobs, pendingChatOffersByJob = {} } = params;
+  const actionIds = new Set<string>();
+  const nowMs = Date.now();
+
+  for (const job of handymanJobs) {
+    const statusRaw = String(job.status || '').trim().toLowerCase();
+    const escrowRaw = String(job.escrowStatus || '').trim().toLowerCase();
+    const isCancelled = statusRaw === 'cancelled';
+    const isDisputed = statusRaw === 'disputed';
+    const isReleased = statusRaw === 'released';
+    const isCompletedStatus = statusRaw === 'completed';
+    const isCompletedAwaitingRelease = statusRaw === 'completed_awaiting_release';
+    const isExpired = isServiceJobMarkedExpired(job, nowMs);
+
+    if (isCancelled || isDisputed) continue;
+
+    const dedupKey =
+      job.referenceCode && job.referenceCode !== 'LTJ-0000'
+        ? job.referenceCode
+        : job.jobId;
+    if (!dedupKey || actionIds.has(dedupKey)) continue;
+
+    const hasJobRating =
+      (typeof job.customerRating === 'number' && job.customerRating >= 1) ||
+      Boolean(job.feedbackSubmittedAt);
+
+    // 1. Completion confirm pending (awaiting release or after-work photo uploaded)
+    if (
+      isCompletedAwaitingRelease ||
+      (Boolean(job.afterWorkPhotoUrl) && !isReleased && !isCompletedStatus)
+    ) {
+      actionIds.add(dedupKey);
+      continue;
+    }
+
+    // 2. Rating/review pending (completed/released and not yet rated)
+    if (isReleased || isCompletedStatus) {
+      if (!hasJobRating) {
+        actionIds.add(dedupKey);
+      }
+      continue;
+    }
+
+    // Ignore expired non-completed jobs for remaining active actions
+    if (isExpired) continue;
+
+    const isPaymentConfirmed =
+      escrowRaw === 'held_in_escrow' ||
+      statusRaw === 'escrow_confirmed' ||
+      isJobEscrowConfirmed(job);
+    const isAwaitingVerification =
+      isJobAdvanceAwaitingVerification(job) ||
+      Boolean(String(job.escrowTransactionId || '').trim() && !isPaymentConfirmed);
+
+    // 3. Payment pending / pay now (rejected payment OR accepted offer with unpaid advance)
+    if (isJobPaymentRejected(job)) {
+      actionIds.add(dedupKey);
+      continue;
+    }
+    if (
+      isJobOfferAcceptedAwaitingPayment(job) &&
+      !isPaymentConfirmed &&
+      !isAwaitingVerification
+    ) {
+      actionIds.add(dedupKey);
+      continue;
+    }
+
+    // 4. Start OTP to share (ONLY when partner arrived / started / requested Start OTP)
+    const jobProgressLower = readOptionalProgress(job).toLowerCase();
+    const hasArrivedOrStartSignal =
+      jobProgressLower === 'arrived' ||
+      (statusRaw === 'in_progress' && !job.startOtpVerifiedAt) ||
+      (Boolean(job.startOtpAttempt) && !job.startOtpVerifiedAt);
+    if (
+      isPaymentConfirmed &&
+      !job.startOtpVerifiedAt &&
+      jobProgressLower !== 'on the way' &&
+      hasArrivedOrStartSignal
+    ) {
+      actionIds.add(dedupKey);
+      continue;
+    }
+
+    // 5. New offer received (matches Action Required card)
+    const isOfferAcceptedOrBeyond =
+      isPaymentConfirmed ||
+      isAwaitingVerification ||
+      isJobOfferAcceptedAwaitingPayment(job) ||
+      statusRaw === 'bid_accepted_awaiting_escrow' ||
+      statusRaw === 'escrow_confirmed' ||
+      statusRaw === 'in_progress' ||
+      statusRaw === 'confirmed';
+    const pendingChatOffers = pendingChatOffersByJob[job.jobId] || 0;
+    const hasPartnerRateOffer =
+      typeof job.partnerRate === 'number' && job.partnerRate > 0;
+    const hasBids = (job.bidsCount || 0) > 0;
+    const hasOffers =
+      !isOfferAcceptedOrBeyond &&
+      !isJobTimeExpired(job) &&
+      (isRateSentStatus(job.status) ||
+        hasPartnerRateOffer ||
+        hasBids ||
+        pendingChatOffers > 0);
+    if (hasOffers) {
+      actionIds.add(dedupKey);
+    }
+  }
+
+  for (const booking of bookings) {
+    const statusLower = String(booking.status || '').trim().toLowerCase();
+    if (statusLower === 'cancelled') continue;
+
+    const dedupKey =
+      booking.referenceCode && booking.referenceCode !== 'GS-0000'
+        ? booking.referenceCode
+        : booking.id;
+    if (!dedupKey || actionIds.has(dedupKey)) continue;
+
+    const hasBookingRating =
+      (typeof booking.customerRating === 'number' && booking.customerRating >= 1) ||
+      Boolean(booking.feedbackSubmittedAt);
+
+    // 1. Rating/review pending on completed fixed booking
+    if (statusLower === 'completed') {
+      if (!hasBookingRating) {
+        actionIds.add(dedupKey);
+      }
+      continue;
+    }
+
+    if (isFixedBookingMarkedExpired(booking, nowMs)) continue;
+
+    // 2. Payment pending on fixed booking (Direct Transfer selected, still Pending, no TID submitted)
+    const isAdvanceTransferPending =
+      booking.paymentMethod === 'Direct Transfer to Admin JazzCash/EasyPaisa' &&
+      booking.paymentStatus === 'Pending' &&
+      !String(booking.transactionId || '').trim();
+    if (isAdvanceTransferPending) {
+      actionIds.add(dedupKey);
+    }
+  }
+
+  return actionIds.size;
+}
+
