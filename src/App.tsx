@@ -142,7 +142,6 @@ import {
 } from './utils/authSession';
 import {
   CustomerActionItem,
-  getCustomerActionBadgeCount,
   getCustomerActionRequiredItems,
   readDismissedActionIds,
   saveDismissedActionIds,
@@ -152,6 +151,7 @@ import { getStoredLanguage, saveStoredLanguage } from './utils/i18n';
 import {
   classifyFixedBookingForCustomer,
   classifyServiceJobForCustomer,
+  getCustomerActionCount,
   matchesCustomerBookingsFilterTab,
   parseTimeMs,
 } from './utils/bookingSorting';
@@ -3137,15 +3137,18 @@ export default function App() {
       })
     : [];
   const actionRequiredCount = user
-    ? getCustomerActionBadgeCount({
+    ? getCustomerActionCount({
         bookings,
         handymanJobs,
         pendingChatOffersByJob,
       })
     : 0;
-  const newOffersCount = actionRequiredItems
-    .filter((item) => item.kind === 'offers')
-    .reduce((sum, item) => sum + (item.offerCount || 1), 0);
+  const newOffersCount =
+    actionRequiredCount > 0
+      ? actionRequiredItems
+          .filter((item) => item.kind === 'offers')
+          .reduce((sum, item) => sum + (item.offerCount || 1), 0)
+      : 0;
   const visibleActionRequiredItems = actionRequiredItems.filter(
     (item) => !item.dismissible || !dismissedActionIds.includes(item.id)
   );

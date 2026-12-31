@@ -420,6 +420,82 @@ export function matchesCustomerBookingsFilterTab(
   return true;
 }
 
+export interface CustomerActionCountParams {
+  bookings: BookingRecord[];
+  handymanJobs: ServiceJobRequest[];
+  bidsByJob?: Record<string, ServiceJobBid[]>;
+  quotesByJob?: Record<string, ServiceJobRevisedQuote[]>;
+  chatSummaryByJob?: Record<string, JobChatUnreadSummary>;
+  pendingChatOffersByJob?: Record<string, number>;
+  submittedTxnByJob?: Record<string, boolean>;
+  nowMs?: number;
+}
+
+/**
+ * Single shared source of truth for Customer "Action" tab count AND
+ * TopBar / BottomTabBar Bookings badge count.
+ */
+export function getCustomerActionCount(params: CustomerActionCountParams): number {
+  const {
+    bookings,
+    handymanJobs,
+    bidsByJob = {},
+    quotesByJob = {},
+    chatSummaryByJob = {},
+    pendingChatOffersByJob = {},
+    submittedTxnByJob = {},
+    nowMs = Date.now(),
+  } = params;
+
+  const seenIds = new Set<string>();
+  let actionCount = 0;
+
+  for (const job of handymanJobs) {
+    const key = `job:${job.jobId}`;
+    if (seenIds.has(key)) continue;
+    seenIds.add(key);
+    const existingChat = chatSummaryByJob[job.jobId];
+    const fallbackPending = pendingChatOffersByJob[job.jobId] || 0;
+    const chatSummary: JobChatUnreadSummary | undefined =
+      existingChat ||
+      (fallbackPending > 0
+        ? {
+            unreadCount: 0,
+            latestMessageAtMs: 0,
+            pendingOffersCount: fallbackPending,
+            latestOfferAtMs: 0,
+            latestPendingOfferAmount: 0,
+            latestActivityAtMs: 0,
+          }
+        : undefined);
+    const classified = classifyServiceJobForCustomer(
+      {
+        job,
+        bids: bidsByJob[job.jobId] || [],
+        quotes: quotesByJob[job.jobId] || [],
+        chatSummary,
+        hasLocalSubmittedTxn: Boolean(submittedTxnByJob[job.jobId]),
+      },
+      nowMs
+    );
+    if (matchesCustomerBookingsFilterTab(classified, 'Action Needed')) {
+      actionCount += 1;
+    }
+  }
+
+  for (const booking of bookings) {
+    const key = `booking:${booking.id}`;
+    if (seenIds.has(key)) continue;
+    seenIds.add(key);
+    const classified = classifyFixedBookingForCustomer(booking, nowMs);
+    if (matchesCustomerBookingsFilterTab(classified, 'Action Needed')) {
+      actionCount += 1;
+    }
+  }
+
+  return actionCount;
+}
+
 /**
  * Worker confirmed upcoming job comparator:
  * In-progress / started jobs needing completion first, then nearest scheduled date/time first,

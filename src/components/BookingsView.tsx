@@ -110,6 +110,7 @@ import {
   compareClassifiedCustomerBookings,
   CustomerBookingsFilterTab,
   CustomerClassifiedBooking,
+  getCustomerActionCount,
   matchesCustomerBookingsFilterTab,
 } from '../utils/bookingSorting';
 import { JobEscrowPaymentModal } from './jobs/JobEscrowPaymentModal';
@@ -703,10 +704,21 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     );
   }, [handymanJobs, bookings, bidsByJob, quotesByJob, chatUnreadByJob, submittedTxnByJob, expiryTick]);
 
+  const actionTabCount = useMemo(
+    () =>
+      getCustomerActionCount({
+        bookings,
+        handymanJobs,
+        bidsByJob,
+        quotesByJob,
+        chatSummaryByJob: chatUnreadByJob,
+        submittedTxnByJob,
+      }),
+    [bookings, handymanJobs, bidsByJob, quotesByJob, chatUnreadByJob, submittedTxnByJob, expiryTick]
+  );
+
   const counts: Record<FilterTab, number> = {
-    'Action Needed': classifiedEntries.filter((e) =>
-      matchesCustomerBookingsFilterTab(e.classified, 'Action Needed')
-    ).length,
+    'Action Needed': actionTabCount,
     Upcoming: classifiedEntries.filter((e) =>
       matchesCustomerBookingsFilterTab(e.classified, 'Upcoming')
     ).length,
@@ -715,6 +727,14 @@ export const BookingsView: React.FC<BookingsViewProps> = ({
     ).length,
     All: classifiedEntries.length,
   };
+
+  useEffect(() => {
+    console.info('[DEBUG][BookingsBadge] Action tab', {
+      actionTabCount: counts['Action Needed'],
+      badgeCount: counts['Action Needed'],
+      upcomingCount: counts.Upcoming,
+    });
+  }, [counts['Action Needed'], counts.Upcoming]);
 
   useEffect(() => {
     if (hasUserSelectedFilterRef.current) return;
