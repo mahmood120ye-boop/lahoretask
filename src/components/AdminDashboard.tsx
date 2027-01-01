@@ -2601,6 +2601,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 >
                   {formatWorkerStatusLabel(resolveWorkerStatus(cnicPreview.worker), isUr)}
                 </span>
+                {cnicPreview.worker.selfieSource === 'gallery' && (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-bold border bg-amber-950/60 border-amber-500/50 text-amber-300">
+                    {isUr
+                      ? 'Photo Verification Pending (Gallery Selfie)'
+                      : 'Photo Verification Pending'}
+                  </span>
+                )}
               </div>
             </div>
 
@@ -2620,7 +2627,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   },
                   {
                     id: 'selfie',
-                    label: isUr ? 'Selfie Tasveer' : 'Selfie Photo',
+                    label:
+                      cnicPreview.worker.selfieSource === 'gallery'
+                        ? isUr
+                          ? 'Selfie (Gallery)'
+                          : 'Selfie (Gallery)'
+                        : isUr
+                        ? 'Selfie Tasveer'
+                        : 'Selfie Photo',
                     url: cnicPreview.worker.selfieUrl,
                   },
                 ] as const

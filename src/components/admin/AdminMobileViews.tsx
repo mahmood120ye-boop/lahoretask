@@ -2306,6 +2306,11 @@ export const AdminWorkersMobileView: React.FC<{
                       {statusLabel}
                     </span>
                   </div>
+                  {w.selfieSource === 'gallery' && (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-500/45 text-[11px] font-bold text-amber-300">
+                      <span>Photo Verification Pending</span>
+                    </div>
+                  )}
 
                   <button
                     type="button"
@@ -2361,12 +2366,23 @@ export const AdminWorkersMobileView: React.FC<{
                     </div>
 
                     {/* CNIC & Selfie photo viewer buttons */}
+                    {w.selfieSource === 'gallery' && (
+                      <p className="text-xs font-bold text-amber-300 bg-amber-950/45 border border-amber-500/40 rounded-xl px-3 py-2">
+                        {isUr
+                          ? 'Photo Verification Pending — Selfie gallery se upload hui hai.'
+                          : 'Photo Verification Pending — Selfie was uploaded from gallery.'}
+                      </p>
+                    )}
                     <div className="grid grid-cols-3 gap-2">
                       {(
                         [
                           { id: 'front', label: isUr ? 'CNIC Front' : 'CNIC Front', url: w.cnicFrontUrl },
                           { id: 'back', label: isUr ? 'CNIC Back' : 'CNIC Back', url: w.cnicBackUrl },
-                          { id: 'selfie', label: isUr ? 'Selfie' : 'Selfie', url: w.selfieUrl },
+                          {
+                            id: 'selfie',
+                            label: w.selfieSource === 'gallery' ? 'Selfie (Gallery)' : 'Selfie',
+                            url: w.selfieUrl,
+                          },
                         ] as const
                       ).map((docItem) => (
                         <button

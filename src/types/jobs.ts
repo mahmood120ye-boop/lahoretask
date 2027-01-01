@@ -83,6 +83,42 @@ export const isWorkerProfileApproved = (
   );
 };
 
+export type PartnerApplicationUiState =
+  | 'not_applied'
+  | 'pending'
+  | 'approved'
+  | 'rejected';
+
+/**
+ * Maps existing Firestore workers.{status, active, verified, rejectReason} fields
+ * to the 4 Profile UI states without creating or writing any new status values.
+ */
+export const getPartnerApplicationUiState = (
+  profile?: {
+    active?: boolean;
+    verified?: boolean;
+    status?: string;
+    rejectReason?: string;
+  } | null
+): PartnerApplicationUiState => {
+  if (!profile) return 'not_applied';
+  const normalizedStatus = String(profile.status || '').trim().toLowerCase();
+  if (
+    normalizedStatus === 'rejected / blocked' ||
+    normalizedStatus === 'rejected' ||
+    normalizedStatus === 'blocked'
+  ) {
+    return 'rejected';
+  }
+  if (isWorkerProfileApproved(profile)) {
+    return 'approved';
+  }
+  if (String(profile.rejectReason || '').trim().length > 0) {
+    return 'rejected';
+  }
+  return 'pending';
+};
+
 export const hasSubmittedPartnerDocuments = (
   profile?: {
     cnicNumber?: string;

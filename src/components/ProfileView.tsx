@@ -18,7 +18,11 @@ import {
 } from 'lucide-react';
 import { auth } from '../firebase';
 import { BookingRecord, LanguageMode, UserProfile, WorkerProfile } from '../types';
-import { isWorkerProfileApproved, ServiceJobRequest } from '../types/jobs';
+import {
+  getPartnerApplicationUiState,
+  isWorkerProfileApproved,
+  ServiceJobRequest,
+} from '../types/jobs';
 import { isJobEscrowConfirmed } from '../services/jobsService';
 import {
   isFixedBookingMarkedExpired,
@@ -460,160 +464,175 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {/* Join as Partner / Partner Status */}
           <div className="pt-6 border-t border-[#D4AF37]/15 space-y-3.5">
-            {!workerApplication ? (
-              <div className="space-y-3">
-                <p className="text-sm font-bold text-[#E5C76B]">
-                  {isUr ? 'Partner Ke Tor Par Kaam Shuru Karein' : 'Join as Partner'}
-                </p>
-                <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
-                  {isUr
-                    ? 'Lahore mein Solar Safai, Shadi Jora aur Jewellery Kiraya, Ghar Pe Gari Dhulai, ya Shehar Courier ka kaam karein.'
-                    : 'Offer Solar Service, Wedding Dress & Jewellery Rental, Mobile Car Wash, or City Courier in Lahore with verified bookings.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={onOpenProviderRegistration}
-                  className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-all shadow-[0_6px_20px_rgba(212,175,55,0.22)]"
-                >
-                  <Briefcase className="w-4 h-4" />
-                  <span>{isUr ? 'Partner Banein' : 'Join as Partner'}</span>
-                </button>
-              </div>
-            ) : workerApplication.status === 'Rejected / Blocked' ||
-              (!workerApplication.active && Boolean(workerApplication.rejectReason)) ? (
-              <div className="rounded-xl bg-red-950/50 border border-red-500/45 p-4 space-y-2.5">
-                <div className="flex items-center gap-2 text-sm font-bold text-red-300">
-                  <ShieldCheck className="w-4 h-4 text-red-400 shrink-0" />
-                  <span>{isUr ? 'Dobara Upload Zaroori Hai' : 'Re-upload Needed'}</span>
-                </div>
-                <p className="text-xs sm:text-sm text-red-200 leading-relaxed">
-                  {workerApplication.rejectReason ||
-                    (isUr
-                      ? 'Aapki CNIC ya Selfie tasveer saaf nahi hai. Meharbani kar ke saaf tasveerein dobara upload karein.'
-                      : 'Your CNIC or Selfie photo is not clear. Please re-upload clear photos.')}
-                </p>
-                <p className="text-xs text-slate-300">
-                  {workerApplication.name} ·{' '}
-                  {workerApplication.specialty || (isUr ? 'Partner' : 'Partner')}
-                </p>
-                <button
-                  type="button"
-                  onClick={onOpenProviderRegistration}
-                  className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm font-bold cursor-pointer transition-colors"
-                >
-                  {isUr ? 'CNIC aur Selfie Dobara Upload Karein' : 'Re-upload CNIC & Selfie'}
-                </button>
-              </div>
-            ) : !workerApplication.active ? (
-              <div className="rounded-xl bg-amber-950/35 border border-amber-500/40 p-4 space-y-2.5">
-                <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
-                  <Clock className="w-4 h-4 text-amber-400 shrink-0" />
-                  <span>{isUr ? 'Tasdeeq Baqi Hai' : 'Pending Verification'}</span>
-                </div>
-                <div className="rounded-lg bg-[#0B0D13]/60 border border-amber-500/25 p-3 space-y-1">
-                  <p className="text-xs sm:text-sm font-bold text-amber-200">
-                    {isUr ? 'Application Mil Gayi Hai' : 'Application Received'}
-                  </p>
-                  <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
-                    {isUr
-                      ? 'Aap ki partner application admin ke paas hai. Hum aap ki maloomat aur CNIC check karke manzoori denge. Approve hote hi aap ko khabar mil jayegi. Is mein aam tor par 24 ghante tak lag sakte hain.'
-                      : 'Your partner application is under review. Our admin team will verify your details and CNIC. You will be notified once approved. This usually takes up to 24 hours.'}
-                  </p>
-                </div>
-                <p className="text-sm text-slate-300 leading-relaxed">
-                  {workerApplication.name} ·{' '}
-                  {workerApplication.specialty || (isUr ? 'Partner' : 'Partner')}
-                  {workerApplication.phone ? ` · ${workerApplication.phone}` : ''}
-                </p>
-                <button
-                  type="button"
-                  onClick={onOpenProviderRegistration}
-                  className="w-full min-h-[42px] px-3 py-2 rounded-lg border border-[#D4AF37]/30 hover:bg-[#D4AF37]/10 text-sm font-semibold text-white cursor-pointer transition-colors"
-                >
-                  {isUr ? 'Tafseel Badlein' : 'Update Details'}
-                </button>
-              </div>
-            ) : (
-              <div className="rounded-xl bg-emerald-950/50 border border-emerald-500/40 p-4 space-y-2.5">
-                <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <span>
-                    {isUr ? 'Tasdeeq Shuda aur Faal Partner' : 'Verified & Active Partner'}
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 text-sm text-slate-200">
-                  <span className="font-semibold text-white">{workerApplication.name}</span>
-                  {(workerApplication.verified ?? workerApplication.active) && (
-                    <VerifiedBadge language={language} />
-                  )}
-                  <span>
-                    · {formatSkillsDisplay(workerApplication.specialty, isUr) || (isUr ? 'Partner' : 'Partner')}
-                  </span>
-                </div>
-                {onUpdatePartnerSkills && (
-                  <div className="rounded-xl bg-[#0B0D13] border border-[#D4AF37]/25 p-3 space-y-2.5">
-                    <p className="text-xs font-bold text-[#F4E4B0]">
-                      {isUr ? 'Meri Skills' : 'My Skills'}
+            {(() => {
+              const partnerAppState = getPartnerApplicationUiState(workerApplication);
+
+              if (partnerAppState === 'not_applied' || !workerApplication) {
+                return (
+                  <div className="space-y-3">
+                    <p className="text-sm font-bold text-[#E5C76B]">
+                      {isUr ? 'Partner Ke Tor Par Kaam Shuru Karein' : 'Join as Partner'}
                     </p>
-                    <div className="flex flex-wrap gap-2">
-                      {ACTIVE_CANONICAL_SKILLS.map((skill) => {
-                        const checked = skillDraft.includes(skill);
-                        const meta = CANONICAL_SKILL_LABELS[skill];
-                        return (
-                          <label
-                            key={skill}
-                            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
-                              checked
-                                ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
-                                : 'bg-[#131620] border-white/15 text-slate-200 hover:border-[#D4AF37]/60'
-                            }`}
-                          >
-                            <input
-                              type="checkbox"
-                              checked={checked}
-                              onChange={() => handleToggleProfileSkill(skill)}
-                              className="w-3.5 h-3.5 accent-[#09090B] cursor-pointer"
-                            />
-                            <span>{isUr ? meta.ur : meta.en}</span>
-                          </label>
-                        );
-                      })}
-                    </div>
-                    {skillsMsg && (
-                      <p
-                        className={`text-xs font-semibold ${
-                          skillsMsg.type === 'ok' ? 'text-emerald-300' : 'text-red-300'
-                        }`}
-                      >
-                        {skillsMsg.text}
-                      </p>
-                    )}
+                    <p className="text-xs sm:text-sm text-slate-400 leading-relaxed">
+                      {isUr
+                        ? 'Lahore mein Solar Safai, Shadi Jora aur Jewellery Kiraya, Ghar Pe Gari Dhulai, ya Shehar Courier ka kaam karein.'
+                        : 'Offer Solar Service, Wedding Dress & Jewellery Rental, Mobile Car Wash, or City Courier in Lahore with verified bookings.'}
+                    </p>
                     <button
                       type="button"
-                      disabled={isSavingSkills}
-                      onClick={() => void handleSaveProfileSkills()}
-                      className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#1A1F2E] hover:bg-[#232A3E] border border-[#D4AF37]/45 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-55"
+                      onClick={onOpenProviderRegistration}
+                      className="w-full min-h-[48px] px-4 py-3 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer transition-all shadow-[0_6px_20px_rgba(212,175,55,0.22)]"
                     >
-                      {isSavingSkills ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
-                      ) : (
-                        <Check className="w-3.5 h-3.5 text-[#D4AF37]" />
-                      )}
-                      <span>{isUr ? 'Skills Save Karein' : 'Save Skills'}</span>
+                      <Briefcase className="w-4 h-4" />
+                      <span>{isUr ? 'Partner Banein' : 'Join as Partner'}</span>
                     </button>
                   </div>
-                )}
-                {isWorkerProfileApproved(workerApplication) && (
-                  <button
-                    type="button"
-                    onClick={onOpenWorkerConsole}
-                    className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm font-bold cursor-pointer transition-colors"
-                  >
-                    {isUr ? 'Partner Kaam Dekhein' : 'Open Partner Dashboard'}
-                  </button>
-                )}
-              </div>
-            )}
+                );
+              }
+
+              if (partnerAppState === 'rejected') {
+                return (
+                  <div className="rounded-xl bg-red-950/50 border border-red-500/45 p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-sm font-bold text-red-300">
+                      <ShieldCheck className="w-4 h-4 text-red-400 shrink-0" />
+                      <span>{isUr ? 'Application Mustarad Ho Gayi' : 'Application Rejected'}</span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-red-200 leading-relaxed">
+                      <span className="font-bold">
+                        {isUr ? 'Wajah: ' : 'Reason: '}
+                      </span>
+                      {workerApplication.rejectReason ||
+                        (isUr
+                          ? 'Aap ki CNIC ya Selfie tasveer saaf nahi hai. Meharbani kar ke saaf maloomat aur tasveeron ke sath dobara apply karein.'
+                          : 'Your CNIC or Selfie photo is not clear. Please apply again with clear details and photos.')}
+                    </p>
+                    <p className="text-xs text-slate-300">
+                      {workerApplication.name} ·{' '}
+                      {workerApplication.specialty || (isUr ? 'Partner' : 'Partner')}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={onOpenProviderRegistration}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm font-bold cursor-pointer transition-colors"
+                    >
+                      {isUr ? 'Dobara Apply Karein' : 'Apply Again'}
+                    </button>
+                  </div>
+                );
+              }
+
+              if (partnerAppState === 'pending') {
+                return (
+                  <div className="rounded-xl bg-amber-950/35 border border-amber-500/40 p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
+                      <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span>
+                        {isUr
+                          ? 'Application Pending - Admin check kar raha hai'
+                          : 'Application Pending — Under Admin Review'}
+                      </span>
+                    </div>
+                    <div className="rounded-lg bg-[#0B0D13]/60 border border-amber-500/25 p-3 space-y-1">
+                      <p className="text-xs sm:text-sm font-bold text-amber-200">
+                        {isUr ? 'Application Mil Gayi Hai' : 'Application Received'}
+                      </p>
+                      <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
+                        {isUr
+                          ? 'Aap ki partner application admin ke paas hai. Hum aap ki maloomat aur CNIC check karke manzoori denge. Approve hote hi aap ko khabar mil jayegi. Is mein aam tor par 24 ghante tak lag sakte hain.'
+                          : 'Your partner application is under review. Our admin team will verify your details and CNIC. You will be notified once approved. This usually takes up to 24 hours.'}
+                      </p>
+                    </div>
+                    <p className="text-sm text-slate-300 leading-relaxed">
+                      {workerApplication.name} ·{' '}
+                      {workerApplication.specialty || (isUr ? 'Partner' : 'Partner')}
+                      {workerApplication.phone ? ` · ${workerApplication.phone}` : ''}
+                    </p>
+                  </div>
+                );
+              }
+
+              return (
+                <div className="rounded-xl bg-emerald-950/50 border border-emerald-500/40 p-4 space-y-2.5">
+                  <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span>
+                      {isUr ? 'Tasdeeq Shuda aur Faal Partner' : 'Verified & Active Partner'}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-sm text-slate-200">
+                    <span className="font-semibold text-white">{workerApplication.name}</span>
+                    {(workerApplication.verified ?? workerApplication.active) && (
+                      <VerifiedBadge language={language} />
+                    )}
+                    <span>
+                      · {formatSkillsDisplay(workerApplication.specialty, isUr) || (isUr ? 'Partner' : 'Partner')}
+                    </span>
+                  </div>
+                  {onUpdatePartnerSkills && (
+                    <div className="rounded-xl bg-[#0B0D13] border border-[#D4AF37]/25 p-3 space-y-2.5">
+                      <p className="text-xs font-bold text-[#F4E4B0]">
+                        {isUr ? 'Meri Skills' : 'My Skills'}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {ACTIVE_CANONICAL_SKILLS.map((skill) => {
+                          const checked = skillDraft.includes(skill);
+                          const meta = CANONICAL_SKILL_LABELS[skill];
+                          return (
+                            <label
+                              key={skill}
+                              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-bold cursor-pointer transition-colors ${
+                                checked
+                                  ? 'bg-[#D4AF37] border-[#D4AF37] text-[#09090B]'
+                                  : 'bg-[#131620] border-white/15 text-slate-200 hover:border-[#D4AF37]/60'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={() => handleToggleProfileSkill(skill)}
+                                className="w-3.5 h-3.5 accent-[#09090B] cursor-pointer"
+                              />
+                              <span>{isUr ? meta.ur : meta.en}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                      {skillsMsg && (
+                        <p
+                          className={`text-xs font-semibold ${
+                            skillsMsg.type === 'ok' ? 'text-emerald-300' : 'text-red-300'
+                          }`}
+                        >
+                          {skillsMsg.text}
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={isSavingSkills}
+                        onClick={() => void handleSaveProfileSkills()}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-[#1A1F2E] hover:bg-[#232A3E] border border-[#D4AF37]/45 text-xs font-bold text-[#F4E4B0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-55"
+                      >
+                        {isSavingSkills ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin text-[#D4AF37]" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        )}
+                        <span>{isUr ? 'Skills Save Karein' : 'Save Skills'}</span>
+                      </button>
+                    </div>
+                  )}
+                  {isWorkerProfileApproved(workerApplication) && (
+                    <button
+                      type="button"
+                      onClick={onOpenWorkerConsole}
+                      className="w-full min-h-[44px] px-3 py-2 rounded-lg bg-[#D4AF37] hover:bg-[#E5C76B] text-[#06070A] text-sm font-bold cursor-pointer transition-colors"
+                    >
+                      {isUr ? 'Partner Dashboard Kholein' : 'Open Partner Dashboard'}
+                    </button>
+                  )}
+                </div>
+              );
+            })()}
           </div>
 
           {/* Account Actions */}

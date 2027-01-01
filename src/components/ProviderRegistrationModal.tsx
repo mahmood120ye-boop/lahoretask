@@ -65,6 +65,7 @@ export interface ProviderDraft {
   cnicFrontFile: File | null;
   cnicBackFile: File | null;
   selfieFile: File | null;
+  selfieSource?: 'camera' | 'gallery';
 }
 
 export type ProviderAuthStep = 'form';
@@ -245,6 +246,9 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const [selfiePreview, setSelfiePreview] = useState<string>(
     existingApplication?.selfieUrl || ''
   );
+  const [selfieSource, setSelfieSource] = useState<'camera' | 'gallery' | undefined>(
+    existingApplication?.selfieSource
+  );
 
   const [uploadingSlot, setUploadingSlot] = useState<Record<WorkerPhotoKind, boolean>>({
     front: false,
@@ -297,9 +301,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
   const activeCameraSlotRef = useRef<WorkerPhotoKind | null>(null);
-  const galleryInputRefs = useRef<Record<'front' | 'back', HTMLInputElement | null>>({
+  const galleryInputRefs = useRef<Record<WorkerPhotoKind, HTMLInputElement | null>>({
     front: null,
     back: null,
+    selfie: null,
   });
 
   const updateAuthStep = (nextStep: ProviderAuthStep) => {
@@ -404,6 +409,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       setCnicFrontFile(preservedDraft.cnicFrontFile || null);
       setCnicBackFile(preservedDraft.cnicBackFile || null);
       setSelfieFile(preservedDraft.selfieFile || null);
+      setSelfieSource(preservedDraft.selfieSource);
       setCnicFrontPreview(
         ensurePreviewFromFile(
           preservedDraft.cnicFrontFile,
@@ -455,6 +461,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       setCnicFrontPreview(existingApplication.cnicFrontUrl || '');
       setCnicBackPreview(existingApplication.cnicBackUrl || '');
       setSelfiePreview(existingApplication.selfieUrl || '');
+      setSelfieSource(existingApplication.selfieSource);
     } else {
       setName(user?.fullName || '');
       setPhone(user?.phone ? formatPkMobileInput(user.phone) : '');
@@ -469,6 +476,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       setCnicFrontPreview('');
       setCnicBackPreview('');
       setSelfiePreview('');
+      setSelfieSource(undefined);
     }
     setCnicFrontFile(null);
     setCnicBackFile(null);
@@ -567,7 +575,11 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     return kind === 'front' ? 'CNIC Front' : kind === 'back' ? 'CNIC Back' : 'Selfie Photo';
   };
 
-  const processPhotoFile = async (kind: WorkerPhotoKind, file: File) => {
+  const processPhotoFile = async (
+    kind: WorkerPhotoKind,
+    file: File,
+    source?: 'camera' | 'gallery'
+  ) => {
     setErrorMsg('');
     setSlotError((prev) => ({ ...prev, [kind]: '' }));
     setSlotWarning((prev) => ({ ...prev, [kind]: '' }));
@@ -577,6 +589,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     const validationErr = validateCnicImageFile(file, label, language);
     if (validationErr) {
       setPhotoState(kind, null, '', '');
+      if (kind === 'selfie') setSelfieSource(undefined);
       setSlotError((prev) => ({ ...prev, [kind]: validationErr }));
       setFieldErrors((prev) => ({ ...prev, [kind]: validationErr }));
       setErrorMsg(validationErr);
@@ -591,6 +604,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
         if (!faceCheck.valid) {
           const msg = faceCheck.error || getSelfieNoFaceError(language);
           setPhotoState('selfie', null, '', '');
+          setSelfieSource(undefined);
           setSlotError((prev) => ({ ...prev, selfie: msg }));
           setFieldErrors((prev) => ({ ...prev, selfie: msg }));
           setErrorMsg(msg);
@@ -611,6 +625,9 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     objectUrlsRef.current.push(previewUrl);
 
     setPhotoState(kind, file, previewUrl, '');
+    if (kind === 'selfie' && source) {
+      setSelfieSource(source);
+    }
     setFieldErrors((prev) => ({ ...prev, [kind]: undefined }));
 
     const activeUid = user?.id || auth.currentUser?.uid || '';
@@ -623,6 +640,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
         console.error(`[PartnerApplication] ${label} compression failed:`, err);
         const message = `${label} upload nahi ho saki. Dobara koshish karein.`;
         setPhotoState(kind, null, '', '');
+        if (kind === 'selfie') setSelfieSource(undefined);
         setSlotError((prev) => ({ ...prev, [kind]: message }));
         setFieldErrors((prev) => ({ ...prev, [kind]: message }));
         setErrorMsg(message);
@@ -640,7 +658,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     const file = e.target.files?.[0] || null;
     e.target.value = '';
     if (!file) return;
-    await processPhotoFile(kind, file);
+    await processPhotoFile(kind, file, kind === 'selfie' ? 'gallery' : undefined);
   };
 
   const closeCameraModal = () => {
@@ -669,9 +687,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       setCameraStarting(false);
       setCameraError(
         kind === 'selfie'
-          ? isUr
-            ? 'Is browser mein camera dastiyab nahi hai. Live selfie ke liye front camera zaroori hai.'
-            : 'Camera is not available on this browser or connection. Selfie must be taken live with Front Camera.'
+          ? 'Camera nahi khul raha, gallery se apni saaf photo laga dein.'
           : isUr
           ? 'Is browser mein camera dastiyab nahi hai. Meharbani kar ke Gallery se tasveer chunein.'
           : 'Camera is not supported on this browser or insecure connection. Please use Choose from Gallery.'
@@ -741,9 +757,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
         setCameraPermissionDenied(true);
         setCameraError(
           kind === 'selfie'
-            ? isUr
-              ? 'Live selfie ke liye camera ki ijazat zaroori hai. Browser settings se Camera ki ijazat de kar dobara koshish karein.'
-              : 'Camera permission was denied. Please allow Front Camera access in your browser settings and tap Allow & Try Again.'
+            ? 'Camera nahi khul raha, gallery se apni saaf photo laga dein.'
             : isUr
             ? 'Camera ki ijazat nahi mili. Browser settings se Camera ki ijazat dein ya Gallery se tasveer chunein.'
             : 'Camera permission was denied. Please allow Camera access in your browser settings and tap Try Again, or choose a photo from Gallery.'
@@ -751,27 +765,25 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
         setCameraError(
           kind === 'selfie'
-            ? isUr
-              ? 'Is device mein front camera nahi mila. Aage barhne ke liye live selfie zaroori hai.'
-              : 'No front camera was detected on this device. A live selfie is required to continue.'
+            ? 'Camera nahi khul raha, gallery se apni saaf photo laga dein.'
             : isUr
             ? 'Is device mein camera nahi mila. Meharbani kar ke Gallery se tasveer chunein.'
             : 'No camera was detected on this device. Please use Choose from Gallery instead.'
         );
       } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
         setCameraError(
-          isUr
+          kind === 'selfie'
+            ? 'Camera nahi khul raha, gallery se apni saaf photo laga dein.'
+            : isUr
             ? 'Camera kisi aur app mein chal raha hai. Doosri app band kar ke dobara koshish karein.'
             : 'Camera is busy in another app. Close the other app and tap Try Again.'
         );
       } else {
         setCameraError(
-          err instanceof Error
+          kind === 'selfie'
+            ? 'Camera nahi khul raha, gallery se apni saaf photo laga dein.'
+            : err instanceof Error
             ? err.message
-            : kind === 'selfie'
-            ? isUr
-              ? 'Front camera nahi khul saka. Dobara koshish karein.'
-              : 'Unable to open Front Camera. Please try again.'
             : isUr
             ? 'Camera nahi khul saka. Dobara koshish karein ya Gallery se chunein.'
             : 'Unable to open camera. Please try again or choose from Gallery.'
@@ -842,10 +854,10 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     const targetSlot = cameraSlot;
     const fileToSave = capturedCameraFile;
     closeCameraModal();
-    await processPhotoFile(targetSlot, fileToSave);
+    await processPhotoFile(targetSlot, fileToSave, targetSlot === 'selfie' ? 'camera' : undefined);
   };
 
-  const handlePickFromGallery = (kind: 'front' | 'back') => {
+  const handlePickFromGallery = (kind: WorkerPhotoKind) => {
     setPickerSlot(null);
     const inputEl = galleryInputRefs.current[kind];
     if (inputEl) {
@@ -982,6 +994,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     cnicFrontFile,
     cnicBackFile,
     selfieFile,
+    selfieSource,
   });
 
   const handleCloseModal = () => {
@@ -1088,104 +1101,148 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
 
     return (
       <div>
-        {kind !== 'selfie' && (
-          <input
-            id={inputId}
-            ref={(el) => {
-              galleryInputRefs.current[kind] = el;
-            }}
-            type="file"
-            accept="image/jpeg,image/png,image/webp,.jfif,.heic,.heif,image/*"
-            onChange={(e) => void handlePhotoFileChange(kind, e)}
-            className="sr-only"
-          />
-        )}
-
-        <div
-          role="button"
-          tabIndex={0}
-          onClick={() => {
-            if (!isCardBusy) setPickerSlot(kind);
+        <input
+          id={inputId}
+          ref={(el) => {
+            galleryInputRefs.current[kind] = el;
           }}
-          onKeyDown={(e) => {
-            if ((e.key === 'Enter' || e.key === ' ') && !isCardBusy) {
-              e.preventDefault();
-              setPickerSlot(kind);
-            }
-          }}
-          className={`group relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-[#131620] p-3 text-center cursor-pointer transition-colors h-[168px] overflow-hidden ${
-            hasErrorThis
-              ? 'border-red-500 ring-1 ring-red-500/40 bg-red-950/25'
-              : isReady && !isCardBusy
-              ? 'border-emerald-500 bg-emerald-950/20 shadow-[0_0_16px_rgba(16,185,129,0.16)]'
-              : 'border-[#D4AF37]/40 hover:border-[#D4AF37]'
-          }`}
-        >
-          {isCardBusy && (
-            <div className="absolute inset-0 z-20 bg-[#06070A]/85 flex flex-col items-center justify-center gap-2 p-2">
-              <Loader2 className="w-7 h-7 text-[#D4AF37] animate-spin" />
-              <span className="text-xs font-bold text-[#F4E4B0]">
-                {isValidatingThis
-                  ? kind === 'selfie'
-                    ? 'Checking Face...'
-                    : 'Checking Photo...'
-                  : 'Uploading...'}
-              </span>
-            </div>
-          )}
+          type="file"
+          accept="image/*"
+          onChange={(e) => void handlePhotoFileChange(kind, e)}
+          className="sr-only"
+        />
 
-          {!hasErrorThis && previewUrl ? (
-            <div className="w-full space-y-2">
-              <img
-                src={previewUrl}
-                alt={`${title} Preview`}
-                className="w-full h-24 object-contain bg-[#06070A] rounded-xl border border-emerald-500/40"
-              />
-              <div className="flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-400 truncate">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                  <span>Uploaded Successfully</span>
+        {kind === 'selfie' && !(!hasErrorThis && previewUrl) ? (
+          <div
+            className={`group relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-[#131620] p-3 text-center transition-colors min-h-[168px] overflow-hidden ${
+              hasErrorThis
+                ? 'border-red-500 ring-1 ring-red-500/40 bg-red-950/25'
+                : 'border-[#D4AF37]/40'
+            }`}
+          >
+            {isCardBusy && (
+              <div className="absolute inset-0 z-20 bg-[#06070A]/85 flex flex-col items-center justify-center gap-2 p-2">
+                <Loader2 className="w-7 h-7 text-[#D4AF37] animate-spin" />
+                <span className="text-xs font-bold text-[#F4E4B0]">
+                  {isValidatingThis ? 'Checking Face...' : 'Uploading...'}
                 </span>
-                <button
-                  type="button"
-                  disabled={isCardBusy}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPickerSlot(kind);
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-bold text-emerald-200 cursor-pointer shrink-0"
-                >
-                  <RotateCcw className="w-3 h-3 text-emerald-400" />
-                  <span>Retake</span>
-                </button>
               </div>
-            </div>
-          ) : (
-            <div className="space-y-1.5 py-2">
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center mx-auto border ${
-                  hasErrorThis
-                    ? 'bg-red-500/15 border-red-500/45'
-                    : 'bg-[#D4AF37]/15 border-[#D4AF37]/30'
-                }`}
-              >
-                {hasErrorThis ? (
-                  <AlertCircle className="w-5 h-5 text-red-400" />
-                ) : (
-                  <IconComponent className="w-5 h-5 text-[#D4AF37]" />
-                )}
-              </div>
+            )}
+
+            <div className="w-full flex flex-col items-center gap-2">
               <span className="block text-xs sm:text-sm font-bold text-white">{title}</span>
-              <span
-                className={`block text-[11px] ${
-                  hasErrorThis ? 'text-red-300 font-semibold' : 'text-slate-400'
-                }`}
+              <button
+                type="button"
+                disabled={isCardBusy}
+                onClick={() => void openCameraForSlot('selfie')}
+                className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
               >
-                {hasErrorThis ? 'Upload nakam, dobara koshish karein.' : subtitle}
-              </span>
+                <Camera className="w-4 h-4" />
+                <span>{isUr ? 'Take Selfie' : 'Take Selfie'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isCardBusy}
+                onClick={() => handlePickFromGallery('selfie')}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/15 bg-[#0B0D13] hover:border-[#D4AF37]/50 text-[11px] font-semibold text-slate-200 hover:text-white cursor-pointer transition-colors disabled:opacity-50"
+              >
+                <ImageIcon className="w-3.5 h-3.5 text-[#D4AF37]" />
+                <span>Upload from Gallery</span>
+              </button>
+              {hasErrorThis && (
+                <span className="block text-[11px] text-red-300 font-semibold">
+                  Upload nakam, dobara koshish karein.
+                </span>
+              )}
             </div>
-          )}
-        </div>
+          </div>
+        ) : (
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => {
+              if (!isCardBusy) setPickerSlot(kind);
+            }}
+            onKeyDown={(e) => {
+              if ((e.key === 'Enter' || e.key === ' ') && !isCardBusy) {
+                e.preventDefault();
+                setPickerSlot(kind);
+              }
+            }}
+            className={`group relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-[#131620] p-3 text-center cursor-pointer transition-colors h-[168px] overflow-hidden ${
+              hasErrorThis
+                ? 'border-red-500 ring-1 ring-red-500/40 bg-red-950/25'
+                : isReady && !isCardBusy
+                ? 'border-emerald-500 bg-emerald-950/20 shadow-[0_0_16px_rgba(16,185,129,0.16)]'
+                : 'border-[#D4AF37]/40 hover:border-[#D4AF37]'
+            }`}
+          >
+            {isCardBusy && (
+              <div className="absolute inset-0 z-20 bg-[#06070A]/85 flex flex-col items-center justify-center gap-2 p-2">
+                <Loader2 className="w-7 h-7 text-[#D4AF37] animate-spin" />
+                <span className="text-xs font-bold text-[#F4E4B0]">
+                  {isValidatingThis
+                    ? kind === 'selfie'
+                      ? 'Checking Face...'
+                      : 'Checking Photo...'
+                    : 'Uploading...'}
+                </span>
+              </div>
+            )}
+
+            {!hasErrorThis && previewUrl ? (
+              <div className="w-full space-y-2">
+                <img
+                  src={previewUrl}
+                  alt={`${title} Preview`}
+                  className="w-full h-24 object-contain bg-[#06070A] rounded-xl border border-emerald-500/40"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-400 truncate">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>Uploaded</span>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={isCardBusy}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setPickerSlot(kind);
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20 text-[11px] font-bold text-emerald-200 cursor-pointer shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3 text-emerald-400" />
+                    <span>Change Photo</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-1.5 py-2">
+                <div
+                  className={`w-10 h-10 rounded-xl flex items-center justify-center mx-auto border ${
+                    hasErrorThis
+                      ? 'bg-red-500/15 border-red-500/45'
+                      : 'bg-[#D4AF37]/15 border-[#D4AF37]/30'
+                  }`}
+                >
+                  {hasErrorThis ? (
+                    <AlertCircle className="w-5 h-5 text-red-400" />
+                  ) : (
+                    <IconComponent className="w-5 h-5 text-[#D4AF37]" />
+                  )}
+                </div>
+                <span className="block text-xs sm:text-sm font-bold text-white">{title}</span>
+                <span
+                  className={`block text-[11px] ${
+                    hasErrorThis ? 'text-red-300 font-semibold' : 'text-slate-400'
+                  }`}
+                >
+                  {hasErrorThis ? 'Upload nakam, dobara koshish karein.' : subtitle}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
         <div className="min-h-[40px] mt-1.5">
           {cardError && (
             <p
@@ -1289,7 +1346,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 <span>2. CNIC Required</span>
               </p>
               <p className="mt-1.5 text-xs text-slate-300 leading-relaxed">
-                13 hindson ka CNIC number, aage aur peeche ki tasveer, aur live selfie zaroori hai.
+                13 hindson ka CNIC number, aage aur peeche ki tasveer, aur saaf selfie zaroori hai.
               </p>
             </div>
 
@@ -1826,7 +1883,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     'selfie',
                     'provider-selfie-photo',
                     'Selfie Photo *',
-                    'Saamne camera se selfie lein',
+                    'Camera ya gallery se selfie lagayein',
                     selfiePreview,
                     selfieUrl,
                     selfieFile,
@@ -1927,19 +1984,13 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   id="photo-source-title"
                   className="font-display text-lg font-bold text-white mt-0.5"
                 >
-                  {pickerSlot === 'selfie'
-                    ? isUr
-                      ? 'Live Selfie Tasdeeq'
-                      : 'Live Selfie Verification'
-                    : isUr
-                    ? 'Tasveer Ka Tareeqa Chunein'
-                    : 'Select Photo Option'}
+                  {isUr ? 'Tasveer Ka Tareeqa Chunein' : 'Select Photo Option'}
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
                   {pickerSlot === 'selfie'
                     ? isUr
-                      ? 'Selfie sirf live front camera se lein (Gallery se upload ki ijazat nahi)'
-                      : 'Take selfie using live front camera only (Gallery upload not allowed)'
+                      ? 'Camera se selfie lein ya gallery se apni saaf photo chunein'
+                      : 'Take a selfie with camera or upload a clear photo from gallery'
                     : isUr
                     ? 'Camera se tasveer khinchein ya gallery se chunein'
                     : 'Capture with camera or choose a photo from gallery'}
@@ -1967,9 +2018,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 <div>
                   <span className="block text-sm font-extrabold">
                     {pickerSlot === 'selfie'
-                      ? isUr
-                        ? 'Front Camera Se Tasveer Lein'
-                        : 'Take Photo with Front Camera'
+                      ? 'Take Selfie'
                       : isUr
                       ? 'Camera Se Tasveer Lein'
                       : 'Take Photo with Camera'}
@@ -1977,8 +2026,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   <span className="block text-[11px] font-semibold text-[#09090B]/75">
                     {pickerSlot === 'selfie'
                       ? isUr
-                        ? 'Sirf Live Selfie · Front Camera Khulega'
-                        : 'Live Selfie Only · Opens Front Camera'
+                        ? 'Front Camera Khulega'
+                        : 'Opens Front Camera'
                       : isUr
                       ? 'Back Camera Khulega (CNIC Tasveer)'
                       : 'Opens Back Camera (CNIC Photo)'}
@@ -1986,27 +2035,29 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 </div>
               </button>
 
-              {pickerSlot !== 'selfie' && (
-                <button
-                  type="button"
-                  onClick={() => handlePickFromGallery(pickerSlot)}
-                  className="w-full min-h-[54px] px-4 py-3 rounded-xl border border-[#D4AF37]/40 bg-[#131620] hover:border-[#D4AF37] text-white flex items-center gap-3 text-left cursor-pointer transition-colors"
-                >
-                  <div className="w-9 h-9 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center shrink-0">
-                    <ImageIcon className="w-5 h-5 text-[#D4AF37]" />
-                  </div>
-                  <div>
-                    <span className="block text-sm font-bold text-white">
-                      {isUr ? 'Gallery Se Chunein' : 'Choose from Gallery'}
-                    </span>
-                    <span className="block text-[11px] text-slate-400">
-                      {isUr
-                        ? 'Phone gallery se tasveer chunein'
-                        : 'Select an image from your device'}
-                    </span>
-                  </div>
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={() => handlePickFromGallery(pickerSlot)}
+                className="w-full min-h-[54px] px-4 py-3 rounded-xl border border-[#D4AF37]/40 bg-[#131620] hover:border-[#D4AF37] text-white flex items-center gap-3 text-left cursor-pointer transition-colors"
+              >
+                <div className="w-9 h-9 rounded-lg bg-[#D4AF37]/15 border border-[#D4AF37]/30 flex items-center justify-center shrink-0">
+                  <ImageIcon className="w-5 h-5 text-[#D4AF37]" />
+                </div>
+                <div>
+                  <span className="block text-sm font-bold text-white">
+                    {pickerSlot === 'selfie'
+                      ? 'Upload from Gallery'
+                      : isUr
+                      ? 'Gallery Se Chunein'
+                      : 'Choose from Gallery'}
+                  </span>
+                  <span className="block text-[11px] text-slate-400">
+                    {isUr
+                      ? 'Phone gallery se tasveer chunein'
+                      : 'Select an image from your device'}
+                  </span>
+                </div>
+              </button>
             </div>
           </div>
         </div>
@@ -2108,11 +2159,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                   </button>
                 </div>
               ) : cameraError ? (
-                <div
-                  className={`grid grid-cols-1 ${
-                    cameraSlot !== 'selfie' ? 'sm:grid-cols-2' : ''
-                  } gap-2.5`}
-                >
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <button
                     type="button"
                     onClick={() => void openCameraForSlot(cameraSlot)}
@@ -2129,20 +2176,18 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                         : 'Try Again'}
                     </span>
                   </button>
-                  {cameraSlot !== 'selfie' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const target = cameraSlot;
-                        closeCameraModal();
-                        handlePickFromGallery(target);
-                      }}
-                      className="min-h-[46px] px-4 py-2.5 rounded-xl border border-[#D4AF37]/40 bg-[#131620] hover:border-[#D4AF37] text-sm font-bold text-[#F4E4B0] inline-flex items-center justify-center gap-2 cursor-pointer"
-                    >
-                      <ImageIcon className="w-4 h-4 text-[#D4AF37]" />
-                      <span>{isUr ? 'Gallery Se Chunein' : 'Choose from Gallery'}</span>
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = cameraSlot;
+                      closeCameraModal();
+                      handlePickFromGallery(target);
+                    }}
+                    className="min-h-[46px] px-4 py-2.5 rounded-xl border border-[#D4AF37]/40 bg-[#131620] hover:border-[#D4AF37] text-sm font-bold text-[#F4E4B0] inline-flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <ImageIcon className="w-4 h-4 text-[#D4AF37]" />
+                    <span>{cameraSlot === 'selfie' ? 'Upload from Gallery' : isUr ? 'Gallery Se Chunein' : 'Choose from Gallery'}</span>
+                  </button>
                 </div>
               ) : (
                 <div className="flex items-center gap-3">

@@ -105,7 +105,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'uid', 'name', 'phone', 'specialty', 'area', 'cnicNumber', 'payoutWallet',
           'active', 'verified', 'status', 'rejectReason', 'adminNotes',
-          'cnicFrontUrl', 'cnicBackUrl', 'selfieUrl', 'createdAt', 'updatedAt'
+          'cnicFrontUrl', 'cnicBackUrl', 'selfieUrl', 'selfieSource', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.uid)
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 80
@@ -122,6 +122,7 @@ service cloud.firestore {
         && (!('cnicFrontUrl' in data) || isImageRef(data.cnicFrontUrl))
         && (!('cnicBackUrl' in data) || isImageRef(data.cnicBackUrl))
         && (!('selfieUrl' in data) || isImageRef(data.selfieUrl))
+        && (!('selfieSource' in data) || data.selfieSource in ['camera', 'gallery'])
         && data.createdAt is timestamp
         && (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
@@ -707,7 +708,7 @@ service cloud.firestore {
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'name', 'phone', 'specialty', 'area', 'cnicNumber',
             'payoutWallet', 'cnicFrontUrl', 'cnicBackUrl', 'selfieUrl',
-            'status', 'rejectReason', 'updatedAt'
+            'selfieSource', 'status', 'rejectReason', 'updatedAt'
           ])
         )
       );

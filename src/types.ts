@@ -75,6 +75,7 @@ export interface WorkerProfile {
   cnicFrontUrl?: string;
   cnicBackUrl?: string;
   selfieUrl?: string;
+  selfieSource?: 'camera' | 'gallery';
   createdAt: string;
   updatedAt?: string;
 }

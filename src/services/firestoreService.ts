@@ -318,6 +318,10 @@ function mapWorkerProfileDoc(
     cnicFrontUrl: d.cnicFrontUrl ? String(d.cnicFrontUrl) : undefined,
     cnicBackUrl: d.cnicBackUrl ? String(d.cnicBackUrl) : undefined,
     selfieUrl: d.selfieUrl ? String(d.selfieUrl) : undefined,
+    selfieSource:
+      d.selfieSource === 'camera' || d.selfieSource === 'gallery'
+        ? d.selfieSource
+        : undefined,
     createdAt: toIsoDateTime(d.createdAt),
     updatedAt: toOptionalIsoDateTime(d.updatedAt),
   };
@@ -1307,6 +1311,7 @@ export interface SelfWorkerPayload {
   cnicFrontUrl?: string;
   cnicBackUrl?: string;
   selfieUrl?: string;
+  selfieSource?: 'camera' | 'gallery';
 }
 
 export async function registerAsWorkerSelf(
@@ -1328,6 +1333,10 @@ export async function registerAsWorkerSelf(
   const cleanFront = clampImageRef(payload.cnicFrontUrl);
   const cleanBack = clampImageRef(payload.cnicBackUrl);
   const cleanSelfie = clampImageRef(payload.selfieUrl);
+  const cleanSelfieSource: 'camera' | 'gallery' | undefined =
+    payload.selfieSource === 'camera' || payload.selfieSource === 'gallery'
+      ? payload.selfieSource
+      : undefined;
 
   if (!cleanName || !cleanPhone || !cleanSpecialty) {
     throw new Error('Name, phone number, and work type are required.');
@@ -1335,6 +1344,7 @@ export async function registerAsWorkerSelf(
 
   const path = `workers/${uid}`;
   const workerRef = doc(db, 'workers', uid);
+  let createdSelfieSource: 'camera' | 'gallery' | undefined = cleanSelfieSource;
 
   try {
     const existingSnap = await getDoc(workerRef);
@@ -1358,8 +1368,35 @@ export async function registerAsWorkerSelf(
       if (cleanFront) updatePayload.cnicFrontUrl = cleanFront;
       if (cleanBack) updatePayload.cnicBackUrl = cleanBack;
       if (cleanSelfie) updatePayload.selfieUrl = cleanSelfie;
+      if (cleanSelfieSource) updatePayload.selfieSource = cleanSelfieSource;
 
-      await updateDoc(workerRef, updatePayload);
+      let savedSelfieSource: 'camera' | 'gallery' | undefined =
+        cleanSelfieSource ||
+        (existingData.selfieSource === 'camera' || existingData.selfieSource === 'gallery'
+          ? existingData.selfieSource
+          : undefined);
+
+      try {
+        await updateDoc(workerRef, updatePayload);
+      } catch (writeErr) {
+        if (
+          cleanSelfieSource &&
+          (writeErr as { code?: string })?.code === 'permission-denied'
+        ) {
+          console.warn(
+            '[LahoreTask][PartnerSubmit] Firestore rules rejected selfieSource on update; retrying without selfieSource so onboarding is not blocked. Update workers rules to allow selfieSource.'
+          );
+          const fallbackPayload = { ...updatePayload };
+          delete fallbackPayload.selfieSource;
+          await updateDoc(workerRef, fallbackPayload);
+          savedSelfieSource =
+            existingData.selfieSource === 'camera' || existingData.selfieSource === 'gallery'
+              ? existingData.selfieSource
+              : undefined;
+        } else {
+          throw writeErr;
+        }
+      }
       return {
         uid,
         name: cleanName,
@@ -1384,6 +1421,7 @@ export async function registerAsWorkerSelf(
           cleanBack || (existingData.cnicBackUrl ? String(existingData.cnicBackUrl) : undefined),
         selfieUrl:
           cleanSelfie || (existingData.selfieUrl ? String(existingData.selfieUrl) : undefined),
+        selfieSource: savedSelfieSource,
         createdAt: toIsoDateTime(existingData.createdAt),
         updatedAt: new Date().toISOString(),
       };
@@ -1407,8 +1445,26 @@ export async function registerAsWorkerSelf(
     if (cleanFront) createPayload.cnicFrontUrl = cleanFront;
     if (cleanBack) createPayload.cnicBackUrl = cleanBack;
     if (cleanSelfie) createPayload.selfieUrl = cleanSelfie;
+    if (cleanSelfieSource) createPayload.selfieSource = cleanSelfieSource;
 
-    await setDoc(workerRef, createPayload);
+    try {
+      await setDoc(workerRef, createPayload);
+    } catch (writeErr) {
+      if (
+        cleanSelfieSource &&
+        (writeErr as { code?: string })?.code === 'permission-denied'
+      ) {
+        console.warn(
+          '[LahoreTask][PartnerSubmit] Firestore rules rejected selfieSource on create; retrying without selfieSource so onboarding is not blocked. Update workers rules to allow selfieSource.'
+        );
+        const fallbackPayload = { ...createPayload };
+        delete fallbackPayload.selfieSource;
+        await setDoc(workerRef, fallbackPayload);
+        createdSelfieSource = undefined;
+      } else {
+        throw writeErr;
+      }
+    }
   } catch (error) {
     console.error('[LahoreTask][PartnerSubmit] Write to workers failed:', {
       path,
@@ -1441,6 +1497,7 @@ export async function registerAsWorkerSelf(
     cnicFrontUrl: cleanFront,
     cnicBackUrl: cleanBack,
     selfieUrl: cleanSelfie,
+    selfieSource: createdSelfieSource,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

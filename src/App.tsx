@@ -1054,6 +1054,7 @@ export default function App() {
               cnicFrontUrl: draft.cnicFrontUrl || uploadedCnic.cnicFrontUrl,
               cnicBackUrl: draft.cnicBackUrl || uploadedCnic.cnicBackUrl,
               selfieUrl: draft.selfieUrl || uploadedCnic.selfieUrl,
+              selfieSource: draft.selfieSource,
             });
             const normalizedDraftPhone = normalizePkPhoneTo03(draft.phone);
             if (!hasValidSavedMobile(profile.phone) && normalizedDraftPhone) {
@@ -1763,6 +1764,33 @@ export default function App() {
     };
   }, [authReady, uid, isWorkerRoute, isAdmin, isFirestoreWorkerApproved]);
 
+  // Refresh latest partner application status from workers/{uid} whenever Profile opens
+  useEffect(() => {
+    if (!authReady || !uid || isWorkerRoute || isAdminRoute || activeTab !== 'profile') {
+      return;
+    }
+    let cancelled = false;
+    const effectiveUid = auth.currentUser?.uid || uid;
+    void getMyWorkerApplication(effectiveUid)
+      .then((app) => {
+        if (cancelled) return;
+        const approved = isWorkerProfileApproved(app);
+        setWorkerApplication(app);
+        setIsFirestoreWorkerApproved(approved);
+        setWorkerProfile(approved ? app : null);
+        if (approved || typeof navigator === 'undefined' || navigator.onLine !== false) {
+          setCachedVerifiedPartnerUid(approved ? effectiveUid : null);
+        }
+        setWorkerLookupSettled(true);
+      })
+      .catch(() => {
+        // Keep existing state silently on transient network error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, uid, isWorkerRoute, isAdminRoute, activeTab]);
+
   // Guard #worker route: redirect regular customer accounts (no partner record) to My Bookings
   useEffect(() => {
     if (!authReady || !uid || !isWorkerRoute || !workerLookupSettled || isAdmin) {
@@ -2229,6 +2257,7 @@ export default function App() {
       cnicFrontUrl: draft.cnicFrontUrl || uploadedCnic.cnicFrontUrl,
       cnicBackUrl: draft.cnicBackUrl || uploadedCnic.cnicBackUrl,
       selfieUrl: draft.selfieUrl || uploadedCnic.selfieUrl,
+      selfieSource: draft.selfieSource,
     });
     setPreservedProviderDraft(null);
     setWorkerApplication(saved);
