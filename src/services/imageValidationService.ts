@@ -48,19 +48,36 @@ export async function preloadFaceDetectionModel(): Promise<void> {
   return modelLoadPromise;
 }
 
-function loadImageElement(file: File): Promise<{ img: HTMLImageElement; cleanup: () => void }> {
+function loadImageElement(
+  file: File,
+  timeoutMs = 10000
+): Promise<{ img: HTMLImageElement; cleanup: () => void }> {
   return new Promise((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const img = new Image();
+    let settled = false;
 
     const cleanup = () => {
       URL.revokeObjectURL(objectUrl);
     };
 
+    const timer = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error('Image validation load timed out.'));
+    }, timeoutMs);
+
     img.onload = () => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timer);
       resolve({ img, cleanup });
     };
     img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      globalThis.clearTimeout(timer);
       cleanup();
       reject(new Error('Could not read image file.'));
     };
@@ -101,11 +118,31 @@ export async function validateSelfieHasFace(
   lang: LanguageMode = getStoredLanguage()
 ): Promise<{ valid: boolean; error?: string }> {
   try {
-    const [faceapi, loaded] = await Promise.all([
-      getFaceApi(),
-      loadImageElement(file),
-      preloadFaceDetectionModel(),
-    ]);
+    const withValidationTimeout = <T,>(promise: Promise<T>, ms = 12000) =>
+      new Promise<T>((resolve, reject) => {
+        const timer = globalThis.setTimeout(
+          () => reject(new Error('Face detection timed out.')),
+          ms
+        );
+        promise.then(
+          (val) => {
+            globalThis.clearTimeout(timer);
+            resolve(val);
+          },
+          (err) => {
+            globalThis.clearTimeout(timer);
+            reject(err);
+          }
+        );
+      });
+
+    const [faceapi, loaded] = await withValidationTimeout(
+      Promise.all([
+        getFaceApi(),
+        loadImageElement(file),
+        preloadFaceDetectionModel(),
+      ])
+    );
 
     const { img, cleanup } = loaded;
     try {

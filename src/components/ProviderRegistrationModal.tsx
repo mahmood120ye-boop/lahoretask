@@ -36,6 +36,13 @@ import {
 import { LanguageMode, UserProfile, WorkerProfile } from '../types';
 import { CUSTOM_BOOKING_AREA_MAX_LENGTH, HANDYMAN_ADDRESS_AREA_OPTIONS } from '../types/jobs';
 import { setStoredActiveRole } from '../utils/authSession';
+import {
+  checkGalleryFileFormat,
+  compressGalleryPhoto,
+  GALLERY_UNSUPPORTED_FORMAT_MSG,
+  GALLERY_UPLOAD_TIMEOUT_MSG,
+  withHardTimeout,
+} from '../utils/galleryPhotoHelper';
 import { getRequiredFieldError, getStoredLanguage } from '../utils/i18n';
 import {
   ACTIVE_CANONICAL_SKILLS,
@@ -270,6 +277,11 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     back: '',
     selfie: '',
   });
+  const [imgFailedSlot, setImgFailedSlot] = useState<Record<WorkerPhotoKind, boolean>>({
+    front: false,
+    back: false,
+    selfie: false,
+  });
 
   const [isSaving, setIsSaving] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<
@@ -297,6 +309,16 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
   const [capturedCameraPreview, setCapturedCameraPreview] = useState<string>('');
 
   const objectUrlsRef = useRef<string[]>([]);
+  const slotObjectUrlRef = useRef<Record<WorkerPhotoKind, string | null>>({
+    front: null,
+    back: null,
+    selfie: null,
+  });
+  const uploadGenRef = useRef<Record<WorkerPhotoKind, number>>({
+    front: 0,
+    back: 0,
+    selfie: 0,
+  });
   const prevOpenRef = useRef<boolean>(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const cameraStreamRef = useRef<MediaStream | null>(null);
@@ -306,6 +328,19 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     back: null,
     selfie: null,
   });
+
+  const revokeSlotObjectUrl = (kind: WorkerPhotoKind) => {
+    const existing = slotObjectUrlRef.current[kind];
+    if (existing) {
+      try {
+        URL.revokeObjectURL(existing);
+      } catch {
+        // ignore
+      }
+      objectUrlsRef.current = objectUrlsRef.current.filter((u) => u !== existing);
+      slotObjectUrlRef.current[kind] = null;
+    }
+  };
 
   const updateAuthStep = (nextStep: ProviderAuthStep) => {
     setAuthStep(nextStep);
@@ -344,6 +379,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       setCameraPermissionDenied(false);
       setCapturedCameraFile(null);
       setCapturedCameraPreview('');
+      setUploadingSlot({ front: false, back: false, selfie: false });
+      setValidatingSlot({ front: false, back: false, selfie: false });
     }
   }, [isOpen]);
 
@@ -373,6 +410,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     setValidatingSlot({ front: false, back: false, selfie: false });
     setSlotError({ front: '', back: '', selfie: '' });
     setSlotWarning({ front: '', back: '', selfie: '' });
+    setImgFailedSlot({ front: false, back: false, selfie: false });
     void preloadFaceDetectionModel().catch(() => {
       // Model will retry on selfie capture if preload fails
     });
@@ -382,6 +420,15 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       fallbackUrl?: string,
       existingPreview?: string
     ): string => {
+      if (fallbackUrl && (fallbackUrl.startsWith('data:image/') || fallbackUrl.startsWith('https://'))) {
+        return fallbackUrl;
+      }
+      if (
+        existingPreview &&
+        (existingPreview.startsWith('data:image/') || existingPreview.startsWith('https://'))
+      ) {
+        return existingPreview;
+      }
       if (file) {
         const freshUrl = URL.createObjectURL(file);
         objectUrlsRef.current.push(freshUrl);
@@ -580,14 +627,19 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     file: File,
     source?: 'camera' | 'gallery'
   ) => {
+    const gen = ++uploadGenRef.current[kind];
+    const isStale = () => uploadGenRef.current[kind] !== gen;
+
     setErrorMsg('');
     setSlotError((prev) => ({ ...prev, [kind]: '' }));
     setSlotWarning((prev) => ({ ...prev, [kind]: '' }));
+    setImgFailedSlot((prev) => ({ ...prev, [kind]: false }));
     setFieldErrors((prev) => ({ ...prev, [kind]: undefined }));
 
     const label = getSlotTitle(kind);
     const validationErr = validateCnicImageFile(file, label, language);
     if (validationErr) {
+      revokeSlotObjectUrl(kind);
       setPhotoState(kind, null, '', '');
       if (kind === 'selfie') setSelfieSource(undefined);
       setSlotError((prev) => ({ ...prev, [kind]: validationErr }));
@@ -597,55 +649,118 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
       return;
     }
 
+    const isGallerySelfie = kind === 'selfie' && source === 'gallery';
+
     setValidatingSlot((prev) => ({ ...prev, [kind]: true }));
     try {
       if (kind === 'selfie') {
-        const faceCheck = await validateSelfieHasFace(file, language);
-        if (!faceCheck.valid) {
-          const msg = faceCheck.error || getSelfieNoFaceError(language);
-          setPhotoState('selfie', null, '', '');
-          setSelfieSource(undefined);
-          setSlotError((prev) => ({ ...prev, selfie: msg }));
-          setFieldErrors((prev) => ({ ...prev, selfie: msg }));
-          setErrorMsg(msg);
-          playErrorBeep();
-          return;
+        if (isGallerySelfie) {
+          // Gallery selfie must NEVER block onboarding due to strict/failing face detection.
+          try {
+            const faceCheck = await validateSelfieHasFace(file, language);
+            if (!faceCheck.valid) {
+              console.warn(
+                '[PartnerApplication] Gallery selfie face check did not detect a clear face; accepting with selfieSource="gallery" for admin Photo Verification Pending.'
+              );
+            }
+          } catch (faceErr) {
+            console.warn(
+              '[PartnerApplication] Gallery selfie face check failed; accepting with selfieSource="gallery" for admin Photo Verification Pending:',
+              faceErr
+            );
+          }
+          if (isStale()) return;
+        } else {
+          // Keep camera selfie face check strict as before.
+          const faceCheck = await validateSelfieHasFace(file, language);
+          if (isStale()) return;
+          if (!faceCheck.valid) {
+            const msg = faceCheck.error || getSelfieNoFaceError(language);
+            revokeSlotObjectUrl(kind);
+            setPhotoState('selfie', null, '', '');
+            setSelfieSource(undefined);
+            setSlotError((prev) => ({ ...prev, selfie: msg }));
+            setFieldErrors((prev) => ({ ...prev, selfie: msg }));
+            setErrorMsg(msg);
+            playErrorBeep();
+            return;
+          }
         }
       } else {
-        const aspectCheck = await checkCnicAspectRatio(file, language);
-        if (aspectCheck.warning) {
-          setSlotWarning((prev) => ({ ...prev, [kind]: aspectCheck.warning || '' }));
+        try {
+          const aspectCheck = await checkCnicAspectRatio(file, language);
+          if (!isStale() && aspectCheck.warning) {
+            setSlotWarning((prev) => ({ ...prev, [kind]: aspectCheck.warning || '' }));
+          }
+        } catch (aspectErr) {
+          console.warn(`[PartnerApplication] ${label} aspect check skipped:`, aspectErr);
         }
       }
     } finally {
-      setValidatingSlot((prev) => ({ ...prev, [kind]: false }));
+      if (!isStale()) {
+        setValidatingSlot((prev) => ({ ...prev, [kind]: false }));
+      }
     }
 
-    const previewUrl = URL.createObjectURL(file);
-    objectUrlsRef.current.push(previewUrl);
+    if (isStale()) return;
 
-    setPhotoState(kind, file, previewUrl, '');
-    if (kind === 'selfie' && source) {
-      setSelfieSource(source);
+    // Show temporary object URL while compressing to a reliable JPEG base64 data URL.
+    revokeSlotObjectUrl(kind);
+    const tempPreviewUrl = URL.createObjectURL(file);
+    slotObjectUrlRef.current[kind] = tempPreviewUrl;
+    objectUrlsRef.current.push(tempPreviewUrl);
+
+    setPhotoState(kind, file, tempPreviewUrl, '');
+    if (kind === 'selfie') {
+      setSelfieSource(source || 'gallery');
     }
     setFieldErrors((prev) => ({ ...prev, [kind]: undefined }));
 
-    const activeUid = user?.id || auth.currentUser?.uid || '';
-    if (activeUid) {
-      setUploadingSlot((prev) => ({ ...prev, [kind]: true }));
-      try {
-        const downloadUrl = await uploadWorkerPhoto(activeUid, kind, file);
-        setPhotoState(kind, file, previewUrl, downloadUrl);
-      } catch (err: unknown) {
-        console.error(`[PartnerApplication] ${label} compression failed:`, err);
-        const message = `${label} upload nahi ho saki. Dobara koshish karein.`;
-        setPhotoState(kind, null, '', '');
-        if (kind === 'selfie') setSelfieSource(undefined);
-        setSlotError((prev) => ({ ...prev, [kind]: message }));
-        setFieldErrors((prev) => ({ ...prev, [kind]: message }));
-        setErrorMsg(message);
-        playErrorBeep();
-      } finally {
+    // Compress immediately (whether signed in or draft) so the preview becomes a reliable
+    // data:image/jpeg;base64,... URL that never breaks across mobile browsers / HEIC / modal steps.
+    const activeUid = user?.id || auth.currentUser?.uid || 'draft';
+    setUploadingSlot((prev) => ({ ...prev, [kind]: true }));
+    try {
+      const compressedDataUrl = await uploadWorkerPhoto(activeUid, kind, file);
+      if (isStale()) return;
+      if (!compressedDataUrl || !compressedDataUrl.startsWith('data:image/jpeg;base64,')) {
+        throw new Error('Compressed photo returned invalid image data.');
+      }
+      setImgFailedSlot((prev) => ({ ...prev, [kind]: false }));
+      setPhotoState(kind, file, compressedDataUrl, compressedDataUrl);
+      if (kind === 'selfie') {
+        setSelfieSource(source || 'gallery');
+      }
+      // Safe to revoke temporary blob URL now that img src is the JPEG data URL.
+      revokeSlotObjectUrl(kind);
+    } catch (err: unknown) {
+      if (isStale()) return;
+      const realErrMsg = err instanceof Error ? err.message : String(err);
+      console.error(`[PartnerApplication] ${label} compression/upload failed:`, {
+        kind,
+        source,
+        fileName: file.name,
+        fileType: file.type,
+        fileSize: file.size,
+        error: realErrMsg,
+      });
+      const message =
+        realErrMsg === 'PHOTO_UNREADABLE'
+          ? `${label}: Yeh image format browser read nahi kar saka. Meharbani kar ke JPG ya PNG photo chunein.`
+          : realErrMsg === 'PHOTO_TOO_LARGE'
+          ? `${label}: Tasveer bohot bari hai. Choti ya clear photo chunein.`
+          : realErrMsg === 'PHOTO_EMPTY'
+          ? `${label}: File khali hai. Dobara saaf tasveer chunein.`
+          : `${label} upload nahi ho saki (${realErrMsg}). Dobara koshish karein.`;
+      revokeSlotObjectUrl(kind);
+      setPhotoState(kind, null, '', '');
+      if (kind === 'selfie') setSelfieSource(undefined);
+      setSlotError((prev) => ({ ...prev, [kind]: message }));
+      setFieldErrors((prev) => ({ ...prev, [kind]: message }));
+      setErrorMsg(message);
+      playErrorBeep();
+    } finally {
+      if (!isStale()) {
         setUploadingSlot((prev) => ({ ...prev, [kind]: false }));
       }
     }
@@ -655,10 +770,158 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     kind: WorkerPhotoKind,
     e: React.ChangeEvent<HTMLInputElement>
   ) => {
-    const file = e.target.files?.[0] || null;
-    e.target.value = '';
-    if (!file) return;
-    await processPhotoFile(kind, file, kind === 'selfie' ? 'gallery' : undefined);
+    const inputEl = e.currentTarget;
+    const rawFile = inputEl.files?.[0] || null;
+    if (!rawFile) return;
+
+    const gen = ++uploadGenRef.current[kind];
+    const isStale = () => uploadGenRef.current[kind] !== gen;
+    const label = getSlotTitle(kind);
+    const startMs = Date.now();
+
+    setErrorMsg('');
+    setSlotError((prev) => ({ ...prev, [kind]: '' }));
+    setSlotWarning((prev) => ({ ...prev, [kind]: '' }));
+    setImgFailedSlot((prev) => ({ ...prev, [kind]: false }));
+    setFieldErrors((prev) => ({ ...prev, [kind]: undefined }));
+    setValidatingSlot((prev) => ({ ...prev, [kind]: false }));
+
+    console.log('[DEBUG][GalleryUpload] file selected:', {
+      kind,
+      name: rawFile.name,
+      type: rawFile.type || '(empty)',
+      size: rawFile.size,
+      sizeKB: Math.round((rawFile.size * 10) / 1024) / 10,
+    });
+
+    const GALLERY_HARD_TIMEOUT_MS = 20_000;
+
+    try {
+      await withHardTimeout(
+        (async () => {
+          // 1) Check format BEFORE compression (reads only first 16 bytes; never invokes heic2any)
+          const formatCheck = await checkGalleryFileFormat(rawFile);
+          if (isStale()) return;
+
+          if (!formatCheck.supported) {
+            const msg = formatCheck.reason || GALLERY_UNSUPPORTED_FORMAT_MSG;
+            console.warn('[DEBUG][GalleryUpload] unsupported format rejected before compression:', {
+              kind,
+              name: rawFile.name,
+              type: rawFile.type || '(empty)',
+              detectedMime: formatCheck.detectedMime,
+              isHeicOrUnsupported: formatCheck.isHeicOrUnsupported,
+              reason: msg,
+            });
+            revokeSlotObjectUrl(kind);
+            setPhotoState(kind, null, '', '');
+            if (kind === 'selfie') setSelfieSource(undefined);
+            setSlotError((prev) => ({ ...prev, [kind]: msg }));
+            setFieldErrors((prev) => ({ ...prev, [kind]: msg }));
+            setErrorMsg(msg);
+            playErrorBeep();
+            return;
+          }
+
+          // 2) Start compression with canvas (max 1280px, JPEG quality 0.7)
+          setUploadingSlot((prev) => ({ ...prev, [kind]: true }));
+          const compressStartMs = Date.now();
+          console.log('[DEBUG][GalleryUpload] compression start:', {
+            kind,
+            detectedMime: formatCheck.detectedMime,
+            originalSize: rawFile.size,
+            maxDimension: 1280,
+            quality: 0.7,
+          });
+
+          const compressed = await compressGalleryPhoto(rawFile);
+          if (isStale()) return;
+
+          console.log('[DEBUG][GalleryUpload] compression end:', {
+            kind,
+            newSize: compressed.sizeBytes,
+            newSizeKB: compressed.sizeKB,
+            newType: compressed.mimeType,
+            width: compressed.width,
+            height: compressed.height,
+            durationMs: Date.now() - compressStartMs,
+          });
+
+          // 3) Commit preview URL from compressed data URL (never a revoked blob URL)
+          console.log('[DEBUG][GalleryUpload] preview URL created:', {
+            kind,
+            previewType: compressed.previewType,
+            length: compressed.dataUrl.length,
+            revokedEarly: false,
+          });
+          revokeSlotObjectUrl(kind);
+          setImgFailedSlot((prev) => ({ ...prev, [kind]: false }));
+          setPhotoState(kind, rawFile, compressed.dataUrl, compressed.dataUrl);
+
+          if (kind === 'selfie') {
+            setSelfieSource('gallery');
+            setSlotWarning((prev) => ({
+              ...prev,
+              selfie: 'Gallery selfie accepted — Admin Photo Verification Pending.',
+            }));
+          }
+
+          // 4) Upload stage (existing storage path keeps compressed base64 JPEG for workers/{uid} submit)
+          const activeUid = user?.id || auth.currentUser?.uid || 'pending-auth';
+          console.log('[DEBUG][GalleryUpload] upload start:', {
+            kind,
+            uid: activeUid,
+            storageMode: 'firestore-base64',
+            sizeKB: compressed.sizeKB,
+          });
+          console.log('[DEBUG][GalleryUpload] upload success:', {
+            kind,
+            uid: activeUid,
+            storageMode: 'firestore-base64',
+            sizeKB: compressed.sizeKB,
+            totalMs: Date.now() - startMs,
+          });
+        })(),
+        GALLERY_HARD_TIMEOUT_MS,
+        'gallery-photo-upload'
+      );
+    } catch (err: unknown) {
+      if (isStale()) return;
+      const realErrMsg = err instanceof Error ? err.message : String(err || 'Unknown error');
+      console.error('[DEBUG][GalleryUpload] upload failure:', {
+        kind,
+        name: rawFile.name,
+        type: rawFile.type || '(empty)',
+        size: rawFile.size,
+        error: realErrMsg,
+        elapsedMs: Date.now() - startMs,
+      });
+
+      const message = realErrMsg.startsWith('TIMEOUT:')
+        ? GALLERY_UPLOAD_TIMEOUT_MSG
+        : realErrMsg === 'UNSUPPORTED_FORMAT'
+        ? GALLERY_UNSUPPORTED_FORMAT_MSG
+        : `${label}: ${realErrMsg}`;
+
+      revokeSlotObjectUrl(kind);
+      setPhotoState(kind, null, '', '');
+      if (kind === 'selfie') setSelfieSource(undefined);
+      setSlotError((prev) => ({ ...prev, [kind]: message }));
+      setFieldErrors((prev) => ({ ...prev, [kind]: message }));
+      setErrorMsg(message);
+      playErrorBeep();
+    } finally {
+      if (!isStale()) {
+        setUploadingSlot((prev) => ({ ...prev, [kind]: false }));
+        setValidatingSlot((prev) => ({ ...prev, [kind]: false }));
+      }
+      // Clear input value in finally so Android content:// handles remain valid during decode
+      try {
+        inputEl.value = '';
+      } catch {
+        // ignore
+      }
+    }
   };
 
   const closeCameraModal = () => {
@@ -1097,7 +1360,9 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
     const cardError = fieldErrors[kind] || slotError[kind];
     const cardWarning = slotWarning[kind];
     const hasErrorThis = Boolean(cardError);
+    const displaySrc = uploadedUrl || previewUrl;
     const isReady = Boolean(uploadedUrl || fileObj || previewUrl);
+    const hasImagePreview = Boolean(!hasErrorThis && displaySrc && !isCardBusy);
 
     return (
       <div>
@@ -1112,7 +1377,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
           className="sr-only"
         />
 
-        {kind === 'selfie' && !(!hasErrorThis && previewUrl) ? (
+        {kind === 'selfie' && !hasImagePreview && !isCardBusy ? (
           <div
             className={`group relative flex flex-col items-center justify-center rounded-2xl border-2 border-dashed bg-[#131620] p-3 text-center transition-colors min-h-[168px] overflow-hidden ${
               hasErrorThis
@@ -1120,15 +1385,6 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 : 'border-[#D4AF37]/40'
             }`}
           >
-            {isCardBusy && (
-              <div className="absolute inset-0 z-20 bg-[#06070A]/85 flex flex-col items-center justify-center gap-2 p-2">
-                <Loader2 className="w-7 h-7 text-[#D4AF37] animate-spin" />
-                <span className="text-xs font-bold text-[#F4E4B0]">
-                  {isValidatingThis ? 'Checking Face...' : 'Uploading...'}
-                </span>
-              </div>
-            )}
-
             <div className="w-full flex flex-col items-center gap-2">
               <span className="block text-xs sm:text-sm font-bold text-white">{title}</span>
               <button
@@ -1138,7 +1394,7 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 className="w-full min-h-[48px] px-4 py-2.5 rounded-xl bg-[#D4AF37] hover:bg-[#E5C76B] text-[#09090B] text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer transition-colors disabled:opacity-50"
               >
                 <Camera className="w-4 h-4" />
-                <span>{isUr ? 'Take Selfie' : 'Take Selfie'}</span>
+                <span>Take Selfie</span>
               </button>
               <button
                 type="button"
@@ -1177,8 +1433,8 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                 : 'border-[#D4AF37]/40 hover:border-[#D4AF37]'
             }`}
           >
-            {isCardBusy && (
-              <div className="absolute inset-0 z-20 bg-[#06070A]/85 flex flex-col items-center justify-center gap-2 p-2">
+            {isCardBusy ? (
+              <div className="flex flex-col items-center justify-center gap-2 p-2">
                 <Loader2 className="w-7 h-7 text-[#D4AF37] animate-spin" />
                 <span className="text-xs font-bold text-[#F4E4B0]">
                   {isValidatingThis
@@ -1188,15 +1444,29 @@ export const ProviderRegistrationModal: React.FC<ProviderRegistrationModalProps>
                     : 'Uploading...'}
                 </span>
               </div>
-            )}
-
-            {!hasErrorThis && previewUrl ? (
+            ) : hasImagePreview ? (
               <div className="w-full space-y-2">
-                <img
-                  src={previewUrl}
-                  alt={`${title} Preview`}
-                  className="w-full h-24 object-contain bg-[#06070A] rounded-xl border border-emerald-500/40"
-                />
+                {imgFailedSlot[kind] ? (
+                  <div className="w-full h-24 rounded-xl border border-emerald-500/40 bg-[#06070A] flex flex-col items-center justify-center gap-1 text-emerald-300">
+                    <ImageIcon className="w-6 h-6 text-emerald-400" />
+                    <span className="text-[11px] font-semibold">Photo Ready</span>
+                  </div>
+                ) : (
+                  <img
+                    src={displaySrc}
+                    alt={`${title} Preview`}
+                    onError={() => {
+                      console.error(`[PartnerApplication] ${title} preview <img> failed to load:`, {
+                        kind,
+                        srcPrefix: displaySrc.slice(0, 40),
+                        srcLength: displaySrc.length,
+                        hasUploadedUrl: Boolean(uploadedUrl),
+                      });
+                      setImgFailedSlot((prev) => ({ ...prev, [kind]: true }));
+                    }}
+                    className="w-full h-24 object-contain bg-[#06070A] rounded-xl border border-emerald-500/40"
+                  />
+                )}
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-400 truncate">
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />

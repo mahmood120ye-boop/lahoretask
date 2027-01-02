@@ -102,7 +102,32 @@ function isHeicLike(file: File, detectedMime: string | null): boolean {
   );
 }
 
-function loadImageElement(src: string, timeoutMs = 20000): Promise<HTMLImageElement> {
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const timer = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s.`));
+    }, timeoutMs);
+    promise.then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        globalThis.clearTimeout(timer);
+        resolve(value);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        globalThis.clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
+
+function loadImageElement(src: string, timeoutMs = 15000): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     let settled = false;
@@ -147,10 +172,14 @@ async function decodeBlobForCanvas(blob: Blob, maxTargetDim: number): Promise<De
   if (typeof createImageBitmap === 'function') {
     // Attempt memory-friendly resized decode first for large camera photos (12MP-108MP).
     try {
-      const probeBitmap = await createImageBitmap(blob, {
-        resizeWidth: Math.min(1600, Math.max(800, maxTargetDim * 2)),
-        resizeQuality: 'medium',
-      });
+      const probeBitmap = await withTimeout(
+        createImageBitmap(blob, {
+          resizeWidth: Math.min(1600, Math.max(800, maxTargetDim * 2)),
+          resizeQuality: 'medium',
+        }),
+        10000,
+        'Resized image decode'
+      );
       if (probeBitmap.width > 0 && probeBitmap.height > 0) {
         return {
           source: probeBitmap,
@@ -172,7 +201,7 @@ async function decodeBlobForCanvas(blob: Blob, maxTargetDim: number): Promise<De
 
     // Standard createImageBitmap fallback (some WebViews reject resize options).
     try {
-      const bitmap = await createImageBitmap(blob);
+      const bitmap = await withTimeout(createImageBitmap(blob), 10000, 'Image bitmap decode');
       if (bitmap.width > 0 && bitmap.height > 0) {
         return {
           source: bitmap,
@@ -254,17 +283,21 @@ async function decodeBlobForCanvas(blob: Blob, maxTargetDim: number): Promise<De
 }
 
 async function convertHeicBlobToJpeg(blob: Blob): Promise<Blob> {
-  const mod = await import('heic2any');
+  const mod = await withTimeout(import('heic2any'), 15000, 'HEIC decoder load');
   const heic2anyFn = (mod.default || mod) as (options: {
     blob: Blob;
     toType?: string;
     quality?: number;
   }) => Promise<Blob | Blob[]>;
-  const converted = await heic2anyFn({
-    blob,
-    toType: 'image/jpeg',
-    quality: 0.85,
-  });
+  const converted = await withTimeout(
+    heic2anyFn({
+      blob,
+      toType: 'image/jpeg',
+      quality: 0.85,
+    }),
+    20000,
+    'HEIC conversion'
+  );
   const out = Array.isArray(converted) ? converted[0] : converted;
   if (!out || out.size <= 0) {
     throw new Error('HEIC conversion produced empty blob.');
