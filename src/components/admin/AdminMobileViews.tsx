@@ -2306,7 +2306,7 @@ export const AdminWorkersMobileView: React.FC<{
                       {statusLabel}
                     </span>
                   </div>
-                  {w.selfieSource === 'gallery' && (
+                  {w.selfieSource === 'gallery' && st === 'Pending Verification' && (
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-950/60 border border-amber-500/45 text-[11px] font-bold text-amber-300">
                       <span>Photo Verification Pending</span>
                     </div>
@@ -2366,7 +2366,7 @@ export const AdminWorkersMobileView: React.FC<{
                     </div>
 
                     {/* CNIC & Selfie photo viewer buttons */}
-                    {w.selfieSource === 'gallery' && (
+                    {w.selfieSource === 'gallery' && st === 'Pending Verification' && (
                       <p className="text-xs font-bold text-amber-300 bg-amber-950/45 border border-amber-500/40 rounded-xl px-3 py-2">
                         {isUr
                           ? 'Photo Verification Pending — Selfie gallery se upload hui hai.'

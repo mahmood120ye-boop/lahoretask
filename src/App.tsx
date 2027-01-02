@@ -2271,14 +2271,59 @@ export default function App() {
     rejectReason?: string
   ): Promise<void> => {
     const isActive = status === 'Verified & Active';
+    const nextRejectReason = isActive ? undefined : rejectReason;
     await setWorkerApprovalStatus(worker, status, { rejectReason });
+
+    setWorkersList((prev) =>
+      prev.map((item) =>
+        item.uid === worker.uid || (worker.docId && item.docId === worker.docId)
+          ? {
+              ...item,
+              active: isActive,
+              verified: isActive,
+              status,
+              rejectReason: nextRejectReason,
+            }
+          : item
+      )
+    );
+
+    setActiveWorkers((prev) => {
+      if (!isActive) {
+        return prev.filter((item) => item.uid !== worker.uid);
+      }
+      const existing = prev.find((item) => item.uid === worker.uid);
+      const updatedActive: ActiveWorkerOption = existing
+        ? {
+            ...existing,
+            name: worker.name || existing.name,
+            phone: worker.phone ?? existing.phone,
+            specialty: worker.specialty ?? existing.specialty,
+            area: worker.area ?? existing.area,
+            active: true,
+            verified: true,
+          }
+        : {
+            uid: worker.uid,
+            name: worker.name,
+            phone: worker.phone,
+            specialty: worker.specialty,
+            area: worker.area,
+            active: true,
+            verified: true,
+          };
+      return existing
+        ? prev.map((item) => (item.uid === worker.uid ? updatedActive : item))
+        : [...prev, updatedActive];
+    });
+
     if (workerApplication && workerApplication.uid === worker.uid) {
       const updated: WorkerProfile = {
         ...workerApplication,
         active: isActive,
         verified: isActive,
         status,
-        rejectReason: isActive ? undefined : rejectReason,
+        rejectReason: nextRejectReason,
       };
       setWorkerApplication(updated);
       setWorkerProfile(isActive ? updated : null);
